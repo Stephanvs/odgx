@@ -6,14 +6,12 @@ import "core:slice"
 // from x_em, which adds a glyph's own offset: a combining mark is drawn over
 // its base but takes no room of its own.
 //
-// Direction. kb_text_shape gives each paragraph its own runs, and the glyphs of
-// a right to left run in visual order, so their clusters fall. Wrap reads each
-// line between newlines in logical order: forward when its clusters rise, and
-// backward when they fall. caret_x and hit_byte do the same for a whole run.
-// Text that mixes directions in one line is not supported, and neither is a
-// right to left line that kbts splits into several runs, as it does when a
-// space between two Hebrew words comes from another face: kbts returns those
-// runs in logical order, and such a line is laid out as if its clusters rose.
+// Direction. shape puts the glyphs of a right to left paragraph in visual
+// order, so their clusters fall, also when fallback faces split it into
+// several runs. Wrap reads each line between newlines in logical order:
+// forward when its clusters rise, and backward when they fall. caret_x and
+// hit_byte do the same for a whole run. Text that mixes directions in one line
+// is not supported.
 
 // Greedy wrap at break opportunities. A single word wider than max_width gets
 // its own line and overflows; the caller clips or truncates it. Whitespace at

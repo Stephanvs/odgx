@@ -5,6 +5,7 @@ import "core:c"
 import "core:hash/xxhash"
 import "core:mem"
 import "core:mem/virtual"
+import "core:slice"
 import "core:unicode"
 import "core:unicode/utf8"
 import kbts "vendor:kb_text_shape"
@@ -107,8 +108,9 @@ FONT_SHAPING := [Font]Shaping {
 }
 
 // Shapes `str` with `font`'s face stack. The result owns its memory (allocator)
-// and does not reference `str`, so a stack buffer is a fine input. A stack with
-// no usable face gives a run with no glyphs. The error is .Out_Of_Memory when
+// and does not reference `str`, so a stack buffer is a fine input. The glyphs
+// of a right to left paragraph come in visual order, so their clusters fall. A
+// stack with no usable face gives a run with no glyphs. The error is .Out_Of_Memory when
 // `allocator` fails or the string needs more than the shaper's pool; the run is
 // then empty.
 shape :: proc(s: ^Shaper, str: string, font: Font, allocator := context.allocator) -> (run: Shaped_Run, err: mem.Allocator_Error) #optional_allocator_error {
@@ -155,11 +157,23 @@ shape_open_type :: proc(s: ^Shaper, str: string, font: Font, glyphs: ^[dynamic]G
 	kbts.ShapeEnd(ctx)
 
 	primary := s.fonts.stacks[font][0]
-	pen_em: f32
+	// kbts returns a paragraph's runs in logical order, and the glyphs of each
+	// right to left run in visual order. A right to left paragraph that
+	// fallback faces split into several runs goes in visual order as a whole:
+	// each run is reversed into logical order as it arrives, and the paragraph
+	// is reversed when it ends. Pens are added once the order is final.
+	paragraph := 0 // the first glyph of the paragraph being shaped
+	right_to_left := false
 	for {
 		kb_run := kbts.ShapeRun(ctx) or_break
+		if .PARAGRAPH_DIRECTION in kb_run.Flags {
+			if right_to_left {slice.reverse(glyphs[paragraph:])}
+			paragraph = len(glyphs)
+			right_to_left = kb_run.ParagraphDirection == .KBTS_DIRECTION_RTL
+		}
 		face := shaper_face_of(s, kb_run.Font, primary)
 		units := s.fonts.faces[face].units_per_em
+		first := len(glyphs)
 		for {
 			g := kbts.GlyphIteratorNext(&kb_run.Glyphs) or_break
 			source: kbts.shape_codepoint
@@ -172,13 +186,19 @@ shape_open_type :: proc(s: ^Shaper, str: string, font: Font, glyphs: ^[dynamic]G
 				face       = face,
 				flags      = flags,
 				cluster    = u32(source.UserId),
-				x_em       = pen_em + f32(g.OffsetX) / units,
+				x_em       = f32(g.OffsetX) / units,
 				y_em       = f32(-g.OffsetY) / units,
 				advance_em = advance,
 			}
 			append(glyphs, glyph) or_return
-			pen_em += advance
 		}
+		if right_to_left {slice.reverse(glyphs[first:])}
+	}
+	if right_to_left {slice.reverse(glyphs[paragraph:])}
+	pen_em: f32
+	for &glyph in glyphs {
+		glyph.x_em += pen_em
+		pen_em += glyph.advance_em
 	}
 	// kbts stops shaping for good once its context errs, so the context starts
 	// over from an empty pool.
