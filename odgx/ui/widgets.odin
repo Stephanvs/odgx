@@ -258,7 +258,9 @@ Field_Signal :: struct {
 	submitted:    bool, // Std.Confirm (Enter) while focused
 }
 
-// A single-line text field (role Text_Field, accessible name = placeholder).
+// A single-line text field (role Text_Field). Its accessible name is `name`,
+// or the placeholder when `name` is empty; a field with neither is an
+// Unnamed_Control finding.
 // While focused it declares the TextInput context, receives coalesced text and
 // IME composition, and handles the editing actions, clipboard included:
 // Copy and Cut emit Clipboard_Write; Paste emits Clipboard_Read and inserts
@@ -279,6 +281,7 @@ text_field :: proc(
 	cx: ^Context,
 	f: ^Text_Field,
 	placeholder := "",
+	name := "",
 	take_focus := false,
 	style := Style{},
 	id: Id_Source = nil,
@@ -304,7 +307,8 @@ text_field :: proc(
 	s := Field_Signal {
 		signal = interact(cx, {.Hover, .Click, .Drag, .Focus, .Text_Input}),
 	}
-	b.name = strings.clone(placeholder, cx.curr.allocator)
+	hint := strings.clone(placeholder, cx.curr.allocator)
+	b.name = strings.clone(name, cx.curr.allocator) if name != "" else hint
 	// Focus moves after the frame's last pass. A request for this field made
 	// in either pass already counts, so the frame that takes focus shows it.
 	if take_focus || s.pressed {request_focus(cx, s.id, .Explicit)}
@@ -360,7 +364,7 @@ text_field :: proc(
 		edit.anchor = edit.caret
 	}
 	if shown == "" {
-		shown = b.name
+		shown = hint
 		edit = {placeholder = true}
 	}
 	run := text.shape_cached(ts, shown, st.font) if shown != "" else nil

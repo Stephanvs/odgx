@@ -166,6 +166,34 @@ the_field_scrolls_to_keep_the_caret_in_view_and_shows_its_placeholder_when_empty
 	testing.expect_value(t, s.field.scroll_x, 0)
 }
 
+Two_Fields_App :: struct {
+	path, query: ui.Text_Field,
+}
+
+// A field with no placeholder is named by `name`; one with both shows its
+// placeholder and is named by `name`. The harness ends the test on an
+// unnamed control.
+@(test)
+name_names_a_field_with_or_without_a_placeholder :: proc(t: ^testing.T) {
+	build :: proc(cx: ^ui.Context, s: ^Two_Fields_App) {
+		if ui.v_flex(cx, {gap = 4}) {
+			ui.text_field(cx, &s.path, name = "Path")
+			ui.text_field(cx, &s.query, placeholder = "Type to search", name = "Query")
+		}
+	}
+	h: uitest.Harness
+	uitest.init(&h, {size = {300, 100}})
+	defer uitest.destroy(&h)
+	s: Two_Fields_App
+	uitest.run(&h, &s, build)
+	path, found_path := uitest.find(&h, {role = .Text_Field, name = "Path"})
+	testing.expect(t, found_path)
+	testing.expect_value(t, path.text, "")
+	query, found_query := uitest.find(&h, {role = .Text_Field, name = "Query"})
+	testing.expect(t, found_query)
+	testing.expect_value(t, query.text, "Type to search")
+}
+
 @(test)
 cut_copy_and_paste_go_through_the_clipboard :: proc(t: ^testing.T) {
 	h: uitest.Harness
