@@ -158,7 +158,39 @@ button_look :: proc(c: ^Theme_Colors, kind: Button_Kind, disabled: bool) -> (l: 
 // The chord bound to `a`, drawn as key caps (Zed's KeyBinding). Nothing when
 // unbound.
 keybinding :: proc(cx: ^Context, a: $A, style := Style{}) where intrinsics.type_is_enum(A) {
-	unimplemented()
+	keys, bound := bound_keys(cx, action_of(a))
+	if !bound {return}
+	keycaps(cx, keys, style)
+}
+
+// One cap per modifier and key, in the OS's order; the keystrokes of a chord
+// stand a little apart.
+@(private = "file")
+keycaps :: proc(cx: ^Context, keys: []Keystroke, style: Style) {
+	th := cx.desc.theme
+	row := style
+	row.dir = .Row
+	if row.align == .Start {row.align = .Center}
+	if row.gap == 0 {row.gap = 6}
+	key_cap := Style {
+		pad        = pad_xy(4, 0),
+		radius     = th.metrics.radius_sm,
+		bg         = th.colors.element_background,
+		border     = th.colors.border_variant,
+		border_w   = 1,
+		text_size  = th.metrics.text_sm,
+		text_color = th.colors.text_muted,
+	}
+	if open_box(cx, row, .Group, {}, nil, #location()) == nil {return}
+	defer close_box(cx)
+	for k in keys {
+		if open_box(cx, {dir = .Row, gap = 2}, .Group, {}, nil, #location()) == nil {return}
+		for part in keystroke_parts(k, cx.desc.os) {
+			if part == "" {continue}
+			if b := add_box(cx, key_cap, .Label, 0, #location()); b != nil {b.label = part}
+		}
+		close_box(cx)
+	}
 }
 
 // ---------------------------------------------------------------------------

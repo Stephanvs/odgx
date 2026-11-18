@@ -81,9 +81,12 @@ init :: proc(h: ^Harness, desc := Desc{}) {
 		draw.retained_store_init(&h.store)
 		store = &h.store
 	}
-	// The framework's default bindings arrive with the keymap; until then a
-	// harness without a keymap routes against an empty one.
-	keymap := d.keymap if d.keymap != nil else &h.keymap
+	keymap := d.keymap
+	if keymap == nil {
+		ui.keymap_init(&h.keymap, d.os)
+		ui.keymap_add_defaults(&h.keymap)
+		keymap = &h.keymap
+	}
 	err := ui.context_init(&h.cx, {text_system = &h.text_system, theme = theme, keymap = keymap, store = store, os = d.os, checks = true})
 	ensure(err == .None, "uitest: the context cannot allocate")
 	h.queue = make([dynamic]ui.Event)
@@ -94,6 +97,7 @@ destroy :: proc(h: ^Harness) {
 	text.system_destroy(&h.text_system)
 	if h.desc.fonts == nil {text.font_set_destroy(&h.fonts)}
 	if h.desc.store == nil {draw.retained_store_destroy(&h.store)}
+	if h.desc.keymap == nil {ui.keymap_destroy(&h.keymap)}
 	delete(h.queue)
 	virtual.arena_destroy(&h.event_arena)
 	delete(h.clipboard)

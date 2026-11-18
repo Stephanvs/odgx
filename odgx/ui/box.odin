@@ -329,11 +329,13 @@ _box_end :: proc(cx: ^Context, _: Style, _: Id_Source, _: runtime.Source_Code_Lo
 // Calling it again on the same box adds senses and returns the same signal.
 // A box that never calls it (and has no hover or active look) is invisible to
 // the pointer: plain containers never swallow clicks meant for what is under
-// them.
+// them. A box that senses Focus is a tab stop and starts a focus path, so it
+// becomes a Dispatch box.
 interact :: proc(cx: ^Context, senses := DEFAULT_SENSES) -> Signal {
 	b := current_box(cx)
 	register(cx, b)
 	b.senses += senses
+	if .Focus in senses {b.flags += {.Dispatch}}
 	s := signal_for(cx, b.id)
 	if s.pressed || s.clicked || s.right_clicked || s.drag_delta != 0 || s.scroll != 0 || s.pinch != 0 {cx.curr.consumed_input = true}
 	return s
