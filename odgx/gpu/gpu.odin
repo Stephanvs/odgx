@@ -15,7 +15,10 @@
 //            adjusted, so clipping axis-aligned quads costs no discard. Shadow: grown
 //            by 3 sigma. Line: an oriented quad around the segment, width + 1 px.
 //   pixel    Rect      rounded-box distance (per-corner radii), border by an inner
-//                      distance, Border_* flags choose sides
+//                      distance, Border_* flags choose sides. Each radius is clamped
+//                      on its own to half the rectangle's shorter side, the rule of
+//                      GPUI's Corners::clamp_radii_for_quad_size: a 24 px corner on a
+//                      32 px square is drawn as 16 px, and its neighbors keep theirs
 //            Shadow    Levien's closed-form blurred rounded box
 //            Glyph     R8 coverage times tint alpha, with the DirectWrite-style
 //                      contrast and gamma curve (as in Windows Terminal and Zed)
