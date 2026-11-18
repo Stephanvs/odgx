@@ -188,6 +188,31 @@ Error :: enum u8 {
 	Device_Lost, // the device was lost and could not be recreated: the host gives up
 }
 
+// Direct3D 11 has no call that removes a device, so a host's recovery is tested
+// with simulated losses. -define:TRELLIS_SIMULATE_DEVICE_LOSS=true adds
+// simulate_device_loss; without it, the procedure and its checks do not exist.
+SIMULATE_DEVICE_LOSS :: #config(TRELLIS_SIMULATE_DEVICE_LOSS, false)
+
+when SIMULATE_DEVICE_LOSS {
+	// The next `times` calls of device_create, surface_create, surface_resize,
+	// upload, retained_sync, and render, in whatever order they come, report a
+	// lost device and do nothing else. Call it from the thread that renders.
+	simulate_device_loss :: proc(times: int) {
+		simulated_losses = max(times, 0)
+	}
+
+	@(private)
+	simulated_losses: int
+
+	// Takes one of the losses simulate_device_loss asked for, if one is left.
+	@(private)
+	simulated_loss :: proc() -> bool {
+		if simulated_losses == 0 {return false}
+		simulated_losses -= 1
+		return true
+	}
+}
+
 // What a zero field of Device_Desc means.
 @(private)
 DEVICE_DEFAULTS :: Device_Desc {
@@ -203,6 +228,7 @@ DEVICE_DEFAULTS :: Device_Desc {
 // the program, because the desc is the host's own code, not run-time input.
 device_create :: proc(desc: Device_Desc) -> (^Device, Error) {
 	ensure(desc.max_instances >= 0 && desc.max_instances <= MAX_INSTANCES, "gpu.device_create: max_instances must lie in 0 ..= gpu.MAX_INSTANCES")
+	when SIMULATE_DEVICE_LOSS {if simulated_loss() {return nil, .Device_Lost}}
 	d := new(Device)
 	if d == nil {return nil, .Out_Of_Memory}
 	d.desc = desc
@@ -270,6 +296,7 @@ device_destroy :: proc(d: ^Device) {
 }
 
 surface_create :: proc(d: ^Device, target: Target, size_px: [2]i32) -> (Surface, Error) {
+	when SIMULATE_DEVICE_LOSS {if simulated_loss() {return 0, .Device_Lost}}
 	for &state, i in d.surfaces {
 		if state.alive {continue}
 		state = {target = target, size_px = {max(size_px.x, 1), max(size_px.y, 1)}}
@@ -301,6 +328,7 @@ surface_destroy :: proc(d: ^Device, s: Surface) {
 // device. A zero size (a minimized window) keeps the old buffers and reports Occluded.
 surface_resize :: proc(d: ^Device, s: Surface, size_px: [2]i32) -> Status {
 	state := surface_state(d, s)
+	when SIMULATE_DEVICE_LOSS {if simulated_loss() {return .Device_Lost}}
 	if size_px.x <= 0 || size_px.y <= 0 {return .Occluded}
 	if size_px == state.size_px {return .Ok}
 	status := _surface_resize_impl(d, state, size_px)
@@ -314,6 +342,7 @@ surface_resize :: proc(d: ^Device, s: Surface, size_px: [2]i32) -> Status {
 // Device_Lost, because the host answers it by recreating the device.
 upload :: proc(d: ^Device, list: ^draw.List) -> Status {
 	for u in list.uploads {check_upload(d.desc, u)}
+	when SIMULATE_DEVICE_LOSS {if simulated_loss() {return .Device_Lost}}
 	return _upload_impl(d, list)
 }
 
@@ -342,6 +371,7 @@ check_upload :: proc(desc: Device_Desc, u: draw.Texture_Upload) {
 // The store's dirty ranges belong to the device that owns its GPU copies: only
 // this procedure empties them, and only after every layer is up to date.
 retained_sync :: proc(d: ^Device, store: ^draw.Retained_Store) -> Status {
+	when SIMULATE_DEVICE_LOSS {if simulated_loss() {return .Device_Lost}}
 	if status := sync_layers(d, store^); status != .Ok {return status}
 	for &layer in store.layers {
 		if layer.dirty_lo < layer.dirty_hi {draw.retained_mark_synced(&layer)}
@@ -387,7 +417,9 @@ sync_layers :: proc(d: ^Device, store: draw.Retained_Store) -> Status {
 // synced, or destroyed since) draws nothing. Every failure is Device_Lost,
 // because the host answers it by recreating the device.
 render :: proc(d: ^Device, s: Surface, list: ^draw.List) -> Status {
-	return _render_impl(d, surface_state(d, s), list)
+	state := surface_state(d, s)
+	when SIMULATE_DEVICE_LOSS {if simulated_loss() {return .Device_Lost}}
+	return _render_impl(d, state, list)
 }
 
 // Reads back the surface's last rendered frame as RGBA8. Its own failure value,
