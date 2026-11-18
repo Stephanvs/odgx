@@ -158,18 +158,13 @@ _window_open_impl :: proc(p: ^Platform, index: int, desc: ui.Window_Desc) -> Err
 	win32.DwmSetWindowAttribute(hwnd, u32(win32.DWMWINDOWATTRIBUTE.DWMWA_CLOAK), &cloak, size_of(cloak))
 	dpi := win32.GetDpiForWindow(hwnd)
 	state.info.scale = f32(dpi) / 96
-	size := draw.to_target(desc.size if desc.size != {} else DEFAULT_WINDOW_SIZE, state.info.scale)
-	frame := win32.RECT{0, 0, i32(size.x + 0.5), i32(size.y + 0.5)}
-	win32.AdjustWindowRectExForDpi(&frame, WINDOW_STYLE, false, 0, dpi)
-	// The custom frame keeps the side and bottom borders, outside what is
-	// drawn, and gives the top border to the client area.
-	if desc.chrome == .Custom {frame.top = 0}
+	size := window_size_for_client(draw.to_target(desc.size if desc.size != {} else DEFAULT_WINDOW_SIZE, state.info.scale), desc.chrome, dpi)
 	// The size it restores to. A maximized window keeps WS_MAXIMIZE and has
 	// its maximized size already, so the first frame is drawn at that size.
 	placement := win32.WINDOWPLACEMENT{length = size_of(win32.WINDOWPLACEMENT)}
 	win32.GetWindowPlacement(hwnd, &placement)
-	placement.rcNormalPosition.right = placement.rcNormalPosition.left + frame.right - frame.left
-	placement.rcNormalPosition.bottom = placement.rcNormalPosition.top + frame.bottom - frame.top
+	placement.rcNormalPosition.right = placement.rcNormalPosition.left + size.x
+	placement.rcNormalPosition.bottom = placement.rcNormalPosition.top + size.y
 	placement.showCmd = u32(win32.SW_HIDE)
 	win32.SetWindowPlacement(hwnd, &placement)
 	state.info.maximized = bool(win32.IsZoomed(hwnd))
@@ -239,6 +234,16 @@ caption_button_clicked :: proc(p: ^Platform, w: Window, zone: ui.Hit_Zone) {
 	case .Close:
 		_window_act_impl(p, w, ui.Close_Window{})
 	}
+}
+
+// The window size whose client area is `client` physical pixels at `dpi`. The
+// custom frame keeps the side and bottom borders, outside what is drawn, and
+// gives the top border to the client area.
+window_size_for_client :: proc(client: [2]f32, chrome: ui.Chrome, dpi: u32) -> [2]i32 {
+	frame := win32.RECT{0, 0, i32(client.x + 0.5), i32(client.y + 0.5)}
+	win32.AdjustWindowRectExForDpi(&frame, WINDOW_STYLE, false, 0, dpi)
+	if chrome == .Custom {frame.top = 0}
+	return {frame.right - frame.left, frame.bottom - frame.top}
 }
 
 // The height of the resize border: what the custom frame keeps of the top
@@ -482,12 +487,21 @@ window_proc :: proc "system" (hwnd: win32.HWND, msg: win32.UINT, wparam: win32.W
 			modal_tick(p)
 			return 0
 		}
+	case win32.WM_GETDPISCALEDSIZE:
+		// Windows would scale the frame as if it had the system caption. The
+		// answer keeps the client area's logical size under the window's own frame.
+		dpi := u32(wparam)
+		size := window_size_for_client(draw.to_target(state.info.size, f32(dpi) / 96), b.windows[w - 1].chrome, dpi)
+		(^win32.SIZE)(rawptr(uintptr(lparam)))^ = {size.x, size.y}
+		return 1
 	case win32.WM_DPICHANGED:
 		state.info.scale = f32(win32.HIWORD(u32(wparam))) / 96
 		suggested := (^win32.RECT)(rawptr(uintptr(lparam)))
 		flags: win32.UINT = win32.SWP_NOZORDER | win32.SWP_NOACTIVATE
 		win32.SetWindowPos(hwnd, nil, suggested.left, suggested.top, suggested.right - suggested.left, suggested.bottom - suggested.top, flags)
 		read_client_size(state)
+		// The caret did not move in logical pixels, so publishing would not move it.
+		if state.published.ime.active {place_ime_windows(hwnd, state.published.ime.caret, state.info.scale)}
 		emit(b, w, .Scale_Changed)
 		return 0
 	case win32.WM_SETFOCUS:
