@@ -410,7 +410,10 @@ add_box :: proc(cx: ^Context, style: Style, role: Role, id: Id, loc: runtime.Sou
 	}
 	parent := cx.stack[len(cx.stack) - 1]
 	index := Box_Index(len(f.boxes))
-	append(&f.boxes, Box{id = id, parent = parent, layer = f.boxes[parent].layer, role = role, style = style, loc = loc})
+	if _, err := append(&f.boxes, Box{id = id, parent = parent, layer = f.boxes[parent].layer, role = role, style = style, loc = loc}); err != nil {
+		limit_hit(cx, .Boxes)
+		return nil
+	}
 	if last := f.boxes[parent].last; last != 0 {f.boxes[last].next = index} else {f.boxes[parent].first = index}
 	f.boxes[parent].last = index
 	return &f.boxes[index]

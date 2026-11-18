@@ -38,6 +38,7 @@ package ui
 import "base:runtime"
 import "core:mem"
 import "core:mem/virtual"
+import "core:strings"
 import "trellis:draw"
 import "trellis:text"
 
@@ -247,98 +248,255 @@ Unnamed_Control :: struct {
 
 Build_Proc :: #type proc(cx: ^Context, user: rawptr)
 
+// Allocates everything the Context keeps: the state table, both Frames' draw
+// lists, and the reserve of both frame arenas. The Context points into itself
+// afterwards, so it must stay where it is until context_destroy. On an error it
+// holds nothing and context_destroy is still safe to call.
 context_init :: proc(cx: ^Context, desc: Context_Desc) -> Error {
-	unimplemented()
+	assert(desc.text_system != nil && desc.theme != nil, "ui: a Context needs a text system and a theme")
+	allocator := desc.allocator if desc.allocator.procedure != nil else context.allocator
+	limits := desc.limits
+	if limits.max_boxes == 0 {limits.max_boxes = 16_384}
+	if limits.max_depth == 0 {limits.max_depth = 256}
+	if limits.max_slots == 0 {limits.max_slots = 16_384}
+	if limits.max_instances == 0 {limits.max_instances = 262_144}
+	if limits.frame_arena_mib == 0 {limits.frame_arena_mib = 64}
+
+	cx^ = {
+		desc   = desc,
+		limits = limits,
+	}
+	cx.desc.allocator = allocator
+	cx.prev, cx.curr = &cx.frames[0], &cx.frames[1]
+	err := state_init(&cx.state, limits.max_slots, allocator)
+	for &f in cx.frames {
+		if err != .None {break}
+		if virtual.arena_init_static(&f.arena, uint(limits.frame_arena_mib) << 20) != nil ||
+		   draw.list_init(&f.draw, limits.max_instances, allocator) != nil {
+			err = .Out_Of_Memory
+		}
+		f.allocator = virtual.arena_allocator(&f.arena)
+	}
+	if err == .None {
+		stack_err, actions_err, popups_err: mem.Allocator_Error
+		cx.stack, stack_err = make([dynamic]Box_Index, 0, limits.max_depth + 1, allocator)
+		cx.actions_out, actions_err = make([dynamic]Window_Action, 0, 64, allocator)
+		cx.popups, popups_err = make([dynamic]^Popup, 0, MAX_LAYERS, allocator)
+		if stack_err != nil || actions_err != nil || popups_err != nil {err = .Out_Of_Memory}
+	}
+	if err != .None {context_destroy(cx)}
+	return err
 }
 
 context_destroy :: proc(cx: ^Context) {
-	unimplemented()
+	state_destroy(&cx.state)
+	for &f in cx.frames {
+		if f.arena.curr_block != nil {virtual.arena_destroy(&f.arena)}
+		draw.list_destroy(&f.draw)
+	}
+	delete(cx.stack)
+	delete(cx.actions_out)
+	delete(cx.popups)
+	cx^ = {}
 }
 
 // Runs one frame: route, build (once or twice), lay out, paint, schedule.
 // The host calls it for real windows; uitest calls it with synthetic input.
+//
+// The allocation rule, enforced when cx.desc.checks is set: everything here
+// except the calls to `build` runs with context.allocator set to the panic
+// allocator. A Frame's lists name the frame arena themselves, so they are
+// unaffected, and a call that reaches for the default heap during route,
+// layout, collect, or paint stops at its own location. The application's build
+// keeps the allocator it was given.
+//
+// The settle check, when cx.desc.checks is set and the loop ended on a settled
+// pass: that pass claims the build has nothing left to react to, so building
+// once more with the same quiet routing must describe the same window. The
+// extra pass is the one shown. Its window actions and focus requests are
+// discarded, and an action it emits is itself a finding.
 frame :: proc(cx: ^Context, input: Frame_Input, build: Build_Proc, user: rawptr) -> Frame_Result {
-	// ensure(!cx.in_frame, "ui.frame re-entered: frames never nest")
-	// cx.in_frame = true; cx.frame += 1; clear(&cx.actions_out); cx.request = false; cx.wake_at = nil
-	// cx.dt = clamp(f32(input.time_ns - cx.input.time_ns) / 1e9, 0, 0.05)   (real time, not 1/refresh)
-	// cx.input = input
-	// text.begin_frame(cx.desc.text_system)
-	//
-	// The allocation rule, enforced when cx.desc.checks is set. Everything in
-	// this procedure except the calls to `build` runs with
-	//     context.allocator = mem.panic_allocator()
-	// A Frame's lists name the frame arena themselves, so they are unaffected. A
-	// call that reaches for the default heap during route, layout, collect,
-	// animate, or paint stops the program and names its own location. (Odin hands
-	// every procedure an implicit `context`, which carries the default allocator.
-	// That is how one assignment covers everything called beneath it.) The
-	// application's build keeps the allocator it was given: what it allocates is
-	// its own business.
-	//
-	// 1. Route. A pure function of the previous frame and the event queue. It
-	//    consumes events up to and including the first discrete one (a button
-	//    press or release, or a key that resolves to an action); moves coalesce
-	//    to the latest position, scrolls and pinches sum, and plain text runs
-	//    merge. So a shortcut that opens a palette and the characters typed right
-	//    after it land in different frames, and the characters reach the palette.
-	//    cx.routed, taken := route(&cx.prev.routing, &cx.ix, cx.desc.keymap, input, cx.desc.settings)
-	//    route gets the previous frame's Routing_Snapshot and nothing else of it.
-	//
-	// 2. Build, at most MAX_PASSES times.
-	//    for cx.pass = 0; ; cx.pass += 1 {
-	//        pass_begin(cx)       reset cx.curr; open the root (window-sized column, a dispatch node)
-	//        build(cx, user)
-	//        pass_end(cx)         ensure(len(cx.stack) == 1); close the root
-	//        layout(cx, cx.curr)  rects, clips, wrapped lines; copies rects into State_Table slots
-	//        collect(cx, cx.curr) fills cx.curr.routing: hit boxes and focus stops in paint order, the dispatch path
-	//        hover := route_hover(&cx.curr.routing, &cx.ix)    the pointer against the new layout
-	//        unsettled := cx.curr.consumed_input || cx.curr.size_mismatch || hover != cx.routed.hover
-	//        if !unsettled || cx.pass + 1 >= MAX_PASSES {
-	//            cx.routed.hover = hover
-	//            if unsettled { cx.request = true }       out of passes: show this, settle next frame
-	//            break
-	//        }
-	//        cx.routed = routed_quiet(cx.routed, hover)   events stay delivered exactly once
-	//    }
-	//    Why: a click mutates application state partway through the build, so
-	//    widgets built before the click saw the old state. Rebuilding once,
-	//    without the events, makes the presented frame consistent. RAD instead
-	//    renders four more frames after any input.
-	//
-	// 2b. The settle check, when cx.desc.checks is set and the loop ended on a
-	//    settled pass. That pass claims the build has nothing left to react to,
-	//    and a claim can be tested:
-	//        print := tree_print(cx.curr)     per box, in pre-order: id, loc, and a hash of what
-	//                                         the build said (style, text, flags, senses, scroll)
-	//        build and lay out once more with the same quiet routing; discard the window
-	//        actions and focus requests that pass makes, but count the actions
-	//        compare with `print`: the first difference becomes an Unsettled finding
-	//    A frame that ran out of passes while still unsettled made no such claim
-	//    (it set cx.request instead), so there is nothing to check.
-	//    Also when checking: every box that senses Focus and Click with an empty
-	//    name becomes an Unnamed_Control finding.
-	//
-	// 3. resolve_focus(cx): one winner by priority, not call order:
-	//    take_focus and clicks > modal autofocus > restore-on-close.
-	// 4. animating := animate(cx)  hot/active/focus/open fades with cx.dt; new boxes start settled
-	// 5. paint(cx); text.flush_uploads(cx.desc.text_system, &cx.curr.draw); text.end_frame(cx.desc.text_system)
-	// 6. state_evict(&cx.state, cx.frame, cx.pass)   entries the final pass did not build
-	// 7. publish_window_out(cx)            cursor, IME caret rect, hit regions for the title bar
-	// 8. next := Next_Frame{asap = animating || cx.request || cx.curr.deferred_glyphs,
-	//                       deadline_ns = earliest_timer(cx)}    the framework's timers and cx.wake_at
-	//    hash := draw.list_hash(&cx.curr.draw)    (retained layer versions are inside; uploads are not)
-	//    present := hash != input.presented_hash
-	//    The presenter, not the core, records what was shown: a host that skips
-	//    presenting mid-burst simply does not update its presented_hash.
-	// 9. cx.prev, cx.curr = cx.curr, cx.prev;  cx.in_frame = false
-	//    return {&cx.prev.draw, hash, present, taken, next, &cx.out, cx.actions_out[:], cx.prev.over_limit, cx.prev.findings[:]}
-	unimplemented()
+	ensure(!cx.in_frame, "ui.frame re-entered: frames never nest")
+	assert(input.scale > 0, "ui.frame: Frame_Input.scale must be positive")
+	cx.in_frame = true
+	cx.frame += 1
+	clear(&cx.actions_out)
+	cx.request = false
+	cx.wake_at = nil
+	cx.focus_requests = {}
+	cx.dt = clamp(f32(input.time_ns - cx.input.time_ns) / 1e9, 0, 0.05)
+	cx.input = input
+
+	build_allocator := context.allocator
+	if cx.desc.checks {context.allocator = mem.panic_allocator()}
+	ts := cx.desc.text_system
+	text.begin_frame(ts)
+	f := cx.curr
+	free_all(f.allocator)
+	f.findings = make([dynamic]Finding, f.allocator)
+	f.deferred_glyphs = false
+
+	// Routing reads only the previous frame's snapshot. A frame with no events
+	// keeps the hover it had and has nothing else to route.
+	taken := 0
+	if len(input.events) > 0 {
+		cx.routed, taken = route(&cx.prev.routing, &cx.ix, cx.desc.keymap, input, cx.desc.settings)
+	} else {
+		cx.routed = routed_quiet(cx.routed, cx.routed)
+	}
+
+	// A click mutates application state partway through the build, so widgets
+	// built before it saw the old state. Rebuilding once without the events
+	// makes the presented frame consistent.
+	unsettled: bool
+	for cx.pass = 0;; cx.pass += 1 {
+		run_pass(cx, build, user, build_allocator)
+		hover := pointer_hover(cx)
+		unsettled = f.consumed_input || f.size_mismatch || hover.hover_len != cx.routed.hover_len || hover.hover != cx.routed.hover
+		if !unsettled || cx.pass + 1 >= MAX_PASSES {
+			cx.routed.hover, cx.routed.hover_len, cx.routed.hot = hover.hover, hover.hover_len, hover.hot
+			// Out of passes: show this one, and settle in the next frame.
+			if unsettled {cx.request = true}
+			break
+		}
+		cx.routed = routed_quiet(cx.routed, hover)
+	}
+
+	if cx.desc.checks {
+		if !unsettled {settle_check(cx, build, user, build_allocator)}
+		for &b in f.boxes[1:] {
+			if b.senses >= {.Focus, .Click} && b.name == "" && b.label == "" {
+				append(&f.findings, Unnamed_Control{role = b.role, id = b.id, loc = b.loc})
+			}
+		}
+	}
+
+	if cx.focus_requests != {} {resolve_focus(cx)}
+	// The fades (animate) arrive with routed hover and press; until then no
+	// fade has a target to move toward.
+	animating := false
+	paint(cx)
+	text.flush_uploads(ts, &f.draw)
+	text.end_frame(ts)
+	state_evict(&cx.state, cx.frame, cx.pass)
+
+	next := Next_Frame {
+		asap        = animating || cx.request || f.deferred_glyphs,
+		deadline_ns = cx.wake_at.? or_else 0,
+	}
+	hash := draw.list_hash(&f.draw)
+	cx.prev, cx.curr = cx.curr, cx.prev
+	cx.in_frame = false
+	return {
+		draw = &cx.prev.draw,
+		hash = hash,
+		present = hash != input.presented_hash,
+		taken = taken,
+		next = next,
+		out = &cx.out,
+		actions = cx.actions_out[:],
+		over_limit = cx.prev.over_limit,
+		findings = cx.prev.findings[:],
+	}
+}
+
+// One build pass into cx.curr, then its layout and its routing snapshot. The
+// previous pass's boxes stay in the frame arena, which the settle check reads.
+@(private = "file")
+run_pass :: proc(cx: ^Context, build: Build_Proc, user: rawptr, build_allocator: mem.Allocator) {
+	f := cx.curr
+	a := f.allocator
+	// Sized like the previous frame, so a warm frame does not grow its lists.
+	f.boxes = make([dynamic]Box, 0, max(len(cx.prev.boxes), 64), a)
+	f.lines = make([dynamic]text.Line, 0, max(len(cx.prev.lines), 16), a)
+	f.canvases = make([dynamic]Canvas_Rec, a)
+	f.routing = {
+		hitboxes    = make([dynamic]Hitbox, 0, max(len(cx.prev.routing.hitboxes), 16), a),
+		focus_order = make([dynamic]Focus_Stop, 0, max(len(cx.prev.routing.focus_order), 16), a),
+		dispatch    = make([dynamic]Dispatch_Node, 0, max(len(cx.prev.routing.dispatch), 16), a),
+		handlers    = make([dynamic]Handler, 0, max(len(cx.prev.routing.handlers), 16), a),
+	}
+	f.layer_roots = {}
+	f.consumed_input = false
+	f.size_mismatch = false
+	f.over_limit = {}
+
+	append(&f.boxes, Box{})
+	append(
+		&f.boxes,
+		Box {
+			id = id_derive(0, "trellis.window", {}),
+			role = .Window,
+			flags = {.Dispatch},
+			style = {w = px(cx.input.size.x), h = px(cx.input.size.y), dir = .Column},
+			loc = #location(),
+		},
+	)
+	f.layer_roots[0] = 1
+	clear(&cx.stack)
+	append(&cx.stack, 1)
+
+	checking_allocator := context.allocator
+	context.allocator = build_allocator
+	build(cx, user)
+	context.allocator = checking_allocator
+
+	ensure(len(cx.stack) == 1, "ui: a box opened in the build was never closed")
+	layout(cx, f)
+	collect(cx, f)
+}
+
+// The hover stack of the pointer against the pass just laid out. A pointer
+// that never entered the window hovers nothing.
+@(private = "file")
+pointer_hover :: proc(cx: ^Context) -> Routed {
+	if !cx.ix.pointer_inside {return {}}
+	return route_hover(&cx.curr.routing, &cx.ix)
+}
+
+@(private = "file")
+settle_check :: proc(cx: ^Context, build: Build_Proc, user: rawptr, build_allocator: mem.Allocator) {
+	f := cx.curr
+	settled := f.boxes[:]
+	actions := len(cx.actions_out)
+	focus := cx.focus_requests
+	cx.routed = routed_quiet(cx.routed, cx.routed)
+	cx.pass += 1
+	run_pass(cx, build, user, build_allocator)
+	cx.focus_requests = focus
+	acted := len(cx.actions_out) > actions
+	resize(&cx.actions_out, actions)
+	if finding, differs := first_difference(settled, f.boxes[:]); differs {
+		append(&f.findings, finding)
+	} else if acted {
+		append(&f.findings, Unsettled{reason = .Action, id = f.boxes[1].id, loc = f.boxes[1].loc})
+	}
+}
+
+// The first box, in pre-order, that two builds of the same state describe
+// differently.
+@(private = "file")
+first_difference :: proc(a, b: []Box) -> (Unsettled, bool) {
+	for i in 1 ..< min(len(a), len(b)) {
+		x, y := &a[i], &b[i]
+		if x.id != y.id || x.parent != y.parent || x.role != y.role || x.layer != y.layer {
+			return {reason = .Structure, id = y.id, loc = y.loc}, true
+		}
+		if x.style != y.style || x.label != y.label || x.name != y.name || x.flags != y.flags || x.senses != y.senses || x.scroll != y.scroll || x.key_context != y.key_context {
+			return {reason = .Content, id = y.id, loc = y.loc}, true
+		}
+	}
+	if len(a) != len(b) {
+		extra := &a[len(b)] if len(a) > len(b) else &b[len(a)]
+		return {reason = .Structure, id = extra.id, loc = extra.loc}, true
+	}
+	return {}, false
 }
 
 // Asks for another frame at the next vsync even if nothing else happens. For
 // work the application knows is pending (a channel with queued batches).
 request_frame :: proc(cx: ^Context) {
-	unimplemented()
+	cx.request = true
 }
 
 // Asks for a frame once the frame clock (now_ns) reaches `time_ns`, even if
@@ -353,8 +511,7 @@ request_frame :: proc(cx: ^Context) {
 // wants it stops asking. The timer's state is therefore the application's own
 // (the time it is waiting for), and there is nothing to cancel.
 request_frame_at :: proc(cx: ^Context, time_ns: i64) {
-	// cx.wake_at = min(cx.wake_at.? or_else time_ns, time_ns)
-	unimplemented()
+	cx.wake_at = min(cx.wake_at.? or_else time_ns, time_ns)
 }
 
 // The frame's time: Frame_Input.time_ns. Monotonic, in nanoseconds, and the
@@ -363,8 +520,7 @@ request_frame_at :: proc(cx: ^Context, time_ns: i64) {
 // the first, and a test that moves the harness clock moves the application
 // with it.
 now_ns :: proc(cx: ^Context) -> i64 {
-	// return cx.input.time_ns
-	unimplemented()
+	return cx.input.time_ns
 }
 
 // True during the second build pass of a frame, and during the extra pass of
@@ -382,12 +538,11 @@ now_ns :: proc(cx: ^Context) -> i64 {
 // Everything else a build does is reading application state and describing
 // boxes, which is safe to repeat.
 settling :: proc(cx: ^Context) -> bool {
-	// return cx.pass > 0
-	unimplemented()
+	return cx.pass > 0
 }
 
 theme :: proc(cx: ^Context) -> ^Theme {
-	unimplemented()
+	return cx.desc.theme
 }
 
 // ---------------------------------------------------------------------------
@@ -489,12 +644,12 @@ Window_Action :: union {
 // Opens another window after this frame. `build` receives `user` typed, the
 // same as host.open_window.
 open_window :: proc(cx: ^Context, desc: Window_Desc, user: ^$T, build: proc(cx: ^Context, user: ^T)) {
-	// append(&cx.actions_out, Open_Window{desc, rawptr(user), transmute(Build_Proc)build})
-	unimplemented()
+	append(&cx.actions_out, Open_Window{desc, rawptr(user), transmute(Build_Proc)build})
 }
 
+// The text is copied into the frame arena, so a temporary is a fine argument.
 clipboard_set :: proc(cx: ^Context, s: string) {
-	unimplemented()
+	append(&cx.actions_out, Clipboard_Write{strings.clone(s, cx.curr.allocator)})
 }
 
 // ---------------------------------------------------------------------------

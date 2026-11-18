@@ -368,9 +368,12 @@ route_hover :: proc(snapshot: ^Routing_Snapshot, ix: ^Interaction) -> Routed {
 // releases, clicks, drag and scroll deltas, pinch, actions, text, IME, clipboard,
 // dismissals, window events, drops): the second build pass sees no events,
 // because each event is delivered once.
+//
+// Held buttons and drags live in Interaction, not in Routed, so they carry over
+// by themselves; of a Routed only the hover stack is state.
 @(private)
 routed_quiet :: proc(r: Routed, hover: Routed) -> Routed {
-	unimplemented()
+	return {hover = hover.hover, hover_len = hover.hover_len, hot = hover.hot}
 }
 
 // ---------------------------------------------------------------------------
