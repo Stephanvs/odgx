@@ -88,29 +88,48 @@ Error :: enum u8 {
 }
 
 init :: proc(p: ^Platform, desc: Desc) -> Error {
-	unimplemented()
+	p^ = {desc = desc}
+	return _init(p)
 }
 
+// Closes every window still open.
 destroy :: proc(p: ^Platform) {
-	unimplemented()
+	for state, i in p.windows {
+		if state.alive {window_close(p, Window(i + 1))}
+	}
+	_destroy(p)
+	p^ = {}
 }
 
 // Creates a hidden window. The host shows it after its first frame is
 // presented, so a window never flashes white.
 window_open :: proc(p: ^Platform, desc: ui.Window_Desc) -> (Window, Error) {
-	unimplemented()
+	for &state, i in p.windows {
+		if state.alive {continue}
+		if err := _window_open(p, i, desc); err != .None {
+			state = {}
+			return 0, err
+		}
+		state.alive = true
+		return Window(i + 1), .None
+	}
+	return 0, .Too_Many_Windows
 }
 
-window_show :: proc(p: ^Platform, w: Window) {
-	unimplemented()
+// Shows the window. With activate = false it appears without taking focus from
+// the window the user is working in, as a capture run needs.
+window_show :: proc(p: ^Platform, w: Window, activate := true) {
+	_window_show(p, window_state(p, w), activate)
 }
 
 window_close :: proc(p: ^Platform, w: Window) {
-	unimplemented()
+	state := window_state(p, w)
+	_window_close(p, state)
+	state^ = {}
 }
 
 window_info :: proc(p: ^Platform, w: Window) -> Window_Info {
-	unimplemented()
+	return window_state(p, w).info
 }
 
 // Stores a copy of the window's published state (cursor, IME caret, hit
@@ -127,7 +146,7 @@ window_act :: proc(p: ^Platform, w: Window, action: ui.Window_Action) {
 
 // What the GPU backend renders into for this window.
 surface_target :: proc(p: ^Platform, w: Window) -> gpu.Target {
-	unimplemented()
+	return _surface_target(window_state(p, w))
 }
 
 // Waits for OS events, a wake, a waitable, or the timeout, then drains every
@@ -136,7 +155,7 @@ surface_target :: proc(p: ^Platform, w: Window) -> gpu.Target {
 // timeout_ms: -1 waits forever, 0 polls.
 // waitables: OS objects to wake on as well (D3D11 frame-latency waitables).
 pump :: proc(p: ^Platform, timeout_ms: i64, waitables: []rawptr, out: ^[dynamic]Event_Out, event_allocator := context.allocator) {
-	unimplemented()
+	_pump(p, timeout_ms, waitables, out, event_allocator)
 }
 
 // Unblocks pump from any thread. Contextless and lock-free: SetEvent, CFRunLoopSourceSignal
@@ -160,5 +179,11 @@ os_settings :: proc(p: ^Platform) -> ui.OS_Settings {
 
 // A monotonic clock in nanoseconds: the only clock the host gives the UI.
 now_ns :: proc() -> i64 {
-	unimplemented()
+	return _now_ns()
+}
+
+@(private)
+window_state :: proc(p: ^Platform, w: Window) -> ^Window_State {
+	ensure(w > 0 && int(w) <= MAX_WINDOWS && p.windows[w - 1].alive, "stale or invalid platform.Window")
+	return &p.windows[w - 1]
 }
