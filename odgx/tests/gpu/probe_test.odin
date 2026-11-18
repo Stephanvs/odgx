@@ -134,6 +134,43 @@ shadow_falls_off_monotonically_and_symmetrically :: proc(t: ^testing.T) {
 	}
 }
 
+// A box 96 px long and 2 px tall, far thinner than its blur. The blur of a
+// sharp box is separable: alpha = G(x; 16, 112) * G(y; 63, 65), where
+// G(t; lo, hi) = 0.5 * (erf((t - lo) / (8 * sqrt 2)) - erf((t - hi) / (8 * sqrt 2))).
+// Mid-box G(x) is 1 and G(64.5) is 0.0994, so white shows through as 230. Half
+// a pixel past either end G(x) is 0.475, so alpha is 0.0472 and white shows as 243.
+@(test)
+thin_shadow_fades_at_its_ends_as_the_exact_gaussian_does :: proc(t: ^testing.T) {
+	list: draw.List
+	draw.list_init(&list, 16)
+	defer draw.list_destroy(&list)
+	draw.list_reset(&list, {128, 128}, WHITE)
+	draw.push(&list, draw.shadow_instance({{16, 63}, {112, 65}}, radius = 0, sigma = 8, spread = 0, color = BLACK))
+
+	for renderer in Renderer {
+		p := render(t, renderer, &list)
+		defer delete(p.img.pixels)
+		expect_pixel(t, p, 64, 64, {230, 230, 230, 255})
+		expect_pixel(t, p, 112, 64, {243, 243, 243, 255}, tolerance = 2)
+		expect_pixel(t, p, 15, 64, {243, 243, 243, 255}, tolerance = 2)
+
+		for k in 0 ..< 64 {
+			right, left := pixel(p, 64 + k, 64), pixel(p, 63 - k, 64)
+			testing.expectf(t, abs(int(right.r) - int(left.r)) <= 1, "%v: row not symmetric at offset %d: %v and %v", renderer, k, left, right)
+			if k > 0 {
+				testing.expectf(t, right.r >= pixel(p, 63 + k, 64).r, "%v: shadow darkens outward at x = %d", renderer, 64 + k)
+			}
+		}
+		for k in 0 ..< 32 {
+			below, above := pixel(p, 64, 64 + k), pixel(p, 64, 63 - k)
+			testing.expectf(t, abs(int(below.r) - int(above.r)) <= 1, "%v: column not symmetric at offset %d: %v and %v", renderer, k, above, below)
+			if k > 0 {
+				testing.expectf(t, below.r >= pixel(p, 64, 63 + k).r, "%v: shadow darkens outward at y = %d", renderer, 64 + k)
+			}
+		}
+	}
+}
+
 @(test)
 clip_cuts_a_rectangle :: proc(t: ^testing.T) {
 	list := scene(BLUE)
