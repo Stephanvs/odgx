@@ -9,11 +9,14 @@
 // and function names, kept small by a small primitive set (about 300 lines each):
 //   vertex   instance = instances[instance_id] (structured buffer in D3D11 and Metal;
 //            four per-instance vec4 attributes in GL). corner = vertex_id of a
-//            4-vertex triangle strip. Rect, Glyph, Glyph_Sdf, Image: the rect through
-//            xforms[xform], grown 1 px for analytic anti-aliasing; with Pixel_Snap,
-//            edges rounded to target pixels; then clamped to clips[clip] with uv
-//            adjusted, so clipping axis-aligned quads costs no discard. Shadow: grown
-//            by 3 sigma. Line: an oriented quad around the segment, width + 1 px.
+//            4-vertex triangle strip. Rect, Shadow, Glyph, Glyph_Sdf, Image: the rect
+//            through xforms[xform]; with Pixel_Snap, each edge rounded to the nearest
+//            target pixel, a half to the even one (HLSL round); then grown, and
+//            clamped to clips[clip] with uv adjusted, so clipping axis-aligned quads
+//            costs no discard. Rect grows by its edge softness + 1 px for analytic
+//            anti-aliasing, Shadow by 3 sigma + 1 px. Glyph, Glyph_Sdf, and Image keep
+//            their exact rectangle and do not grow: their coverage is in the texture.
+//            Line: an oriented quad around the segment, width + 1 px.
 //   pixel    Rect      rounded-box distance (per-corner radii), border by an inner
 //                      distance, Border_* flags choose sides. Each radius is clamped
 //                      on its own to half the rectangle's shorter side, the rule of
