@@ -18,6 +18,7 @@ host ──► platform ──► ui ──► text ──► draw
   └──► gpu, ui, text, draw              uitest ──► ui, text, draw
 ```
 
+- A package may import any package below it in the diagram, not only the next one. `platform` imports `draw` for the conversions between logical and target pixels.
 - `ui` imports neither `platform` nor `gpu`, and it never calls an OS or a GPU API.
 - OS types stay inside `platform`. GPU API types stay inside `gpu`.
 - Use only Odin's `base:` and `core:` packages and the `vendor:` packages that the plan names. Add no other dependency.
@@ -41,18 +42,25 @@ Run every command from this folder. Each task prints one line per item and write
 ```
 odin run tools/task -collection:trellis=. -- check
 odin run tools/task -collection:trellis=. -- test draw
+odin run tools/task -collection:trellis=. -- test -debug draw
+odin run tools/task -collection:trellis=. -- examples
+odin run tools/task -collection:trellis=. -- compare a.png b.png
 ```
 
-- `check` type-checks every package directory for Windows, macOS, and Linux. Run it before every commit.
-- `test` runs the test packages you name, or all of them when you name none. A test package is a directory under `tests/` or an `examples/*_test` directory.
+- `check` type-checks every package directory for Windows, macOS, and Linux, and fails when a compiled shader no longer matches its source. Run it before every commit.
+- `test` runs the test packages you name, or all of them when you name none. A test package is a directory under `tests/`, an `examples/*_test` directory, or `tools/task` itself. With `-debug` it builds them with `-debug`, which turns on the asserts that a default build leaves out.
+- `examples` builds every example into `build/`.
+- `compare` prints the largest difference per channel between two PNGs and fails above a tolerance of 2.
+- `shaders` recompiles `gpu/shaders/ui.hlsl`, and `goldens` regenerates the golden images. Run them only when you mean to change those files.
 - `odin run` and `odin test` write their executable to the current directory. When you call them yourself, pass `-out:` with a path under `build/`.
-
 ## Test behavior
 
 - Put the tests of a package in `tests/<package>/`. A test calls the package the way an application does and compares the result with a literal expected value.
 - Add no procedure to a package only so that a test can call it.
 - A change to rendering needs a picture as evidence: a golden PNG under `tests/gpu/golden/<backend>/`, or a capture under `build/captures/`.
 - A build that compiles proves nothing about behavior. Run the program or the test, and report what it printed or drew.
+- A test that opens a window keeps it hidden and sends input only to that window, with `SendMessageW` or `PostMessageW`. No test injects input into the session, activates a window, or reads or writes the system clipboard. A person may be working on the same desktop.
+- To drive a whole program, set `TRELLIS_SCRIPT` to a script file. The host then injects the events itself. `TRELLIS_TRACE=1` prints one line per frame, and `TRELLIS_CAPTURE=<dir>` writes each presented frame as a PNG.
 
 ## Commit
 

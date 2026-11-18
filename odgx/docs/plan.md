@@ -212,6 +212,13 @@ odin build src -collection:trellis=../trellis -collection:canopy=src -o:speed -s
 
 Windows first. Each milestone ends in something a person or an agent can run and check.
 
+**Where the work stands on 2026-11-18.**
+- Done: M0, M1, M2, M3, and M4. `examples/hello` opens a window, draws through Direct3D 11, counts a click, and renders no frame while idle. M2's decision gate is still open: the owner has not yet judged the 100 percent capture.
+- Done ahead of their milestone: the Win32 layer that M5, M6, and M7 need (input, input methods, the custom title bar, DPI changes), the GPU half of M8 (retained layers, lines, distance-field glyphs), and a CPU renderer of the shader contract, `gpu.reference_render`.
+- In progress: the UI half of M5.
+- Not started: M6, the rest of M7, the UI half of M8, and M9.
+- M10 and M11 need a Mac and a Linux machine to run them on. Their code type-checks from Windows and nothing more.
+
 | # | Builds | Done when |
 | --- | --- | --- |
 | M0 | Done. Odin and the MSVC C++ build tools are installed. Every package and example type-checks for all three OS targets, and the examples link. `tools/task` runs the checks, the tests, and the example builds. The workbench example embeds the Lucide icon font | `odin run tools/task -collection:trellis=. -- check` exits 0 |
