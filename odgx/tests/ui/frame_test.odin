@@ -82,6 +82,40 @@ a_warm_frame_allocates_nothing_outside_the_frame_arena_and_the_fixed_pools :: pr
 	testing.expect_value(t, track.total_allocation_count - before, 0)
 }
 
+clicky_build :: proc(cx: ^ui.Context, s: ^Counter) {
+	if ui.v_flex(cx, {gap = 4, pad = ui.pad_all(4), hover = {bg = {40, 40, 40, 255}}}) {
+		ui.interact(cx, {.Scroll})
+		ui.label(cx, "Static text")
+		if ui.button(cx, "Add").clicked {s.count += 1}
+	}
+}
+
+@(test)
+a_warm_frame_with_input_allocates_nothing_outside_the_frame_arena_and_the_fixed_pools :: proc(t: ^testing.T) {
+	track: mem.Tracking_Allocator
+	mem.tracking_allocator_init(&track, context.allocator)
+	defer mem.tracking_allocator_destroy(&track)
+	context.allocator = mem.tracking_allocator(&track)
+
+	h: uitest.Harness
+	uitest.init(&h, {size = {200, 100}})
+	defer uitest.destroy(&h)
+	s: Counter
+	uitest.run(&h, &s, clicky_build)
+	add, _ := uitest.find(&h, {role = .Button, name = "Add"})
+	interact :: proc(h: ^uitest.Harness, s: ^Counter, at: ui.Logical) {
+		uitest.click_at(h, at)
+		uitest.scroll(h, at, {0, 3})
+		uitest.pointer_move(h, {150, 80})
+		uitest.run(h, s, clicky_build)
+	}
+	for _ in 0 ..< 3 {interact(&h, &s, center(add))}
+	before := track.total_allocation_count
+	for _ in 0 ..< 5 {interact(&h, &s, center(add))}
+	testing.expect_value(t, track.total_allocation_count - before, 0)
+	testing.expect_value(t, s.count, 8)
+}
+
 scale_build :: proc(cx: ^ui.Context, _: ^Nothing) {
 	c := ui.theme(cx).colors
 	if ui.v_flex(cx, {pad = ui.pad_all(3), gap = 1.5, bg = c.panel_background, border_w = 1, radius = 4}) {
