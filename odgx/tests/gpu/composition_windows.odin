@@ -382,3 +382,59 @@ a_window_moved_to_another_device_always_shows_a_whole_frame :: proc(t: ^testing.
 	testing.expectf(t, watch.samples >= MOVES * 3, "the compositor was read %d times across %d moves", watch.samples, MOVES)
 	testing.expectf(t, watch.wrong == 0, "%d of %d reads showed something other than the frame; the first showed %06X where the frame has %06X", watch.wrong, watch.samples, watch.first[0], watch.first[1])
 }
+// A window that has moved to another device is resized before the new surface
+// presents. Until that present, the window shows the old device's last frame,
+// so it must show that frame stretched to the new size, as on one device:
+// larger, then smaller. Then the new surface's frame shows at its own size.
+@(test)
+a_window_resized_between_a_move_and_its_first_present_shows_its_last_frame_stretched :: proc(t: ^testing.T) {
+	devices: [2]^gpu.Device
+	for adapter, i in ([2]gpu.Adapter{.Software, .Hardware}) {
+		err: gpu.Error
+		devices[i], err = gpu.device_create({adapter = adapter})
+		if !testing.expect_value(t, err, gpu.Error.None) {return}
+	}
+	defer for d in devices {gpu.device_destroy(d)}
+	list: draw.List
+	draw.list_init(&list, 4)
+	defer draw.list_destroy(&list)
+
+	size := [2]i32{200, 120}
+	for step in ([?][2]i32{{320, 200}, {150, 90}}) {
+		hwnd := open_test_window(size, shown = true)
+		if !testing.expect(t, hwnd != nil, "the test window opened") {return}
+		defer win32.DestroyWindow(hwnd)
+		s, surface_err := gpu.surface_create(devices[0], gpu.Hwnd_Target{rawptr(hwnd)}, size)
+		if !testing.expect_value(t, surface_err, gpu.Error.None) {return}
+		edged_frame(&list, size)
+		testing.expect_value(t, gpu.render(devices[0], s, &list), gpu.Status.Ok)
+		first := read_when_shown(hwnd, size, {{{size.x - 2, size.y / 2}, EDGE}, {{size.x / 3, size.y / 3}, FILL}})
+		if !testing.expect(t, first != nil, "PrintWindow read the window") {return}
+		delete(first)
+
+		moved, move_err := gpu.surface_move(devices[0], s, devices[1])
+		if !testing.expect_value(t, move_err, gpu.Error.None) {return}
+		win32.SetWindowPos(hwnd, nil, 0, 0, step.x, step.y, win32.SWP_NOMOVE | win32.SWP_NOZORDER | win32.SWP_NOACTIVATE)
+		testing.expect_value(t, gpu.surface_resize(devices[1], moved, step), gpu.Status.Ok)
+		stretched := read_when_shown(hwnd, step, {{{step.x - 2, step.y / 2}, EDGE}, {{step.x / 2, step.y - 2}, EDGE}, {{step.x / 3, step.y / 3}, FILL}})
+		defer delete(stretched)
+		if !testing.expect(t, stretched != nil, "PrintWindow read the window") {return}
+		right := rgb_at(stretched, step, step.x - 2, step.y / 2)
+		bottom := rgb_at(stretched, step, step.x / 2, step.y - 2)
+		middle := rgb_at(stretched, step, step.x / 3, step.y / 3)
+		testing.expectf(t, near(right, EDGE), "at %v after the move the new right edge shows %06X, not the last frame's edge %06X", step, right, EDGE >> 8)
+		testing.expectf(t, near(bottom, EDGE), "at %v after the move the new bottom edge shows %06X, not the last frame's edge %06X", step, bottom, EDGE >> 8)
+		testing.expectf(t, near(middle, FILL), "at %v after the move the middle shows %06X, not the last frame's fill %06X", step, middle, FILL >> 8)
+
+		edged_frame(&list, step)
+		testing.expect_value(t, gpu.render(devices[1], moved, &list), gpu.Status.Ok)
+		gpu.surface_destroy(devices[0], s)
+		shown := read_when_shown(hwnd, step, {{{step.x - EDGE_WIDTH - 2, step.y / 2}, FILL}, {{step.x - 2, step.y / 2}, EDGE}})
+		defer delete(shown)
+		if !testing.expect(t, shown != nil, "PrintWindow read the window") {return}
+		inside := rgb_at(shown, step, step.x - EDGE_WIDTH - 2, step.y / 2)
+		edge := rgb_at(shown, step, step.x - 2, step.y / 2)
+		testing.expectf(t, near(inside, FILL) && near(edge, EDGE), "at %v the new device's frame shows at its own size: %06X left of its edge, %06X on it", step, inside, edge)
+		gpu.surface_destroy(devices[1], moved)
+	}
+}
