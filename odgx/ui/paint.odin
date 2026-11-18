@@ -165,8 +165,9 @@ Edit_Decoration :: struct {
 //           overflows and wrap is off; one line per Frame.lines entry when wrapped.
 //   opacity an opening overlay's Slot.open_t scales the alpha of everything it
 //           and its subtree emit
-//   limits  draw.push returns false at max_instances: record Limit.Instances in
-//           f.over_limit and stop emitting; the frame shows what fit.
+//   limits  at max_instances, or with the clip table full, record
+//           Limit.Instances or Limit.Clips in f.over_limit and stop emitting;
+//           the frame shows what fit.
 //   decoration (caret, selection, composition underline, chrome
 //           glyphs)
 //   canvas  splice the recording: each of its transforms composed with the
@@ -188,15 +189,11 @@ paint :: proc(cx: ^Context) {
 		opacity[i] = opacity[b.parent] if b.parent != 0 else 1
 		if opens_overlay(f, b) {opacity[i] *= b.slot.open_t}
 		first := len(f.draw.instances)
-		if !paint_box(cx, f, b) {
-			limit_hit(cx, .Instances)
+		stopped := paint_box(cx, f, b)
+		if stopped == nil && b.canvas != 0 {stopped = paint_canvas(cx, f, b)}
+		if limit, full := stopped.?; full {
+			limit_hit(cx, limit)
 			return
-		}
-		if b.canvas != 0 {
-			if limit, full := paint_canvas(cx, f, b).?; full {
-				limit_hit(cx, limit)
-				return
-			}
 		}
 		// A retained layer has no per-instance alpha to scale: it draws opaque
 		// inside an overlay that is still fading in.
@@ -209,17 +206,17 @@ paint :: proc(cx: ^Context) {
 	}
 }
 
-// False when the list is full: the frame then shows what fit.
+// The limit that stopped it, if one did: the frame then shows what fit.
 @(private = "file")
-paint_box :: proc(cx: ^Context, f: ^Frame, b: ^Box) -> bool {
+paint_box :: proc(cx: ^Context, f: ^Frame, b: ^Box) -> Maybe(Limit) {
 	scale := cx.input.scale
 	th := cx.desc.theme
 	clip_px := snap(draw.rect_to_target(b.clip, scale))
-	if clip_px.min.x >= clip_px.max.x || clip_px.min.y >= clip_px.max.y {return true}
+	if clip_px.min.x >= clip_px.max.x || clip_px.min.y >= clip_px.max.y {return nil}
 	rect := snap(draw.rect_to_target(b.rect, scale))
 	// A shadow reaches past its box, so only a flat box is skipped this way.
 	visible := draw.rect_intersect(rect, clip_px)
-	if b.style.elevation == .Flat && (visible.min.x >= visible.max.x || visible.min.y >= visible.max.y) {return true}
+	if b.style.elevation == .Flat && (visible.min.x >= visible.max.x || visible.min.y >= visible.max.y) {return nil}
 	radius := b.style.radius * scale
 
 	shadows: []Shadow
@@ -256,22 +253,34 @@ paint_box :: proc(cx: ^Context, f: ^Frame, b: ^Box) -> bool {
 		if editing {paint_selection(cx, f, b, edit, clip_px) or_return}
 		paint_label(cx, f, b, clip_px, text_color) or_return
 		if editing {paint_caret(cx, f, b, edit, clip_px, text_color) or_return}
-		return true
+		return nil
 	case .Icon:
 		if text_color == {} {text_color = th.colors.icon}
 		return paint_icon(cx, f, b, clip_px, text_color)
 	}
-	return true
+	return nil
 }
 
-// Pushes `inst` clipped to `clip` (target px). A clip enters the list only
-// with an instance that uses it, so a box that draws nothing changes nothing
-// in the list, and its hash stays the same.
+// Pushes `inst` clipped to `clip` (target px), or returns the limit that
+// refuses it. A clip enters the list only with an instance that uses it, so a
+// box that draws nothing changes nothing in the list, and its hash stays the
+// same.
 @(private = "file")
-emit :: proc(f: ^Frame, inst: draw.Instance, clip: draw.Rect) -> bool {
+emit :: proc(f: ^Frame, inst: draw.Instance, clip: draw.Rect) -> Maybe(Limit) {
 	clipped := inst
-	clipped.clip = draw.push_clip(&f.draw, clip)
-	return draw.push(&f.draw, clipped)
+	clipped.clip = push_clip(f, clip) or_return
+	if !draw.push(&f.draw, clipped) {return .Instances}
+	return nil
+}
+
+// draw.push_clip, with a full table reported instead of stopping the program.
+// The table holds as many entries as a Clip_Index counts, and a clip equal to
+// the last one shares its entry.
+@(private = "file")
+push_clip :: proc(f: ^Frame, clip: draw.Rect) -> (draw.Clip_Index, Maybe(Limit)) {
+	clips := f.draw.clips[:]
+	if clips[len(clips) - 1] != clip && len(clips) >= int(max(draw.Clip_Index)) {return 0, .Clips}
+	return draw.push_clip(&f.draw, clip), nil
 }
 
 @(private = "file", rodata)
@@ -286,9 +295,9 @@ SIDE_FLAGS := [Side]draw.Instance_Flag {
 // wrapped text draws one line per Frame.lines entry. Text is clipped to its own
 // box only when it overflows it, so neighbors keep sharing one clip.
 @(private = "file")
-paint_label :: proc(cx: ^Context, f: ^Frame, b: ^Box, clip_px: draw.Rect, color: Color) -> bool {
+paint_label :: proc(cx: ^Context, f: ^Frame, b: ^Box, clip_px: draw.Rect, color: Color) -> Maybe(Limit) {
 	run := b.run
-	if run == nil || len(run.glyphs) == 0 {return true}
+	if run == nil || len(run.glyphs) == 0 {return nil}
 	ts := cx.desc.text_system
 	scale := cx.input.scale
 	size := text_px(cx, b)
@@ -331,7 +340,7 @@ paint_label :: proc(cx: ^Context, f: ^Frame, b: ^Box, clip_px: draw.Rect, color:
 			for g in ellipsis.glyphs {glyph_instance(cx, f, g, at, baseline, px, color, clip) or_return}
 		}
 	}
-	return true
+	return nil
 }
 
 // The caret's width in logical px, as in Zed.
@@ -348,9 +357,9 @@ label_x :: proc(cx: ^Context, b: ^Box, at: int) -> f32 {
 
 // A text field's selection, behind its text, over the label's full height.
 @(private = "file")
-paint_selection :: proc(cx: ^Context, f: ^Frame, b: ^Box, edit: Edit_Decoration, clip_px: draw.Rect) -> bool {
+paint_selection :: proc(cx: ^Context, f: ^Frame, b: ^Box, edit: Edit_Decoration, clip_px: draw.Rect) -> Maybe(Limit) {
 	lo, hi := min(edit.caret, edit.anchor), max(edit.caret, edit.anchor)
-	if lo == hi {return true}
+	if lo == hi {return nil}
 	scale := cx.input.scale
 	inst := draw.rect_instance(snap({{label_x(cx, b, lo), b.rect.min.y * scale}, {label_x(cx, b, hi), b.rect.max.y * scale}}), cx.desc.theme.colors.text_selection_background)
 	return emit(f, inst, clip_px)
@@ -359,7 +368,7 @@ paint_selection :: proc(cx: ^Context, f: ^Frame, b: ^Box, edit: Edit_Decoration,
 // A composition's underline, one physical pixel under the baseline, and the
 // caret in text_accent, over the text.
 @(private = "file")
-paint_caret :: proc(cx: ^Context, f: ^Frame, b: ^Box, edit: Edit_Decoration, clip_px: draw.Rect, color: Color) -> bool {
+paint_caret :: proc(cx: ^Context, f: ^Frame, b: ^Box, edit: Edit_Decoration, clip_px: draw.Rect, color: Color) -> Maybe(Limit) {
 	scale := cx.input.scale
 	if edit.compose[0] != edit.compose[1] {
 		thickness := max(1, math.round(scale))
@@ -372,14 +381,14 @@ paint_caret :: proc(cx: ^Context, f: ^Frame, b: ^Box, edit: Edit_Decoration, cli
 		inst := draw.rect_instance({{x, math.round(b.rect.min.y * scale)}, {x + max(1, math.round(CARET_WIDTH * scale)), math.round(b.rect.max.y * scale)}}, cx.desc.theme.colors.text_accent)
 		emit(f, inst, clip_px) or_return
 	}
-	return true
+	return nil
 }
 
 // A Chrome_Glyph centered in `rect` (target px): 10 logical px across in a box
 // as large as a window's caption button, smaller in a small box. The strokes
 // are whole physical pixels on pixel centers, so they stay crisp at any scale.
 @(private = "file")
-paint_chrome_glyph :: proc(f: ^Frame, glyph: Chrome_Glyph, rect: draw.Rect, color: Color, scale: f32, clip: draw.Rect) -> bool {
+paint_chrome_glyph :: proc(f: ^Frame, glyph: Chrome_Glyph, rect: draw.Rect, color: Color, scale: f32, clip: draw.Rect) -> Maybe(Limit) {
 	size := rect.max - rect.min
 	half := math.round(clamp(min(size.x, size.y) / 4, 3 * scale, 5 * scale))
 	width := max(1, math.floor(scale))
@@ -418,16 +427,16 @@ paint_chrome_glyph :: proc(f: ^Frame, glyph: Chrome_Glyph, rect: draw.Rect, colo
 		n = 2
 	}
 	for s in strokes[:n] {emit(f, draw.line_instance(s[0], s[1], width, color), clip) or_return}
-	return true
+	return nil
 }
 
 // The icon's advance and its face's line box are centered in the box, so an
 // icon sits where its designer drew it inside the em square.
 @(private = "file")
-paint_icon :: proc(cx: ^Context, f: ^Frame, b: ^Box, clip: draw.Rect, color: Color) -> bool {
+paint_icon :: proc(cx: ^Context, f: ^Frame, b: ^Box, clip: draw.Rect, color: Color) -> Maybe(Limit) {
 	ts := cx.desc.text_system
 	run := text.shape_cached(ts, b.label, .Icons)
-	if run == nil || len(run.glyphs) == 0 {return true}
+	if run == nil || len(run.glyphs) == 0 {return nil}
 	scale := cx.input.scale
 	px := text_px(cx, b) * scale
 	metrics := text.line_metrics(ts, .Icons, px)
@@ -465,10 +474,11 @@ paint_canvas :: proc(cx: ^Context, f: ^Frame, b: ^Box) -> Maybe(Limit) {
 		case Canvas_Instance:
 			inst := v.instance
 			inst.xform = list_xform(f, rec, pushed, v.xform, origin, scale)
-			if !emit(f, inst, clip) {return .Instances}
+			emit(f, inst, clip) or_return
 		case Canvas_Retained:
 			xform := draw.push_xform(&f.draw, canvas_to_target(v.xform, origin, scale))
-			if !draw.push_retained(&f.draw, cx.desc.store, v.layer, xform, draw.push_clip(&f.draw, clip)) {return .Commands}
+			index := push_clip(f, clip) or_return
+			if !draw.push_retained(&f.draw, cx.desc.store, v.layer, xform, index) {return .Commands}
 		case Canvas_Text:
 			if v.run == nil {continue}
 			if v.xform == 0 {
@@ -478,7 +488,7 @@ paint_canvas :: proc(cx: ^Context, f: ^Frame, b: ^Box) -> Maybe(Limit) {
 				pen := (origin.x + v.origin.x) * scale
 				baseline := math.round((origin.y + v.origin.y) * scale)
 				for g in v.run.glyphs {
-					if !glyph_instance(cx, f, g, pen, baseline, px, v.color, clip) {return .Instances}
+					glyph_instance(cx, f, g, pen, baseline, px, v.color, clip) or_return
 				}
 				continue
 			}
@@ -499,7 +509,7 @@ paint_canvas :: proc(cx: ^Context, f: ^Frame, b: ^Box) -> Maybe(Limit) {
 				at := v.origin + ([2]f32{g.x_em, g.y_em} + slot.offset) * v.size
 				inst := draw.sprite_instance({at, at + slot.size * v.size}, slot.uv, slot.page, v.color, .Glyph_Sdf)
 				inst.xform = xform
-				if !emit(f, inst, clip) {return .Instances}
+				emit(f, inst, clip) or_return
 			}
 		}
 	}
@@ -517,17 +527,17 @@ canvas_to_target :: proc(xf: draw.Xform, origin: [2]f32, scale: f32) -> draw.Xfo
 // start of the run). A glyph that is not ready is no failure: Deferred asks for
 // another frame, and Empty and Failed draw nothing.
 @(private = "file")
-glyph_instance :: proc(cx: ^Context, f: ^Frame, g: text.Glyph, pen, baseline, px: f32, color: Color, clip: draw.Rect) -> bool {
-	if .Line_Break in g.flags {return true}
+glyph_instance :: proc(cx: ^Context, f: ^Frame, g: text.Glyph, pen, baseline, px: f32, color: Color, clip: draw.Rect) -> Maybe(Limit) {
+	if .Line_Break in g.flags {return nil}
 	key, x := text.glyph_key_for(g, px, pen + g.x_em * px, .Coverage)
 	slot, status := text.glyph(cx.desc.text_system, key)
 	switch status {
 	case .Ready:
 	case .Deferred:
 		f.deferred_glyphs = true
-		return true
+		return nil
 	case .Empty, .Failed:
-		return true
+		return nil
 	}
 	at := [2]f32{x + slot.offset.x, baseline + math.round(g.y_em * px) + slot.offset.y}
 	return emit(f, draw.sprite_instance({at, at + slot.size}, slot.uv, slot.page, color, .Glyph), clip)
