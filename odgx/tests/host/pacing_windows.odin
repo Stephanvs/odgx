@@ -69,9 +69,43 @@ PACING_TITLE :: "trellis host pacing"
 PACING_FRAMES :: 64
 PACING_SKIPPED :: 2
 
+// The first frame an animating window drew on the hardware device, as its
+// build saw it.
+Move_Seen :: struct {
+	frame:     int, // among the window's frames; -1 = none drew on the hardware device
+	refreshed: bool, // the window's display had refreshed since the frame before asked for it
+	waited_ns: i64, // since the frame before ended
+}
+
+// Records this frame of window slot 0 in `seen` if it is the first that draws
+// on the hardware device.
+see_move :: proc(cx: ^ui.Context, h: ^host.Host, frame: int, seen: ^Move_Seen) {
+	if seen.frame >= 0 || h.device.adapter != .Hardware {return}
+	slot := &h.windows[0]
+	seen^ = {frame, platform.window_refreshed(&h.platform_layer, slot.os), ui.now_ns(cx) - slot.finished_ns}
+}
+
+// The move to the hardware device adds no frame to an animation: the frame of
+// the move is the one the pacing rule lets run, after a refresh of the display
+// or after host.REFRESH_TIMEOUT_NS without one. An extra frame for the move
+// runs as soon as the device is there, with neither behind it.
+expect_paced_move :: proc(t: ^testing.T, seen: Move_Seen, skipped: int, loc := #caller_location) {
+	if seen.frame < 0 {
+		log.info("skipped: no frame drew on the hardware device, so nothing moved")
+		return
+	}
+	if seen.frame < skipped {
+		log.infof("skipped: the move came with frame %d, before the animation", seen.frame)
+		return
+	}
+	testing.expectf(t, seen.refreshed || seen.waited_ns >= host.REFRESH_TIMEOUT_NS, "frame %d, the move's, ran %.3f ms after the frame before ended, with no refresh behind it", seen.frame, f64(seen.waited_ns) / 1e6, loc = loc)
+}
+
 Pacing_App :: struct {
+	h:      ^host.Host,
 	starts: [PACING_FRAMES]i64,
 	frames: int,
+	move:   Move_Seen,
 }
 
 // Asks for the next frame until PACING_FRAMES have run, then closes the window.
@@ -79,6 +113,7 @@ build_pacing :: proc(cx: ^ui.Context, app: ^Pacing_App) {
 	ui.label(cx, "pacing")
 	if ui.settling(cx) {return}
 	app.starts[app.frames] = ui.now_ns(cx)
+	see_move(cx, app.h, app.frames, &app.move)
 	app.frames += 1
 	if app.frames < PACING_FRAMES {
 		ui.request_frame(cx)
@@ -142,7 +177,10 @@ an_animating_window_runs_one_frame_per_refresh_of_its_display :: proc(t: ^testin
 	init_err := host.init(&h, {app_name = "host test"})
 	if !testing.expectf(t, init_err == nil, "host.init: %v", init_err) {return}
 	defer host.destroy(&h)
-	app: Pacing_App
+	app := Pacing_App {
+		h = &h,
+		move = {frame = -1},
+	}
 	_, open_err := host.open_window(&h, {title = PACING_TITLE, size = {240, 120}}, &app, build_pacing)
 	if !testing.expectf(t, open_err == nil, "host.open_window: %v", open_err) {return}
 	period := display_period_ns(win32.L(PACING_TITLE))
@@ -158,7 +196,8 @@ an_animating_window_runs_one_frame_per_refresh_of_its_display :: proc(t: ^testin
 	}
 	slice.sort(intervals[:])
 	median := intervals[len(intervals) / 2]
-	log.infof("%s; refresh period %.3f ms; %d animation frames: median interval %.3f ms, shortest %.3f ms, longest %.3f ms", state_name(refreshes), f64(period) / 1e6, len(intervals), f64(median) / 1e6, f64(intervals[0]) / 1e6, f64(intervals[len(intervals) - 1]) / 1e6)
+	log.infof("%s; refresh period %.3f ms; %d animation frames: median interval %.3f ms, shortest %.3f ms, longest %.3f ms; the move at frame %d", state_name(refreshes), f64(period) / 1e6, len(intervals), f64(median) / 1e6, f64(intervals[0]) / 1e6, f64(intervals[len(intervals) - 1]) / 1e6, app.move.frame)
+	expect_paced_move(t, app.move, PACING_SKIPPED)
 	if refreshes {
 		testing.expectf(t, abs(median - period) * 100 < period * 3, "the median frame interval %d ns is within 3%% of the refresh period %d ns", median, period)
 	} else {
@@ -174,8 +213,10 @@ RUNG_TITLE :: "trellis host rung"
 PACED_CAPACITY :: 1024
 
 Paced_App :: struct {
+	h:      ^host.Host,
 	starts: [PACED_CAPACITY]i64,
 	frames: int,
+	move:   Move_Seen,
 }
 
 // Asks for the next frame in every frame, until the script quits.
@@ -183,6 +224,7 @@ build_paced :: proc(cx: ^ui.Context, app: ^Paced_App) {
 	ui.label(cx, "paced")
 	if ui.settling(cx) {return}
 	if app.frames < PACED_CAPACITY {app.starts[app.frames] = ui.now_ns(cx)}
+	see_move(cx, app.h, app.frames, &app.move)
 	app.frames += 1
 	ui.request_frame(cx)
 }
@@ -223,6 +265,7 @@ Paced_Run :: struct {
 	period_ns:    i64, // of the animating window's display
 	rung_frames:  int, // of the window whose waker the ringer rings
 	refreshes:    bool, // whether that display refreshed before the run
+	move:         Move_Seen,
 }
 
 // Runs the animating window on the display with the longest refresh period for
@@ -236,7 +279,10 @@ paced_run :: proc(t: ^testing.T, beside_rung: bool) -> (run: Paced_Run, ok: bool
 	init_err := host.init(&h, {app_name = "host test"})
 	if !testing.expectf(t, init_err == nil, "host.init: %v", init_err) {return}
 	defer host.destroy(&h)
-	app: Paced_App
+	app := Paced_App {
+		h = &h,
+		move = {frame = -1},
+	}
 	_, open_err := host.open_window(&h, {title = PACED_TITLE, size = {240, 120}}, &app, build_paced)
 	if !testing.expectf(t, open_err == nil, "host.open_window: %v", open_err) {return}
 	area := slowest_display()
@@ -259,6 +305,7 @@ paced_run :: proc(t: ^testing.T, beside_rung: bool) -> (run: Paced_Run, ok: bool
 	}
 	if !testing.expectf(t, run_err == nil, "host.run: %v", run_err) {return}
 	run.frames = app.frames
+	run.move = app.move
 	run.shortest_ns = max(i64)
 	for frame in PACED_SKIPPED + 1 ..< min(app.frames, PACED_CAPACITY) {
 		run.shortest_ns = min(run.shortest_ns, app.starts[frame] - app.starts[frame - 1])
@@ -294,6 +341,9 @@ an_animation_beside_a_window_woken_every_millisecond_runs_no_more_frames_than_al
 		f64(beside.shortest_ns) / 1e6,
 	)
 	testing.expectf(t, alone.refreshes == beside.refreshes, "the display stayed in one state over both runs: %s, then %s", state_name(alone.refreshes), state_name(beside.refreshes))
+	log.infof("the move at frame %d alone, at frame %d beside", alone.move.frame, beside.move.frame)
+	expect_paced_move(t, alone.move, PACED_SKIPPED)
+	expect_paced_move(t, beside.move, PACED_SKIPPED)
 	testing.expectf(t, beside.frames <= alone.frames + PACED_FRAME_TOLERANCE, "beside the woken window the animation ran %d frames, alone %d", beside.frames, alone.frames)
 	if beside.refreshes {
 		testing.expectf(t, beside.shortest_ns * 2 >= beside.period_ns, "the shortest interval beside the woken window, %d ns, is at least half the refresh period %d ns", beside.shortest_ns, beside.period_ns)
