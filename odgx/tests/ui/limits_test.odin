@@ -54,6 +54,35 @@ a_build_past_max_boxes_reports_it_and_still_draws_what_fit :: proc(t: ^testing.T
 	testing.expect_value(t, len(r.findings), 0)
 }
 
+// What a debug build panics with when the draw list's clip table is full.
+CLIP_LIMIT_MESSAGE :: "TRELLIS: clip limit; a frame holds 65,535 clips, and each label that overflows its box needs one of its own"
+
+// 33,000 filled labels, each 2 x 1 px, so its text overflows it. A label's
+// fill takes the column's clip and its ellipsis the label's own, so the
+// frame asks for 66,001 clips.
+overflowing_labels :: proc(cx: ^ui.Context, _: rawptr) {
+	if ui.v_flex(cx) {
+		for _ in 0 ..< 33_000 {ui.label(cx, "abc", {w = ui.px(2), h = ui.px(1), bg = {255, 0, 0, 255}})}
+	}
+}
+
+@(test)
+a_frame_past_the_clip_table_reports_it_and_still_draws_what_fit :: proc(t: ^testing.T) {
+	d: Direct
+	direct_init(t, &d, {max_boxes = 40_000, frame_arena_mib = 256})
+	defer direct_destroy(&d)
+
+	when ODIN_DEBUG {testing.expect_assert(t, CLIP_LIMIT_MESSAGE)}
+	r := ui.frame(&d.cx, {size = {10, 40_000}, scale = 1}, overflowing_labels, nil)
+	testing.expect_value(t, r.over_limit, ui.Limits_Hit{.Clips})
+	// The window's clip is the column's, and each label then adds its own and
+	// the column's again: 32,767 labels fill the table to one entry short, and
+	// the next label's fill takes that entry.
+	testing.expect_value(t, len(r.draw.clips), 65_535)
+	testing.expect_value(t, len(r.draw.instances), 2 * 32_767 + 1)
+	testing.expect(t, r.present, "a frame over a limit is still a frame to show")
+}
+
 Hide_App :: struct {
 	shown: bool,
 }

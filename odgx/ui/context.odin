@@ -90,6 +90,7 @@ Limit :: enum u8 {
 	Slots,
 	Instances,
 	Commands, // draw.MAX_CMDS: every retained draw takes a command of its own
+	Clips, // the draw list's clip table: an instance whose clip differs from the one before it takes an entry
 }
 Limits_Hit :: distinct bit_set[Limit; u8]
 
@@ -100,6 +101,7 @@ LIMIT_MESSAGES := [Limit]string {
 	.Slots     = "TRELLIS: state table full; raise Limits.max_slots",
 	.Instances = "TRELLIS: instance limit; raise Limits.max_instances",
 	.Commands  = "TRELLIS: draw command limit; a frame holds draw.MAX_CMDS commands, and each retained draw takes one",
+	.Clips     = "TRELLIS: clip limit; a frame holds 65,535 clips, and each label that overflows its box needs one of its own",
 }
 
 // The policy written on Limits, in one place.
