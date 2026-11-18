@@ -233,7 +233,6 @@ Box :: struct {
 	label:       string, // display text, copied into the frame arena
 	name:        string, // accessible name; defaults to label
 	key_context: u64, // hashed context name; 0 = none
-	handlers:    [2]u32, // [first, end) into Frame.routing.handlers
 	float:       Float,
 	canvas:      Canvas_Index,
 	deco:        Decoration, // what a built-in widget adds to its box's paint (caret, scrollbar)

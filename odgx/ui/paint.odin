@@ -98,7 +98,6 @@ painted_colors :: proc(th: ^Theme, b: ^Box, t: [3]f32) -> (c: [3]Color) {
 Decoration :: union {
 	Edit_Decoration,
 	Scrollbar_Decoration,
-	Keycap_Decoration,
 	Chrome_Glyph,
 }
 
@@ -133,8 +132,6 @@ Scrollbar_Decoration :: struct {
 	visible:  f32, // 0..1: Zed's scrollbars fade out when idle
 }
 
-Keycap_Decoration :: struct {} // draws the label as key caps (ui.keybinding)
-
 // Emits the frame's draw.List from the final pass, in paint order: layer by
 // layer, each layer's tree in pre-order. Converts logical px to target px with
 // draw.to_target and the window scale, and snaps rect edges to whole pixels so
@@ -156,8 +153,8 @@ Keycap_Decoration :: struct {} // draws the label as key caps (ui.keybinding)
 //           overflows and wrap is off; one line per Frame.lines entry when wrapped.
 //   limits  draw.push returns false at max_instances: record Limit.Instances in
 //           f.over_limit and stop emitting; the frame shows what fit.
-//   decoration (caret, selection, composition underline, scrollbar, key caps,
-//           chrome glyphs)
+//   decoration (caret, selection, composition underline, scrollbar, chrome
+//           glyphs)
 //   canvas  splice the recording: each of its transforms composed with the
 //           canvas origin and the scale and pushed once (a Canvas_Xform_Index
 //           becomes a draw.Xform_Index here and nowhere else), its instances
