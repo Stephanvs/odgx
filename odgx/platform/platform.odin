@@ -21,7 +21,10 @@
 //                            WM_NCHITTEST answered from the published hit regions (HTCAPTION,
 //                            HTMINBUTTON, HTMAXBUTTON for snap layouts, HTCLOSE); per-monitor-v2
 //                            DPI and WM_DPICHANGED; the pump (MsgWaitForMultipleObjects on the
-//                            wake event plus swap-chain waitables); WM_ENTERSIZEMOVE starts a
+//                            message queue, the wake event, the caller's waitables, which are
+//                            the signals window_refresh returns, and a high-resolution timer
+//                            for the timeout); WM_SYSCOMMAND minimize, maximize, and restore
+//                            through the same gate as window_act; WM_ENTERSIZEMOVE starts a
 //                            USER_TIMER_MINIMUM timer whose ticks, like WM_SIZE and WM_PAINT,
 //                            call Desc.on_modal_tick; DWM dark mode; cloaking until the first frame
 //   win32_input_windows.odin key messages to ui.Key by the rule written on ui.Key (the character
@@ -34,7 +37,8 @@
 //                            caption buttons translated to pointer events for hover looks
 //   win32_refresh_windows.odin  window_refresh: a thread per window waits for the vertical blank
 //                            of the window's display (D3DKMTWaitForVerticalBlankEvent, bound here)
-//                            each time it is asked, and signals an event that pump waits on
+//                            each time it is asked, and signals an event that pump waits on when
+//                            the wait gave evidence of a refresh
 //   win32_imm_windows.odin   imm32 bindings Odin does not ship: ImmGetContext, ImmReleaseContext,
 //                            ImmGetCompositionStringW, ImmSetCompositionWindow, ImmSetCandidateWindow,
 //                            ImmAssociateContextEx (the input method is off while no text field
@@ -224,8 +228,9 @@ window_refreshed :: proc(p: ^Platform, w: Window) -> bool {
 // inside SetWindowPos, for one) is delivered by the next pump, once per kind and
 // window however often it arose: ui reads window events as a set
 // (ui.Routed.window), and Window_Info holds the latest size. None is dropped.
-// timeout_ms: -1 waits forever, 0 polls.
-// waitables: OS objects to wake on as well (D3D11 frame-latency waitables).
+// timeout_ms: -1 waits forever, 0 polls. On Windows a wait ends within about
+// half a millisecond after its timeout, however coarse the system timer is.
+// waitables: OS objects to wake on as well: the signals window_refresh returns.
 pump :: proc(p: ^Platform, timeout_ms: i64, waitables: []rawptr, out: ^[dynamic]Event_Out, event_allocator := context.allocator) {
 	_pump_impl(p, timeout_ms, waitables, out, event_allocator)
 }
