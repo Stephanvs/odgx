@@ -375,11 +375,16 @@ shade_line :: proc(v: ^Varyings, _: ^Reference_Atlases, p: [2]f32) -> [4]f32 {
 	return v.color * saturate(v.param + 0.5 - d)
 }
 
-// The uv the rasterizer interpolates at p: the uv of the quad's corners,
-// interpolated between the corners as it covers them.
+// The uv the rasterizer interpolates at p: the plane through the uv of the
+// quad's corners, placed at the corners as it covers them. WARP's samples
+// match that plane evaluated from the target's origin in f32. Its rounding
+// grows with the distance from the origin, and where a sample lies within a
+// hundredth of a filter weight step, it decides the step.
 @(private = "file")
 uv_at :: proc(v: ^Varyings, p: [2]f32) -> [2]f32 {
-	return {v.uv.x, v.uv.y} + (p - {v.raster.x, v.raster.y}) * uv_slope(v)
+	slope := uv_slope(v)
+	at_origin := [2]f32{v.uv.x, v.uv.y} - slope * {v.raster.x, v.raster.y}
+	return at_origin + slope * p
 }
 
 // How far uv moves per target pixel on each axis.
