@@ -250,7 +250,9 @@ can_shrink :: proc(b: ^Box, axis: int, v: f32) -> bool {
 
 // Top-down: the children of box `i` flow along its main axis from its padded,
 // scrolled origin, spread by `justify` and placed across by `align`. Also sets
-// each child's clip from the clip it inherits.
+// each child's clip from the clip it inherits. A floating child inherits it
+// too: an overlay's parent is its layer's root, whose clip is the window, and
+// a list's thumb stays inside the containers that clip the list.
 @(private = "file")
 place :: proc(f: ^Frame, size: [][2]f32, i: Box_Index, window: Logical) {
 	b := &f.boxes[i]
@@ -259,7 +261,6 @@ place :: proc(f: ^Frame, size: [][2]f32, i: Box_Index, window: Logical) {
 		b.clip = {{}, window}
 	} else if b.float != nil {
 		b.rect = float_rect(f, b, Logical(size[i]), window)
-		b.clip = {{}, window}
 	}
 	child_clip := draw.rect_intersect(b.clip, b.rect) if b.style.clip else b.clip
 	if b.first == 0 {return}
