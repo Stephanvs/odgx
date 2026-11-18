@@ -166,11 +166,17 @@ shape_open_type :: proc(s: ^Shaper, str: string, font: Font, glyphs: ^[dynamic]G
 	// fallback faces split into several runs goes in visual order as a whole:
 	// each run is reversed into logical order as it arrives, and the paragraph
 	// is reversed when it ends. Pens are added once the order is final.
+	//
+	// A paragraph ends after every hard line break. kbts flags the direction of
+	// a paragraph only where it resolves one, which an empty or blank paragraph
+	// never does, so such a paragraph would otherwise join the reversal of the
+	// one before it.
 	paragraph := 0 // the first glyph of the paragraph being shaped
 	right_to_left := false
 	for {
 		kb_run := kbts.ShapeRun(ctx) or_break
-		if .PARAGRAPH_DIRECTION in kb_run.Flags {
+		broken := len(glyphs) > paragraph && .Line_Break in glyphs[len(glyphs) - 1].flags
+		if broken || .PARAGRAPH_DIRECTION in kb_run.Flags {
 			if right_to_left {slice.reverse(glyphs[paragraph:])}
 			paragraph = len(glyphs)
 			right_to_left = kb_run.ParagraphDirection == .KBTS_DIRECTION_RTL
