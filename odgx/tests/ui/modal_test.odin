@@ -54,11 +54,8 @@ a_modal_focuses_its_first_field_traps_tab_and_gives_focus_back_on_escape :: proc
 	testing.expect_value(t, focused_name(h), "Name")
 	dialog, _ := uitest.find(h, {role = .Dialog})
 	testing.expect_value(t, dialog.rect, ui.Rect{{100, 42.8}, {300, 128.8}})
-	testing.expect_value(t, carets(h), 0)
-	testing.expect(t, r.next.asap, "autofocus asks for the frame that draws it")
-	r = uitest.run(h, &s, modal_build)
 	testing.expect_value(t, carets(h), 1)
-	testing.expect(t, !r.next.asap)
+	testing.expect(t, !r.next.asap, "the frame that opens the modal draws its autofocus")
 
 	got: [dynamic]string
 	got.allocator = context.temp_allocator

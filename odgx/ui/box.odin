@@ -276,7 +276,8 @@ Signal :: struct {
 // pass `pressed`, `clicked`, `double_clicked`, `right_clicked`, `drag_delta`,
 // `scroll`, and `pinch` are all zero, so a handler never runs twice for one
 // event. `held`, `dragging`, `focused`, `mods`, and `pointer` describe state,
-// and are the same in both passes.
+// and are the same in both passes, except that `focused` follows the focus
+// requests of the pass before (see Focus_Priority).
 //
 // `hovered` and `rect` come from the last layout: the previous frame's in the
 // first pass, the first pass's in the second. Both come from the same layout,

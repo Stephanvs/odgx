@@ -156,7 +156,7 @@ Context :: struct {
 	dt:             f32, // seconds since the previous frame, however many; 0 if the clock went back. A fade is an exponential approach, which is stable for any step
 	stack:          [dynamic]Box_Index, // open boxes, innermost last
 	actions_out:    [dynamic]Window_Action, // kept across passes, in the frame arena: returned, and valid until the next frame
-	focus_requests: [Focus_Priority]Id, // cleared at frame start, kept across passes, resolved once after the last pass
+	focus_requests: [Focus_Priority]Id, // cleared at frame start, kept across passes, resolved after each pass
 	popups:         [dynamic]^Popup, // open overlay scopes, innermost last; each pointer lives only inside its scope
 	out:            Window_Out,
 	request:        bool, // request_frame was called this frame
@@ -351,8 +351,9 @@ frame :: proc(cx: ^Context, input: Frame_Input, build: Build_Proc, user: rawptr)
 	unsettled: bool
 	for cx.pass = 0;; cx.pass += 1 {
 		run_pass(cx, build, user, build_allocator)
+		refocused := resolve_focus(cx)
 		hover := route_hover(&cx.curr.routing, &cx.ix)
-		unsettled = f.consumed_input || f.size_mismatch || f.moved || hover.hover_len != cx.routed.hover_len || hover.hover != cx.routed.hover
+		unsettled = f.consumed_input || f.size_mismatch || f.moved || refocused || hover.hover_len != cx.routed.hover_len || hover.hover != cx.routed.hover
 		if !unsettled || cx.pass + 1 >= MAX_PASSES {
 			cx.routed.hover, cx.routed.hover_len, cx.routed.hot = hover.hover, hover.hover_len, hover.hot
 			// Out of passes: show this one, and settle in the next frame.
@@ -372,7 +373,7 @@ frame :: proc(cx: ^Context, input: Frame_Input, build: Build_Proc, user: rawptr)
 	}
 
 	publish_cursor(cx)
-	resolve_focus(cx)
+	drop_unbuilt_focus(cx)
 	publish_ime(cx)
 	animating := animate(cx)
 	paint(cx)

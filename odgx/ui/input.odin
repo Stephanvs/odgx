@@ -890,10 +890,14 @@ routed_quiet :: proc(r: Routed, hover: Routed) -> Routed {
 }
 
 // ---------------------------------------------------------------------------
-// Focus. Requests are collected during the build and resolved once per frame,
-// after the last pass, highest priority first, so call order never decides who
-// gets focus. Requests made in the first pass stay through the settle pass: a
-// click that focuses a field is only seen by the first pass.
+// Focus. Requests are collected during the build and resolved after every
+// pass, highest priority first, so call order never decides who gets focus.
+// A pass whose requests moved focus is not settled: the pass after it is
+// built with focus where it went, so the frame that is shown draws one
+// focused box, whichever was built first and whatever moved focus (a press, a
+// request from code, a modal that opens or closes). Requests made in the
+// first pass stay through the later passes: a click that focuses a field is
+// only seen by the first pass.
 // ---------------------------------------------------------------------------
 
 Focus_Priority :: enum u8 {
@@ -909,28 +913,22 @@ request_focus :: proc(cx: ^Context, id: Id, priority: Focus_Priority) {
 	if id != 0 {cx.focus_requests[priority] = id}
 }
 
-// Runs every frame, after the last pass, against this frame's routing
+// Applies the frame's requests after a pass, against that pass's routing
 // snapshot, which only exists after layout and collect; that is why
-// resolution happens here and not inside the widget call.
+// resolution happens here and not inside the widget call. Returns whether
+// focus moved.
 //
+//   Explicit   the box it names
 //   Autofocus  the first focus stop of the scope it names, or the scope itself
 //              (a modal with nothing to focus takes the keys itself)
 //   Restore    the box it names, or, when the topmost open modal does not
 //              allow that box, that modal's first stop or the modal
-//   Explicit   the box it names
-// Afterwards focus on a box that this frame did not build goes: nothing has
-// focus.
 //
 // Focus that a press or take_focus moved is not shown as a focus look
 // (Interaction.focus_visible); the other priorities leave that as it was.
-//
-// A text field draws an explicit request for it as focus in the frame that
-// makes it. Autofocus and Restore name their target only here, after the
-// build, so a move by either asks for another frame to draw it.
 @(private)
-resolve_focus :: proc(cx: ^Context) {
+resolve_focus :: proc(cx: ^Context) -> (moved: bool) {
 	s := &cx.curr.routing
-	focused := cx.ix.focused
 	for priority in ([3]Focus_Priority{.Explicit, .Autofocus, .Restore}) {
 		target := cx.focus_requests[priority]
 		if target == 0 {continue}
@@ -939,19 +937,24 @@ resolve_focus :: proc(cx: ^Context) {
 			cx.ix.focus_visible = false
 		case .Autofocus:
 			target = first_stop(s, target)
-			if target != cx.ix.focused {cx.request = true}
 		case .Restore:
 			if !modal_allows(s, target) {target = first_stop(s, s.modal)}
-			if target != cx.ix.focused {cx.request = true}
 		}
-		focused = target
-		break
+		moved = target != cx.ix.focused
+		cx.ix.focused = target
+		return
 	}
-	built := false
-	for &d in s.dispatch {
-		if d.id == focused {built = true}
+	return
+}
+
+// Focus on a box that the frame shown did not build goes: nothing has focus,
+// so a box built later does not come back focused.
+@(private)
+drop_unbuilt_focus :: proc(cx: ^Context) {
+	for &d in cx.curr.routing.dispatch {
+		if d.id == cx.ix.focused {return}
 	}
-	cx.ix.focused = focused if built else 0
+	cx.ix.focused = 0
 }
 
 // The first focus stop in `scope`, or the scope itself when it has none.
