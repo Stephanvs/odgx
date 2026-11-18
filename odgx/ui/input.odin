@@ -362,7 +362,9 @@ Routed :: struct {
 //           within SCROLL_LATCH_MS of the last and the pointer stays within
 //           SCROLL_LATCH_SLOP of where the run began. A press ends the run,
 //           and so does a target that is no longer in the snapshot or that
-//           a box with Block now covers at the pointer (a modal's scrim). A
+//           a box with Block painted above it now covers at the pointer (a
+//           modal's scrim), wherever the pointer is. A box with Block painted
+//           below it (the menu that holds a list) does not end it. A
 //           Scroll_Event carries no time, so the run is timed by the frame's.
 //   Pinch   same target as a scroll; deltas sum into pinch_log2.
 //
@@ -670,11 +672,17 @@ under_next :: proc(u: ^Under) -> (^Hitbox, int, bool) {
 	for !u.blocked && u.next > 0 {
 		u.next -= 1
 		h := &u.s.hitboxes[u.next]
-		if u.p.x < h.rect.min.x || u.p.y < h.rect.min.y || u.p.x >= h.rect.max.x || u.p.y >= h.rect.max.y {continue}
+		if !holds(h.rect, u.p) {continue}
 		u.blocked = .Block in h.senses
 		return h, u.next, true
 	}
 	return nil, 0, false
+}
+
+// A rect holds its top and left edges and not its bottom and right ones.
+@(private = "file")
+holds :: proc(r: Rect, p: Logical) -> bool {
+	return p.x >= r.min.x && p.y >= r.min.y && p.x < r.max.x && p.y < r.max.y
 }
 
 @(private = "file")
@@ -808,9 +816,10 @@ release :: proc(s: ^Routing_Snapshot, ix: ^Interaction, r: ^Routed, e: Pointer_E
 @(private = "file")
 scroll_target :: proc(s: ^Routing_Snapshot, ix: ^Interaction, pos, delta: Logical, now_ns: i64) -> Id {
 	LATCH_NS :: SCROLL_LATCH_MS * 1_000_000
-	if latch, running := ix.scroll_latch.?; running && now_ns <= latch.deadline_ns && !far(pos, latch.origin, SCROLL_LATCH_SLOP) && !blocked_above(s, pos, latch.target) {
-		for &h in s.hitboxes {
+	if latch, running := ix.scroll_latch.?; running && now_ns <= latch.deadline_ns && !far(pos, latch.origin, SCROLL_LATCH_SLOP) {
+		for &h, i in s.hitboxes {
 			if h.id != latch.target {continue}
+			if blocked_above(s, pos, i) {break}
 			ix.scroll_latch = Scroll_Latch{latch.target, latch.origin, now_ns + LATCH_NS}
 			return latch.target
 		}
@@ -839,16 +848,16 @@ scroll_target :: proc(s: ^Routing_Snapshot, ix: ^Interaction, pos, delta: Logica
 	return target
 }
 
-// Whether a box that blocks the pointer at `p` (a modal's scrim, a menu) lies
-// above `id`. A latched run of scrolls ends there: it may go on while the
-// pointer leaves its box, but not through something that has opened over it.
+// Whether a box that blocks the pointer at `p` (a modal's scrim, a menu) is
+// painted above hit box `at`. A latched run of scrolls ends there: it may go
+// on while the pointer leaves its box, also onto the menu or dialog that holds
+// it, but not through something that has opened over it.
 @(private = "file")
-blocked_above :: proc(s: ^Routing_Snapshot, p: Logical, id: Id) -> bool {
-	u := under(s, p)
-	for h in under_next(&u) {
-		if h.id == id {return false}
+blocked_above :: proc(s: ^Routing_Snapshot, p: Logical, at: int) -> bool {
+	for &h in s.hitboxes[at + 1:] {
+		if .Block in h.senses && holds(h.rect, p) {return true}
 	}
-	return u.blocked
+	return false
 }
 
 // Appends typed text to Routed.text. The first piece is used as it is; a
