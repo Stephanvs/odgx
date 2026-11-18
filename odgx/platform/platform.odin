@@ -32,6 +32,9 @@
 //                            no key press behind it to ui.Text_Event;
 //                            WM_IME_* to ui.Ime_Event; non-client mouse messages over the
 //                            caption buttons translated to pointer events for hover looks
+//   win32_refresh_windows.odin  window_refresh: a thread per window waits for the vertical blank
+//                            of the window's display (D3DKMTWaitForVerticalBlankEvent, bound here)
+//                            each time it is asked, and signals an event that pump waits on
 //   win32_imm_windows.odin   imm32 bindings Odin does not ship: ImmGetContext, ImmReleaseContext,
 //                            ImmGetCompositionStringW, ImmSetCompositionWindow, ImmSetCandidateWindow,
 //                            ImmAssociateContextEx (the input method is off while no text field
@@ -168,6 +171,20 @@ window_act :: proc(p: ^Platform, w: Window, action: ui.Window_Action) {
 // What the GPU backend renders into for this window.
 surface_target :: proc(p: ^Platform, w: Window) -> gpu.Target {
 	return _surface_target_impl(window_state(p, w))
+}
+
+// An OS object for pump's waitables that signals at the first refresh of the
+// window's display after this call, so an animation paced by it draws one
+// frame per refresh at the rate of the display the window is on. Each call asks
+// for one signal, so a window that stops asking costs nothing.
+//
+// Windows: a thread of the platform's waits for the display's vertical blank.
+// The swap chain's frame-latency waitable is no substitute: it signals only
+// after a present, and at the compositor's rate, which follows the fastest
+// display rather than the window's.
+window_refresh :: proc(p: ^Platform, w: Window) -> rawptr {
+	window_state(p, w)
+	return _window_refresh_impl(p, w)
 }
 
 // Waits for OS events, a wake, a waitable, or the timeout, then drains every

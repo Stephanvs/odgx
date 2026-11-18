@@ -83,6 +83,7 @@ Win32_Window :: struct {
 	high_surrogate: u16, // the first half of a character that arrives in two WM_CHAR messages
 	in_size_move:   bool, // between WM_ENTERSIZEMOVE and WM_EXITSIZEMOVE
 	composing:      bool, // an input method shows a composition that is neither committed nor cancelled
+	refresh:        ^Refresh_Clock, // started by the first window_refresh
 }
 
 Tracking :: enum u8 {
@@ -359,6 +360,7 @@ HIT_CODES := [ui.Hit_Zone]win32.LRESULT {
 
 _window_close_impl :: proc(p: ^Platform, closed: Window) {
 	b := (^Win32)(p.backend)
+	if clock := b.windows[closed - 1].refresh; clock != nil {stop_refresh_clock(clock)}
 	win32.DestroyWindow(win32.HWND(p.windows[closed - 1].native))
 	b.pending[closed - 1] = {}
 	kept := 0
