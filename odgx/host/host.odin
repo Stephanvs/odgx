@@ -27,6 +27,7 @@ import "core:math"
 import "core:mem"
 import "core:mem/virtual"
 import "core:strings"
+import "core:time"
 import "trellis:draw"
 import "trellis:gpu"
 import "trellis:platform"
@@ -58,6 +59,7 @@ Host :: struct {
 	keymap:         ^ui.Keymap,
 	store:          ^draw.Retained_Store,
 	owned:          Owned,
+	adapter:        gpu.Adapter, // what a recovery recreates the device on
 	limits:         ui.Limits,
 	windows:        [MAX_WINDOWS]Window_Slot,
 	rung:           u64, // atomic: bit i set by a waker for window slot i
@@ -124,6 +126,7 @@ Error :: union #shared_nil {
 // system. Nothing is shown yet. On an error the host holds nothing.
 init :: proc(h: ^Host, desc: Desc) -> (err: Error) {
 	h^ = {
+		adapter     = desc.adapter,
 		limits      = desc.limits,
 		capture_dir = desc.capture_dir,
 	}
@@ -159,16 +162,16 @@ init :: proc(h: ^Host, desc: Desc) -> (err: Error) {
 		draw.retained_store_init(&h.owned.store)
 		h.store = &h.owned.store
 	}
-	h.device = gpu.device_create(device_desc(h, desc.adapter)) or_return
+	h.device = gpu.device_create(device_desc(h)) or_return
 	return nil
 }
 
 // The atlas shape must match the text system's, so it is read from there.
 @(private)
-device_desc :: proc(h: ^Host, adapter: gpu.Adapter) -> gpu.Device_Desc {
+device_desc :: proc(h: ^Host) -> gpu.Device_Desc {
 	t := h.text_system.desc
 	return {
-		adapter         = adapter,
+		adapter         = h.adapter,
 		mono_page_size  = t.mono_page_size,
 		mono_pages      = t.mono_pages_max,
 		color_page_size = t.color_page_size,
@@ -261,7 +264,8 @@ target_size :: proc(info: platform.Window_Info) -> [2]i32 {
 @(private)
 close_window :: proc(h: ^Host, slot: ^Window_Slot) {
 	ui.context_destroy(&slot.cx)
-	gpu.surface_destroy(h.device, slot.surface)
+	// A recovery that failed left no device and no surface.
+	if h.device != nil && slot.surface != 0 {gpu.surface_destroy(h.device, slot.surface)}
 	platform.window_close(&h.platform_layer, slot.os)
 	delete(slot.events)
 	slot^ = {generation = slot.generation}
@@ -362,7 +366,7 @@ tick :: proc(h: ^Host) {
 	}
 	now := platform.now_ns()
 	for &slot in h.windows {
-		if slot.alive {run_due(h, &slot, now)}
+		if slot.alive && !h.quit {run_due(h, &slot, now)}
 	}
 	script_step(h, platform.now_ns())
 	if !any_event_queued(h) {free_all(event_allocator(h))}
@@ -439,7 +443,7 @@ run_due :: proc(h: ^Host, slot: ^Window_Slot, now_ns: i64) {
 	reasons := frame_reasons(schedule_of(h, slot), now_ns)
 	if reasons == {} {return}
 	run_frame(h, slot, reasons)
-	for burst := 1; slot.alive && len(slot.events) > 0 && burst < MAX_BURST_FRAMES; burst += 1 {
+	for burst := 1; slot.alive && !h.quit && len(slot.events) > 0 && burst < MAX_BURST_FRAMES; burst += 1 {
 		run_frame(h, slot, {.Input})
 	}
 }
@@ -534,6 +538,54 @@ apply_actions :: proc(h: ^Host, slot: ^Window_Slot, actions: []ui.Window_Action)
 
 @(private)
 lost_device :: proc(h: ^Host) {
-	h.failure = gpu.Error.Device_Lost
-	h.quit = true
+	if err := recover(h); err != nil {
+		h.failure = err
+		h.quit = true
+	}
+}
+
+// How long each recovery attempt waits first, in milliseconds.
+@(private, rodata)
+RECOVER_DELAYS_MS := [RECOVER_ATTEMPTS]i64{50, 250, 1000}
+
+// Device loss. Recreate the device and every surface, mark the atlas and every
+// retained layer dirty, and redraw every window. The CPU copies are the source
+// of truth, so a recovery that is interrupted by another loss simply starts over.
+//
+// Bounded: each attempt waits a little longer than the last (50, 250, 1000 ms),
+// and a successful present resets the count. After RECOVER_ATTEMPTS failures in
+// a row the host stops and `run` returns the error, so a machine whose driver
+// keeps resetting does not spin.
+@(private)
+recover :: proc(h: ^Host) -> Error {
+	for h.recoveries < RECOVER_ATTEMPTS {
+		time.sleep(time.Duration(RECOVER_DELAYS_MS[h.recoveries]) * time.Millisecond)
+		h.recoveries += 1
+		if recreate_device(h) != nil {continue}
+		text.atlas_mark_all_dirty(&h.text_system)
+		draw.retained_mark_all_dirty(h.store)
+		for &slot in h.windows {
+			if !slot.alive {continue}
+			slot.presented = 0
+			slot.pending += {.Window}
+		}
+		return nil
+	}
+	return gpu.Error.Device_Lost
+}
+
+// Destroying the device destroys every surface on it. On an error the windows
+// that have no surface yet keep surface 0, which the next attempt replaces.
+@(private)
+recreate_device :: proc(h: ^Host) -> Error {
+	if h.device != nil {gpu.device_destroy(h.device)}
+	h.device = nil
+	for &slot in h.windows {slot.surface = 0}
+	h.device = gpu.device_create(device_desc(h)) or_return
+	for &slot in h.windows {
+		if !slot.alive {continue}
+		info := platform.window_info(&h.platform_layer, slot.os)
+		slot.surface = gpu.surface_create(h.device, platform.surface_target(&h.platform_layer, slot.os), target_size(info)) or_return
+	}
+	return nil
 }
