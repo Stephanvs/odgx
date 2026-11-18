@@ -6,6 +6,7 @@
 // executables alike, goes under build/.
 package task
 
+import "core:encoding/json"
 import "core:fmt"
 import "core:hash/xxhash"
 import "core:os"
@@ -34,6 +35,24 @@ SHADER_STAGES := [?]Shader_Stage{{"vs_main", "vs_5_0", "gpu/shaders/ui_vs.dxbc"}
 @(rodata)
 CHECK_TARGETS := [?]string{"windows_amd64", "darwin_arm64", "linux_amd64"}
 
+// A vendor package whose compiled library is missing for the target stops the
+// check with a compile-time panic that says this, although checking never
+// links. The Odin release for Windows ships no Linux libraries.
+MISSING_LIBRARY_PANIC :: "Could not find the compiled"
+
+// Where `check` writes the vendor files it checks without their panics, and
+// the overlay of each target that needed them.
+OVERLAY_DIR :: BUILD_DIR + "/overlay"
+
+// How many times `check` reruns one target with a grown overlay.
+OVERLAY_ROUNDS :: 8
+
+// The JSON `odin check -overlay:` reads. The compiler reads each key's file
+// from the path the key maps to.
+Overlay :: struct {
+	replace: map[string]string `json:"Replace"`,
+}
+
 // The tool's exit code.
 Outcome :: enum {
 	Passed = 0,
@@ -47,6 +66,10 @@ Step :: struct {
 	command:  []string,
 	log_path: string,
 }
+
+// Runs one step. The note, empty or starting with spaces, ends the step's
+// summary line.
+Runner :: proc(step: Step) -> (passed: bool, note: string)
 
 // What a failing step shows besides its summary line.
 On_Failure :: enum {
@@ -107,8 +130,82 @@ check :: proc(_: []string) -> Outcome {
 		steps[i] = {target, command[:], fmt.aprintf("%s/check-%s.txt", BUILD_DIR, target)}
 	}
 	shaders_current := check_shader_hash()
-	outcome := run_steps(steps[:], .Print_Log)
+	outcome := run_steps(steps[:], .Print_Log, check_target)
 	return outcome if shaders_current else .Failed
+}
+
+// Checks one target. While the check fails on missing vendor libraries, it
+// checks again with the files whose panics said so read through an overlay.
+// Any other error, or a panic left after the last round, fails the target.
+check_target :: proc(step: Step) -> (passed: bool, note: string) {
+	overlay: Overlay
+	overlay_path := fmt.aprintf("%s/%s.json", OVERLAY_DIR, step.name)
+	overlaid := step
+	overlaid.command = slice.concatenate([][]string{step.command, {fmt.aprintf("-overlay:%s", overlay_path)}})
+	for round in 0 ..= OVERLAY_ROUNDS {
+		passed, _ = run_step(step if len(overlay.replace) == 0 else overlaid)
+		if passed || round == OVERLAY_ROUNDS || !grow_overlay(&overlay, overlay_path, step) {break}
+	}
+	if passed && len(overlay.replace) > 0 {
+		note = fmt.aprintf("  (%d vendor libraries missing, checked without them)", len(overlay.replace))
+	}
+	return passed, note
+}
+
+// Adds each file that a missing-library panic in the step's log names and the
+// overlay lacks, as a copy under OVERLAY_DIR whose `#panic(` lines are blank,
+// then writes the overlay to `overlay_path`. False when nothing was added.
+grow_overlay :: proc(overlay: ^Overlay, overlay_path: string, step: Step) -> (grew: bool) {
+	log, read_err := os.read_entire_file(step.log_path, context.allocator)
+	if read_err != nil {
+		fmt.eprintfln("task: cannot read %s: %v", step.log_path, read_err)
+		return false
+	}
+	if err := os.make_directory_all(OVERLAY_DIR); err != nil {
+		fmt.eprintfln("task: cannot create %s/: %v", OVERLAY_DIR, err)
+		return false
+	}
+	log_text := string(log)
+	for line in strings.split_lines_iterator(&log_text) {
+		// A panic reads `<path>(<line>:<column>) Error: Compile time panic: <message>`.
+		at := strings.index(line, ") Error: Compile time panic: ")
+		if at < 0 || !strings.contains(line[at:], MISSING_LIBRARY_PANIC) {continue}
+		source := line[:max(strings.last_index_byte(line[:at], '('), 0)]
+		if source == "" || source in overlay.replace {continue}
+
+		text, source_err := os.read_entire_file(source, context.allocator)
+		if source_err != nil {
+			fmt.eprintfln("task: cannot read %s: %v", source, source_err)
+			return false
+		}
+		lines := strings.split(string(text), "\n")
+		for &source_line in lines {
+			if strings.contains(source_line, "#panic(") {source_line = ""}
+		}
+		copy_path := fmt.aprintf("%s/%s-%d-%s", OVERLAY_DIR, step.name, len(overlay.replace), os.base(source))
+		if err := os.write_entire_file(copy_path, transmute([]u8)strings.join(lines, "\n")); err != nil {
+			fmt.eprintfln("task: cannot write %s: %v", copy_path, err)
+			return false
+		}
+		absolute, absolute_err := os.get_absolute_path(copy_path, context.allocator)
+		if absolute_err != nil {
+			fmt.eprintfln("task: cannot resolve %s: %v", copy_path, absolute_err)
+			return false
+		}
+		overlay.replace[source] = absolute
+		grew = true
+	}
+	if !grew {return false}
+	data, marshal_err := json.marshal(overlay^, {sort_maps_by_key = true})
+	if marshal_err != nil {
+		fmt.eprintfln("task: cannot encode %s: %v", overlay_path, marshal_err)
+		return false
+	}
+	if err := os.write_entire_file(overlay_path, data); err != nil {
+		fmt.eprintfln("task: cannot write %s: %v", overlay_path, err)
+		return false
+	}
+	return true
 }
 
 // Fails when ui.hlsl no longer matches the hash `shaders` recorded beside the DXBC.
@@ -223,8 +320,9 @@ examples :: proc(_: []string) -> Outcome {
 	return run_steps(steps[:], .Print_Log)
 }
 
-// Runs every step, prints one line per step, and fails if any step failed.
-run_steps :: proc(steps: []Step, on_failure: On_Failure) -> Outcome {
+// Runs every step with `run`, prints one line per step, and fails if any step
+// failed.
+run_steps :: proc(steps: []Step, on_failure: On_Failure, run: Runner = run_step) -> Outcome {
 	if !os.is_directory(BUILD_DIR) {
 		if err := os.make_directory(BUILD_DIR); err != nil {
 			fmt.eprintfln("task: cannot create %s/: %v", BUILD_DIR, err)
@@ -233,8 +331,8 @@ run_steps :: proc(steps: []Step, on_failure: On_Failure) -> Outcome {
 	}
 	outcome := Outcome.Passed
 	for step in steps {
-		passed := run_step(step)
-		fmt.printfln("%s  %-16s %s", "pass" if passed else "FAIL", step.name, step.log_path)
+		passed, note := run(step)
+		fmt.printfln("%s  %-16s %s%s", "pass" if passed else "FAIL", step.name, step.log_path, note)
 		if passed {continue}
 		outcome = .Failed
 		if on_failure == .Print_Log {
@@ -245,22 +343,22 @@ run_steps :: proc(steps: []Step, on_failure: On_Failure) -> Outcome {
 	return outcome
 }
 
-// Passes when the process starts and exits with code 0.
-run_step :: proc(step: Step) -> (passed: bool) {
+// Passes when the process starts and exits with code 0. It adds no note.
+run_step :: proc(step: Step) -> (passed: bool, note: string) {
 	log, open_err := os.open(step.log_path, {.Write, .Create, .Trunc, .Inheritable}, os.Permissions_Default_File)
 	if open_err != nil {
 		fmt.eprintfln("task: cannot open %s: %v", step.log_path, open_err)
-		return false
+		return false, ""
 	}
 	defer os.close(log)
 
 	process, start_err := os.process_start({command = step.command, stdout = log, stderr = log})
 	if start_err != nil {
 		fmt.eprintfln("task: cannot start %s: %v", step.command[0], start_err)
-		return false
+		return false, ""
 	}
 	state, wait_err := os.process_wait(process)
-	return wait_err == nil && state.exited && state.exit_code == 0
+	return wait_err == nil && state.exited && state.exit_code == 0, ""
 }
 
 // Every directory under the current one that directly holds a .odin file,
