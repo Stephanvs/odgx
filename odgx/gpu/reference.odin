@@ -191,7 +191,8 @@ vertex :: proc(list: ^draw.List, inst: draw.Instance) -> Varyings {
 	// already zero at the edges of its quad, so the grid moves none of them.
 	v.raster = v.quad
 	if inst.kind != .Line {
-		for &edge in v.raster {edge = round_half_even(edge * SUBPIXEL_STEPS) / SUBPIXEL_STEPS}
+		target := [2]f32{f32(list.size_px.x), f32(list.size_px.y)}
+		for &edge, i in v.raster {edge = rasterized(edge, target[i % 2], i % 2 == 1)}
 	}
 	return v
 }
@@ -200,6 +201,19 @@ vertex :: proc(list: ^draw.List, inst: draw.Instance) -> Varyings {
 // D3D11_SUBPIXEL_FRACTIONAL_BIT_COUNT fractional bits, which is 8.
 @(private = "file")
 SUBPIXEL_STEPS :: 256
+
+// Where the rasterizer puts a corner coordinate that the vertex stage computed
+// at `edge` target pixels: into clip space as ui.hlsl writes it, where y
+// points up, back through the viewport transform, both in f32, then onto the
+// subpixel grid, half to even. The round trip moves a coordinate by up to
+// 1/100 of a grid step, which decides an edge that lies almost halfway.
+@(private = "file")
+rasterized :: proc(edge, size: f32, y: bool) -> f32 {
+	sign: f32 = -1 if y else 1
+	clip_space := edge / size * (2 * sign) - sign
+	window := clip_space * (sign * size * 0.5) + size * 0.5
+	return round_half_even(window * SUBPIXEL_STEPS) / SUBPIXEL_STEPS
+}
 
 // The pixels [first, last) whose centers lie in [lo, hi): the top-left fill
 // rule of the rasterizer, for an axis-aligned quad.
