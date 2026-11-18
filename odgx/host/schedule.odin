@@ -2,6 +2,16 @@ package host
 
 import "trellis:ui"
 
+// The pacing rule. A frame paced by the display runs when the window's own
+// display has refreshed for the window's own request, and for no other reason.
+// The request is the one window_refresh the loop asks at the end of each frame
+// that sets Next_Frame.asap. The platform answers it only with a refresh whose
+// wait began after it, on the display the window is on, and
+// platform.window_refreshed says whether it has been answered. So a wake for
+// another window, a wait begun for an earlier request, and a wait on a display
+// the window has left all answer nothing. Input, a timer, or a waker still run
+// a frame at once, without waiting for a refresh.
+
 // What the loop decides, apart from what it does. Each procedure here reads
 // plain data and returns plain data, so tests/host checks the decisions with
 // literal values and no window.
@@ -12,7 +22,7 @@ Frame_Reason :: enum u8 {
 	Input, // events are queued for it
 	Window, // resized, exposed, rescaled, a lost device recovered, or a tick that could not run it
 	Wake, // its waker rang
-	Animation, // its last frame set Next_Frame.asap, and its display has refreshed since (see MIN_ANIMATION_GAP_NS)
+	Animation, // its last frame set Next_Frame.asap, and its display has refreshed for it since (the pacing rule)
 	Timer, // its Next_Frame.deadline_ns has passed
 }
 Frame_Reasons :: bit_set[Frame_Reason; u8]
@@ -24,16 +34,8 @@ Schedule :: struct {
 	queued:      int, // events waiting for a frame
 	next:        ui.Next_Frame, // what the window's last frame asked for
 	finished_ns: i64, // when the window's last frame was presented or dropped
+	refreshed:   bool, // the refresh asked for at the end of the window's last frame has come
 }
-
-// An animating window runs one frame per refresh of its own display: the loop
-// waits on the window's platform.window_refresh, which signals at that
-// display's next refresh. Pump does not say which waitable ended a wait, so
-// any wake at least this long after the window's last frame finished runs its
-// next animation frame, and a sooner wake (another window's input, a waker)
-// leaves it waiting for the refresh. A frame of up to about 3 ms still gets
-// every refresh of a 240 Hz display; a heavier one gets every other refresh.
-MIN_ANIMATION_GAP_NS :: 1_000_000
 
 // The longest an animating window waits for its refresh. A window whose
 // display sends none still animates, at 20 frames a second.
@@ -44,7 +46,7 @@ frame_reasons :: proc(s: Schedule, now_ns: i64) -> Frame_Reasons {
 	if !s.drawable {return {}}
 	reasons := s.pending
 	if s.queued > 0 {reasons += {.Input}}
-	if s.next.asap && now_ns >= s.finished_ns + MIN_ANIMATION_GAP_NS {reasons += {.Animation}}
+	if s.next.asap && (s.refreshed || now_ns >= s.finished_ns + REFRESH_TIMEOUT_NS) {reasons += {.Animation}}
 	if s.next.deadline_ns != 0 && now_ns >= s.next.deadline_ns {reasons += {.Timer}}
 	return reasons
 }

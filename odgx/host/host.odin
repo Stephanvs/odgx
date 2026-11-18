@@ -103,6 +103,10 @@ Window_Slot :: struct {
 	finished_ns: i64, // when the window's last frame was presented or dropped
 	pending:     Frame_Reasons, // First, Window, Wake: why the window wants a frame besides its events and its last Next_Frame
 	shown:       bool, // platform.window_show was called, after its first presented frame
+	// The window's last frame set Next_Frame.asap and asked platform.window_refresh
+	// for the next refresh, whose signal this is (nil when the platform has none).
+	refresh_asked:  bool,
+	refresh_signal: rawptr,
 }
 
 Desc :: struct {
@@ -331,7 +335,7 @@ run :: proc(h: ^Host) -> Error {
 		waitables: [MAX_WINDOWS]rawptr
 		count := 0
 		for i in wait.paced {
-			if signal := platform.window_refresh(&h.platform_layer, h.windows[i].os); signal != nil {
+			if signal := h.windows[i].refresh_signal; signal != nil {
 				waitables[count] = signal
 				count += 1
 			}
@@ -361,6 +365,7 @@ schedule_of :: proc(h: ^Host, slot: ^Window_Slot) -> Schedule {
 		queued = len(slot.events),
 		next = slot.next,
 		finished_ns = slot.finished_ns,
+		refreshed = slot.refresh_asked && platform.window_refreshed(&h.platform_layer, slot.os),
 	}
 }
 
@@ -513,8 +518,10 @@ run_frame :: proc(h: ^Host, slot: ^Window_Slot, reasons: Frame_Reasons) {
 	info := platform.window_info(&h.platform_layer, slot.os)
 	start_ns := platform.now_ns()
 	// Cleared before the build: a tick re-entered during it adds the reason
-	// for the frame that must follow.
+	// for the frame that must follow. A refresh asked before this frame is not
+	// one for the next.
 	slot.pending = {}
+	slot.refresh_asked = false
 	r := ui.frame(
 		&slot.cx,
 		{
@@ -551,6 +558,10 @@ run_frame :: proc(h: ^Host, slot: ^Window_Slot, reasons: Frame_Reasons) {
 	}
 	done_ns := platform.now_ns()
 	slot.finished_ns = done_ns
+	if slot.next.asap {
+		slot.refresh_signal = platform.window_refresh(&h.platform_layer, slot.os)
+		slot.refresh_asked = true
+	}
 	// The lost frame consumed its input, so once the device is back the rest of
 	// it goes ahead: its published state, its trace, and its window actions.
 	if lost {

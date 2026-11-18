@@ -59,9 +59,10 @@ the_earliest_deadline_wins_and_the_hosts_own_deadline_counts :: proc(t: ^testing
 	testing.expect_value(t, host.wait_for([]host.Schedule{{drawable = true}}, 300 * MS, host_deadline_ns = 250 * MS), host.Wait{timeout_ms = 0})
 }
 
-// The last frame finished at 1000 ms. A wake half a millisecond later runs no
-// frame; the display's refresh 4 ms later (240 Hz) does. Until then the loop
-// waits for the refresh, and for at most 50 ms if none comes.
+// The last frame finished at 1000 ms. The window is due once its display's
+// refresh answered the request that frame made, 4 ms later at 240 Hz, and not
+// before, however often the loop wakes. Until then the loop waits for the
+// refresh, and for at most 50 ms if none comes.
 @(test)
 an_animating_window_waits_for_its_displays_refresh_and_not_for_a_timer :: proc(t: ^testing.T) {
 	fading := host.Schedule {
@@ -69,11 +70,16 @@ an_animating_window_waits_for_its_displays_refresh_and_not_for_a_timer :: proc(t
 		next        = {asap = true},
 		finished_ns = 1_000 * MS,
 	}
+	refreshed := fading
+	refreshed.refreshed = true
 	testing.expect_value(t, host.frame_reasons(fading, 1_000 * MS + MS / 2), host.Frame_Reasons{})
-	testing.expect_value(t, host.frame_reasons(fading, 1_004 * MS), host.Frame_Reasons{.Animation})
+	testing.expect_value(t, host.frame_reasons(fading, 1_004 * MS), host.Frame_Reasons{})
+	testing.expect_value(t, host.frame_reasons(refreshed, 1_004 * MS), host.Frame_Reasons{.Animation})
+	testing.expect_value(t, host.frame_reasons(fading, 1_050 * MS - 1), host.Frame_Reasons{})
+	testing.expect_value(t, host.frame_reasons(fading, 1_050 * MS), host.Frame_Reasons{.Animation})
 	windows := []host.Schedule{{drawable = true}, fading, fading}
 	testing.expect_value(t, host.wait_for(windows, 1_000 * MS + MS / 2), host.Wait{timeout_ms = 50, paced = {1, 2}})
-	testing.expect_value(t, host.wait_for(windows, 1_004 * MS), host.Wait{timeout_ms = 0})
+	testing.expect_value(t, host.wait_for([]host.Schedule{{drawable = true}, fading, refreshed}, 1_004 * MS), host.Wait{timeout_ms = 0})
 
 	timer_soon := host.Schedule {
 		drawable = true,
