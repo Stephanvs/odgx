@@ -376,10 +376,8 @@ clamp_size :: proc(v: f32, s: Size) -> f32 {
 // Also fills Window_Out.regions from boxes with window
 // senses and the interactive boxes on top of them. A title bar with more than
 // MAX_HIT_REGIONS such boxes is a programmer error (assert): dropping one
-// would turn a button into a place that drags the window.
-//
-// Window_Out.regions arrive with the title bar; until then every point of the
-// window is Client.
+// would turn a button into a place that drags the window. A window with no
+// window senses publishes no regions: every point of it is Client.
 @(private)
 collect :: proc(cx: ^Context, f: ^Frame) {
 	r := &f.routing
@@ -412,5 +410,54 @@ collect :: proc(cx: ^Context, f: ^Frame) {
 	for root, layer in f.layer_roots[1:] {
 		if root != 0 && .Dismiss_Outside in f.boxes[root].flags {r.dismiss_outside[layer + 1] = f.boxes[root].id}
 	}
-	cx.out.region_count = 0
+	collect_regions(cx, r)
+}
+
+@(private = "file")
+WINDOW_SENSES :: Senses{.Window_Drag, .Window_Minimize, .Window_Maximize, .Window_Close}
+
+// Window_Out.regions, topmost first: every box with a window sense, and every
+// box that takes or blocks the pointer over one of them, as Client. Hit boxes
+// are in paint order, so walking them backwards puts a button before the title
+// bar it sits on, and a modal's scrim before both.
+@(private = "file")
+collect_regions :: proc(cx: ^Context, r: ^Routing_Snapshot) {
+	out := &cx.out
+	out.region_count = 0
+	windowed := false
+	for &h in r.hitboxes {
+		if h.senses & WINDOW_SENSES != {} {
+			windowed = true
+			break
+		}
+	}
+	if !windowed {return}
+	#reverse for &h in r.hitboxes {
+		zone: Hit_Zone
+		switch {
+		case .Window_Close in h.senses:
+			zone = .Close
+		case .Window_Maximize in h.senses:
+			zone = .Maximize
+		case .Window_Minimize in h.senses:
+			zone = .Minimize
+		case .Window_Drag in h.senses:
+			zone = .Caption
+		case h.senses & {.Click, .Drag, .Block, .Focus} == {} || !over_window_box(r, h.rect):
+			continue
+		}
+		assert(out.region_count < MAX_HIT_REGIONS, "ui: more boxes on the title bar than Window_Out holds hit regions")
+		out.regions[out.region_count] = {h.rect, zone}
+		out.region_count += 1
+	}
+}
+
+@(private = "file")
+over_window_box :: proc(r: ^Routing_Snapshot, rect: Rect) -> bool {
+	for &h in r.hitboxes {
+		if h.senses & WINDOW_SENSES == {} {continue}
+		overlap := draw.rect_intersect(rect, h.rect)
+		if overlap.min.x < overlap.max.x && overlap.min.y < overlap.max.y {return true}
+	}
+	return false
 }

@@ -1113,12 +1113,79 @@ tab :: proc(cx: ^Context, title: string, active: bool, closable := true, id: Id_
 //   Linux    the same buttons; clicks become Window_Action values
 //   macOS    nothing drawn: the native traffic lights, for which the bar
 //            reserves a left inset
+//
+// On Windows the OS performs a press on a caption button itself, because the
+// published region tells it the button is there; the button senses no Click,
+// so the frame emits no Window_Action and the click cannot happen twice.
 @(deferred_in_out = _title_bar_end)
 title_bar :: proc(cx: ^Context, style := Style{}, loc := #caller_location) -> bool {
-	unimplemented()
+	th := cx.desc.theme
+	st := style
+	st.dir = .Row
+	if st.w == {} {st.w = grow()}
+	if st.h == {} {st.h = px(th.metrics.title_bar_height)}
+	if st.align == .Start {st.align = .Center}
+	if st.gap == 0 {st.gap = 8}
+	if st.pad == {} {st.pad = {0, 0, 0, MAC_TRAFFIC_LIGHTS if cx.desc.os == .Mac else 8}}
+	if st.bg == {} {st.bg = th.colors.title_bar_background if cx.input.active else th.colors.title_bar_inactive_background}
+	if st.border == {} && st.border_w == 0 {st.border, st.border_w, st.sides = th.colors.border_variant, 1, {.Bottom}}
+	if open_box(cx, st, .Title_Bar, {}, nil, loc) == nil {return false}
+	interact(cx, {.Window_Drag})
+	return true
 }
 
 @(private)
-_title_bar_end :: proc(cx: ^Context, _: Style, _: runtime.Source_Code_Location, opened: bool) {
-	unimplemented()
+_title_bar_end :: proc(cx: ^Context, _: Style, loc: runtime.Source_Code_Location, opened: bool) {
+	if !opened {return}
+	defer close_box(cx)
+	if cx.desc.os == .Mac {return}
+	if open_box(cx, {h = grow()}, .Group, {}, "window controls", loc) == nil {return}
+	defer close_box(cx)
+	th := cx.desc.theme
+	controls := [3]Caption_Button {
+		{"Minimize", .Minimize, .Window_Minimize, Minimize_Window{}},
+		{"Restore", .Restore, .Window_Maximize, Toggle_Maximize{}} if cx.input.maximized else {"Maximize", .Maximize, .Window_Maximize, Toggle_Maximize{}},
+		{"Close", .Close, .Window_Close, Close_Window{}},
+	}
+	for c in controls {
+		look := Style {
+			w          = px(CAPTION_BUTTON_WIDTH),
+			h          = grow(),
+			text_color = th.colors.icon,
+			hover      = {bg = th.colors.ghost_element_hover},
+			active     = {bg = th.colors.ghost_element_active},
+		}
+		if c.sense == .Window_Close {
+			look.hover = {bg = th.colors.window_close_hover, text_color = CLOSE_HOVER_GLYPH}
+			look.active = look.hover
+		}
+		b := open_box(cx, look, .Button, {}, c.name, loc)
+		if b == nil {return}
+		b.deco = c.glyph
+		b.name = c.name
+		senses := Senses{.Hover, c.sense}
+		if cx.desc.os != .Windows {senses += {.Click}}
+		if interact(cx, senses).clicked {append(&cx.actions_out, c.action)}
+		close_box(cx)
+	}
+}
+
+// Room for the native traffic lights at the left of a macOS title bar.
+@(private = "file")
+MAC_TRAFFIC_LIGHTS :: 80
+
+// Windows 11's caption buttons are 46 px wide.
+@(private = "file")
+CAPTION_BUTTON_WIDTH :: 46
+
+// The glyph on the close button's red hover, as Windows draws it.
+@(private = "file")
+CLOSE_HOVER_GLYPH :: Color{255, 255, 255, 255}
+
+@(private = "file")
+Caption_Button :: struct {
+	name:   string,
+	glyph:  Chrome_Glyph,
+	sense:  Sense,
+	action: Window_Action,
 }
