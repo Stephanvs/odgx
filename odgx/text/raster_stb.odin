@@ -40,8 +40,14 @@ stb_init :: proc(r: ^Stb_Rasterizer, fonts: ^Font_Set, scratch_bytes: int) -> Er
 		offset := stbtt.GetFontOffsetForIndex(raw_data(face.data), c.int(face.index))
 		if !stbtt.InitFont(&r.infos[i], raw_data(face.data), offset) {return .Font_Invalid}
 	}
-	scratch, err := virtual.reserve_and_commit(uint(scratch_bytes))
-	if err != nil {return .Out_Of_Memory}
+	// Not reserve_and_commit: it returns a failed commit's reservation with the
+	// error, and nothing would release it.
+	scratch, reserve_err := virtual.reserve(uint(scratch_bytes))
+	if reserve_err != nil {return .Out_Of_Memory}
+	if virtual.commit(raw_data(scratch), uint(scratch_bytes)) != nil {
+		virtual.release(raw_data(scratch), uint(scratch_bytes))
+		return .Out_Of_Memory
+	}
 	r.scratch = scratch
 	return .None
 }
