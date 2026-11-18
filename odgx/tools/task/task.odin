@@ -1,7 +1,7 @@
 // Run from trellis/:  odin run tools/task -collection:trellis=. -- <command>
 //
-// The task runner. It type-checks, tests, and builds the Trellis tree with one
-// command that works the same on every OS. It owns which packages a command
+// The task runner. It type-checks, tests, and builds the Trellis tree, and
+// compares captures, with one command that works the same on every OS. It owns which packages a command
 // covers and how each compiler run is invoked. Every file it writes, logs and
 // executables alike, goes under build/.
 package task
@@ -9,8 +9,11 @@ package task
 import "core:encoding/json"
 import "core:fmt"
 import "core:hash/xxhash"
+import "core:image"
+import "core:image/png"
 import "core:os"
 import "core:slice"
+import "core:strconv"
 import "core:strings"
 
 BUILD_DIR :: "build"
@@ -88,11 +91,24 @@ Command :: struct {
 @(rodata)
 COMMANDS := [?]Command {
 	{"check", "", "type-check every package for windows_amd64, darwin_arm64, and linux_amd64", check},
-	{"test", "[name...]", "run the packages under tests/ and examples/*_test, or only the named ones", test},
+	{"test", "[-debug] [name...]", "run the packages under tests/, examples/*_test, and tools/task, or only the named ones; -debug builds them with -debug", test},
 	{"examples", "", "build every example into build/ with -debug", examples},
 	{"shaders", "", "compile gpu/shaders/ui.hlsl to DXBC and record the hash of each (Windows only)", shaders},
-	{"goldens", "", "rewrite the golden images under tests/gpu/golden/ from this machine", goldens},
+	{"goldens", "", "rewrite the golden images of tests/gpu and tests/text_render from this machine", goldens},
+	{"compare", "<a.png> <b.png> [tolerance]", "print the largest difference per channel between two PNGs; fail above the tolerance, 2 by default", compare},
 }
+
+// The test packages whose golden tests write their captures when built with
+// -define:TRELLIS_WRITE_GOLDENS=true.
+@(rodata)
+GOLDEN_PACKAGES := [?]string{"tests/gpu", "tests/text_render"}
+
+// The test packages outside tests/ and examples/: the task runner's own.
+@(rodata)
+TOOL_TEST_PACKAGES := [?]string{"tools/task"}
+
+// The tolerance of `compare` when none is given: the one the golden tests use.
+COMPARE_TOLERANCE :: 2
 
 main :: proc() {
 	outcome := Outcome.Usage
@@ -108,7 +124,7 @@ main :: proc() {
 		fmt.eprintln("usage: odin run tools/task -collection:trellis=. -- <command>")
 		fmt.eprintln()
 		for command in COMMANDS {
-			fmt.eprintfln("  %-9s %-10s %s", command.name, command.params, command.summary)
+			fmt.eprintfln("  %-9s %-28s %s", command.name, command.params, command.summary)
 		}
 	}
 	os.exit(int(outcome))
@@ -288,15 +304,25 @@ shaders :: proc(_: []string) -> Outcome {
 	}
 }
 
-// Runs the gpu tests with TRELLIS_WRITE_GOLDENS set, which makes each golden
-// test write its capture instead of comparing with it.
+// Runs each of the GOLDEN_PACKAGES with TRELLIS_WRITE_GOLDENS set, which makes
+// each golden test write its capture instead of comparing with it.
 goldens :: proc(_: []string) -> Outcome {
-	out := fmt.aprintf("-out:%s/goldens%s", BUILD_DIR, EXE)
-	command := slice.clone([]string{"odin", "test", "tests/gpu", "-collection:trellis=.", "-vet", "-strict-style", "-define:TRELLIS_WRITE_GOLDENS=true", out})
-	return run_steps({{"goldens", command, fmt.aprintf("%s/goldens.txt", BUILD_DIR)}}, .Print_Log)
+	steps: [len(GOLDEN_PACKAGES)]Step
+	for path, i in GOLDEN_PACKAGES {
+		name := os.base(path)
+		out := fmt.aprintf("-out:%s/goldens-%s%s", BUILD_DIR, name, EXE)
+		command := slice.clone([]string{"odin", "test", path, "-collection:trellis=.", "-vet", "-strict-style", "-define:TRELLIS_WRITE_GOLDENS=true", out})
+		steps[i] = {name, command, fmt.aprintf("%s/goldens-%s.txt", BUILD_DIR, name)}
+	}
+	return run_steps(steps[:], .Print_Log)
 }
 
-test :: proc(names: []string) -> Outcome {
+// Runs the named test packages, or all of them. With -debug first, each builds
+// with -debug into build/test-<name>-debug and logs to build/test-<name>-debug.txt.
+test :: proc(args: []string) -> Outcome {
+	names, debug := args, false
+	if len(names) > 0 && names[0] == "-debug" {names, debug = names[1:], true}
+
 	tests, tests_err := subdirectories("tests")
 	examples, examples_err := subdirectories("examples")
 	if err := tests_err if tests_err != nil else examples_err; err != nil {
@@ -308,6 +334,7 @@ test :: proc(names: []string) -> Outcome {
 	for path in examples {
 		if strings.has_suffix(path, "_test") {append(&packages, path)}
 	}
+	append(&packages, ..TOOL_TEST_PACKAGES[:])
 
 	package_names := make([]string, len(packages))
 	for path, i in packages {package_names[i] = os.base(path)}
@@ -318,15 +345,67 @@ test :: proc(names: []string) -> Outcome {
 		}
 	}
 
+	suffix := "-debug" if debug else ""
 	steps := make([dynamic]Step)
 	for path, i in packages {
 		name := package_names[i]
 		if len(names) > 0 && !slice.contains(names, name) {continue}
-		out := fmt.aprintf("-out:%s/test-%s%s", BUILD_DIR, name, EXE)
-		command := slice.clone([]string{"odin", "test", path, "-collection:trellis=.", "-vet", "-strict-style", out})
-		append(&steps, Step{name, command, fmt.aprintf("%s/test-%s.txt", BUILD_DIR, name)})
+		out := fmt.aprintf("-out:%s/test-%s%s%s", BUILD_DIR, name, suffix, EXE)
+		command := make([dynamic]string)
+		append(&command, "odin", "test", path, "-collection:trellis=.", "-vet", "-strict-style", out)
+		if debug {append(&command, "-debug")}
+		append(&steps, Step{name, command[:], fmt.aprintf("%s/test-%s%s.txt", BUILD_DIR, name, suffix)})
 	}
 	return run_steps(steps[:], .Name_Log)
+}
+
+// Prints the largest difference per channel between two PNGs of one size and
+// depth 8, and fails when one exceeds the tolerance or the sizes differ.
+compare :: proc(args: []string) -> Outcome {
+	if len(args) < 2 || len(args) > 3 {return .Usage}
+	tolerance := COMPARE_TOLERANCE
+	if len(args) == 3 {
+		value, ok := strconv.parse_int(args[2], 10)
+		if !ok || value < 0 {
+			fmt.eprintfln("task: the tolerance %q is not a whole number of at least 0", args[2])
+			return .Usage
+		}
+		tolerance = value
+	}
+	images: [2]^image.Image
+	defer {
+		for img in images {png.destroy(img)}
+	}
+	for path, i in args[:2] {
+		data, read_err := os.read_entire_file(path, context.allocator)
+		if read_err != nil {
+			fmt.eprintfln("task: cannot read %s: %v", path, read_err)
+			return .Failed
+		}
+		img, load_err := png.load_from_bytes(data)
+		if load_err != nil {
+			fmt.eprintfln("task: cannot decode %s: %v", path, load_err)
+			return .Failed
+		}
+		images[i] = img
+	}
+
+	a, b := images[0], images[1]
+	shape_a := [4]int{a.width, a.height, a.channels, a.depth}
+	shape_b := [4]int{b.width, b.height, b.channels, b.depth}
+	if shape_a != shape_b || a.depth != 8 {
+		fmt.printfln("FAIL  %-16s %s is %dx%dx%d at depth %d and %s %dx%dx%d at depth %d; both must match at depth 8", "compare", args[0], a.width, a.height, a.channels, a.depth, args[1], b.width, b.height, b.channels, b.depth)
+		return .Failed
+	}
+	worst: [4]int
+	for i in 0 ..< len(a.pixels) {
+		channel := &worst[i % a.channels]
+		channel^ = max(channel^, abs(int(a.pixels[i]) - int(b.pixels[i])))
+	}
+	largest := worst[:a.channels]
+	passed := slice.max(largest) <= tolerance
+	fmt.printfln("%s  %-16s largest difference per channel %v, tolerance %d", "pass" if passed else "FAIL", "compare", largest, tolerance)
+	return .Passed if passed else .Failed
 }
 
 examples :: proc(_: []string) -> Outcome {
