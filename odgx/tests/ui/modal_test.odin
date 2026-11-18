@@ -123,6 +123,173 @@ a_click_inside_the_modal_reaches_its_button :: proc(t: ^testing.T) {
 	testing.expect(t, !ui.popup_is_open(s.dialog))
 }
 
+Notice_App :: struct {
+	dialog: ui.Popup,
+	field:  ui.Text_Field,
+}
+
+// Enter in the field opens a modal that holds nothing to focus.
+notice_build :: proc(cx: ^ui.Context, s: ^Notice_App) {
+	if ui.text_field(cx, &s.field, placeholder = "Field").submitted {ui.popup_open(cx, &s.dialog)}
+	if ui.modal(cx, &s.dialog) {ui.label(cx, "Saved")}
+}
+
+@(test)
+a_modal_with_nothing_to_focus_takes_the_keys_from_the_field_below :: proc(t: ^testing.T) {
+	h: uitest.Harness
+	uitest.init(&h, {size = {400, 300}})
+	defer uitest.destroy(&h)
+	s: Notice_App
+	uitest.run(&h, &s, notice_build)
+	uitest.key(&h, "tab")
+	uitest.key(&h, "enter")
+	uitest.run(&h, &s, notice_build)
+	testing.expect(t, ui.popup_is_open(s.dialog))
+
+	uitest.type_text(&h, "x")
+	uitest.run(&h, &s, notice_build)
+	testing.expect_value(t, ui.text_field_string(&s.field), "")
+	testing.expect_value(t, carets(&h), 0)
+
+	uitest.key(&h, "escape")
+	uitest.run(&h, &s, notice_build)
+	testing.expect(t, !ui.popup_is_open(s.dialog))
+	testing.expect_value(t, focused_name(&h), "Field")
+}
+
+Stacked_App :: struct {
+	lower, upper:       ui.Popup,
+	field, lower_field: ui.Text_Field,
+}
+
+// Enter in the field opens two modals side by side in one layer; the one
+// built last is on top.
+stacked_build :: proc(cx: ^ui.Context, s: ^Stacked_App) {
+	if ui.text_field(cx, &s.field, placeholder = "Field").submitted {
+		ui.popup_open(cx, &s.lower)
+		ui.popup_open(cx, &s.upper)
+	}
+	if ui.modal(cx, &s.lower) {ui.text_field(cx, &s.lower_field, placeholder = "Lower")}
+	if ui.modal(cx, &s.upper) {ui.button(cx, "Upper")}
+}
+
+@(test)
+closing_the_upper_of_two_modals_gives_focus_to_the_lower_one :: proc(t: ^testing.T) {
+	h: uitest.Harness
+	uitest.init(&h, {size = {400, 300}})
+	defer uitest.destroy(&h)
+	s: Stacked_App
+	uitest.run(&h, &s, stacked_build)
+	uitest.key(&h, "tab")
+	uitest.key(&h, "enter")
+	uitest.run(&h, &s, stacked_build)
+	testing.expect_value(t, focused_name(&h), "Upper")
+
+	uitest.key(&h, "escape")
+	uitest.run(&h, &s, stacked_build)
+	testing.expect(t, ui.popup_is_open(s.lower) && !ui.popup_is_open(s.upper))
+	testing.expect_value(t, focused_name(&h), "Lower")
+	uitest.type_text(&h, "x")
+	uitest.run(&h, &s, stacked_build)
+	testing.expect_value(t, ui.text_field_string(&s.field), "")
+	testing.expect_value(t, ui.text_field_string(&s.lower_field), "x")
+}
+
+Vanishing_App :: struct {
+	dialog:      Modal_App,
+	opener:      ui.Text_Field,
+	hide_opener: bool,
+}
+
+// Enter in the opener opens Modal_App's dialog and removes the opener.
+vanishing_build :: proc(cx: ^ui.Context, s: ^Vanishing_App) {
+	if !s.hide_opener && ui.text_field(cx, &s.opener, placeholder = "Opener").submitted {
+		ui.popup_open(cx, &s.dialog.dialog)
+		s.hide_opener = true
+	}
+	if ui.modal(cx, &s.dialog.dialog, {w = ui.px(200)}) {ui.text_field(cx, &s.dialog.name, placeholder = "Name")}
+}
+
+// Focus does not stay on an id that nothing has: a box that comes back later
+// does not come back focused.
+@(test)
+closing_a_modal_whose_opener_is_gone_leaves_nothing_focused :: proc(t: ^testing.T) {
+	h: uitest.Harness
+	uitest.init(&h, {size = {400, 300}})
+	defer uitest.destroy(&h)
+	s: Vanishing_App
+	uitest.run(&h, &s, vanishing_build)
+	uitest.key(&h, "tab")
+	uitest.key(&h, "enter")
+	uitest.run(&h, &s, vanishing_build)
+	testing.expect_value(t, focused_name(&h), "Name")
+
+	uitest.key(&h, "escape")
+	uitest.run(&h, &s, vanishing_build)
+	testing.expect(t, !ui.popup_is_open(s.dialog.dialog))
+	s.hide_opener = false
+	uitest.run(&h, &s, vanishing_build)
+	testing.expect_value(t, focused_name(&h), "")
+}
+
+@(test)
+closing_a_modal_opened_with_nothing_focused_leaves_nothing_focused :: proc(t: ^testing.T) {
+	h: uitest.Harness
+	uitest.init(&h, {size = {400, 300}})
+	defer uitest.destroy(&h)
+	s: Modal_App
+	s.dialog = ui.Popup_Open{}
+	uitest.run(&h, &s, modal_build)
+	uitest.key(&h, "tab")
+	uitest.run(&h, &s, modal_build)
+	testing.expect_value(t, focused_name(&h), "Name")
+
+	uitest.key(&h, "escape")
+	uitest.run(&h, &s, modal_build)
+	testing.expect(t, !ui.popup_is_open(s.dialog))
+	s.dialog = ui.Popup_Open{}
+	uitest.run(&h, &s, modal_build)
+	testing.expect_value(t, focused_name(&h), "")
+}
+
+Scrolled_Modal_App :: struct {
+	dialog: ui.Popup,
+	list:   ui.List_State,
+}
+
+// A button above a 240 px list of 100 rows; the button opens a modal.
+scrolled_modal_build :: proc(cx: ^ui.Context, s: ^Scrolled_Modal_App) {
+	if ui.v_flex(cx) {
+		if ui.button(cx, "Open").clicked {ui.popup_open(cx, &s.dialog)}
+		if ui.uniform_list(cx, &s.list, 100, style = {w = ui.px(200), h = ui.px(240)}) {
+			for row in s.list.visible.first ..< s.list.visible.end {
+				if ui.list_item(cx, id = row) {ui.label(cx, "Row")}
+			}
+		}
+	}
+	if ui.modal(cx, &s.dialog) {ui.label(cx, "Modal")}
+}
+
+@(test)
+a_run_of_scrolls_ends_at_a_modal_that_opens_over_it :: proc(t: ^testing.T) {
+	h: uitest.Harness
+	uitest.init(&h, {size = {400, 300}})
+	defer uitest.destroy(&h)
+	s: Scrolled_Modal_App
+	uitest.run(&h, &s, scrolled_modal_build)
+	uitest.scroll(&h, {100, 100}, {0, 24})
+	uitest.run(&h, &s, scrolled_modal_build)
+	testing.expect_value(t, s.list.top_row, 1)
+
+	uitest.key(&h, "tab")
+	uitest.key(&h, "enter")
+	uitest.run(&h, &s, scrolled_modal_build)
+	testing.expect(t, ui.popup_is_open(s.dialog))
+	uitest.scroll(&h, {100, 100}, {0, 24})
+	uitest.run(&h, &s, scrolled_modal_build)
+	testing.expect_value(t, s.list.top_row, 1)
+}
+
 // A modal opened by setting the application's state has no autofocus frame,
 // so focus stays on the button below it. Tab still goes into the modal.
 @(test)
