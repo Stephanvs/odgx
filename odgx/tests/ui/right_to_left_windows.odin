@@ -1,10 +1,14 @@
 package ui_test
 
+import "core:fmt"
+import "core:image/png"
 import "core:log"
+import "core:os"
 import "core:slice"
 import "core:strings"
 import "core:testing"
 import "trellis:draw"
+import "trellis:gpu"
 import "trellis:text"
 import "trellis:ui"
 import "trellis:uitest"
@@ -170,4 +174,40 @@ a_truncated_right_to_left_label_keeps_its_start_and_ends_on_the_left :: proc(t: 
 	uitest.run(&x.h, &s, hebrew_label_build)
 	got := drawn_clusters(&x.h, "אבג דהו", 10)
 	testing.expectf(t, slice.equal(got, []int{-1, 4, 2, 0}), "the ellipsis, then the start of the text: %v", got)
+}
+
+Hebrew_Capture_App :: struct {
+	field: ui.Text_Field,
+}
+
+hebrew_capture_build :: proc(cx: ^ui.Context, s: ^Hebrew_Capture_App) {
+	if ui.v_flex(cx, {w = ui.grow(), h = ui.grow(), pad = ui.pad_all(10), gap = 8, bg = ui.theme(cx).colors.panel_background}) {
+		ui.text_field(cx, &s.field, name = "Name", style = {w = ui.px(120)})
+		ui.label(cx, "אבג דהו")
+		ui.label(cx, "אבג דהו", style = {w = ui.px(34)})
+	}
+}
+
+// Writes hebrew.png under build/captures at 200% for a person to look at: a
+// field with all of its Hebrew text selected, the whole line, and the line
+// truncated with its ellipsis on the left.
+@(test)
+right_to_left_text_renders :: proc(t: ^testing.T) {
+	x: Hebrew
+	if !hebrew_init(t, &x, {160, 110}) {return}
+	defer hebrew_destroy(&x)
+	x.h.scale = 2
+	os.make_directory_all(CAPTURE_DIR)
+	s: Hebrew_Capture_App
+	uitest.run(&x.h, &s, hebrew_capture_build)
+	uitest.key(&x.h, "tab")
+	uitest.type_text(&x.h, "אבג דהו")
+	uitest.key(&x.h, "ctrl-a")
+	r := uitest.run(&x.h, &s, hebrew_capture_build)
+	for i := 0; r.next.asap && i < 100; i += 1 {r = uitest.run(&x.h, &s, hebrew_capture_build)}
+	img, err := gpu.capture_list(uitest.last_draw(&x.h), nil)
+	if !testing.expect_value(t, err, gpu.Error.None) {return}
+	defer delete(img.pixels)
+	path := fmt.tprintf("%s/hebrew.png", CAPTURE_DIR)
+	testing.expectf(t, png.save_to_file(path, &img) == nil, "cannot write %s", path)
 }

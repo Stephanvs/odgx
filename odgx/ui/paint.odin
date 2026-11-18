@@ -344,20 +344,45 @@ paint_label :: proc(cx: ^Context, f: ^Frame, b: ^Box, clip_px: draw.Rect, color:
 		baseline := math.round((origin.y + f32(k) * line_height) * scale + ascent)
 		glyphs := run.glyphs[line.first_glyph:line.end_glyph]
 		pen := origin.x * scale - glyphs[0].x_em * px
-		end := len(glyphs)
-		ellipsis: ^text.Shaped_Run
-		if truncate {
-			ellipsis = text.shape_cached(ts, "…", b.style.font)
-			room := inner.x - (ellipsis.width_em * size if ellipsis != nil else 0)
-			for end > 0 && (glyphs[end - 1].x_em + glyphs[end - 1].advance_em) * size > room + 0.001 {end -= 1}
+		if !truncate {
+			for g in glyphs {glyph_instance(cx, f, g, pen, baseline, px, color, clip) or_return}
+			continue
 		}
-		for g in glyphs[:end] {glyph_instance(cx, f, g, pen, baseline, px, color, clip) or_return}
+		ellipsis := text.shape_cached(ts, "…", b.style.font)
+		ellipsis_em := ellipsis.width_em if ellipsis != nil else 0
+		kept, right_to_left := kept_glyphs(glyphs, size, inner.x - ellipsis_em * size)
+		// The ellipsis goes where the text would go on: after the kept glyphs,
+		// or before them in a right-to-left line.
+		at := pen
+		if right_to_left {
+			at = origin.x * scale
+			if len(kept) > 0 {pen = at + ellipsis_em * px - kept[0].x_em * px}
+		} else if len(kept) > 0 {
+			at = pen + (kept[len(kept) - 1].x_em + kept[len(kept) - 1].advance_em) * px
+		}
+		for g in kept {glyph_instance(cx, f, g, pen, baseline, px, color, clip) or_return}
 		if ellipsis != nil {
-			at := pen + (glyphs[end - 1].x_em + glyphs[end - 1].advance_em) * px if end > 0 else pen
 			for g in ellipsis.glyphs {glyph_instance(cx, f, g, at, baseline, px, color, clip) or_return}
 		}
 	}
 	return nil
+}
+
+// The glyphs of a line too wide for its box that a truncated label keeps: the
+// start of its text, as much of it as fits in `room` px at `size`. A line
+// whose clusters fall reads right to left, so its start is at the right.
+@(private = "file")
+kept_glyphs :: proc(glyphs: []text.Glyph, size, room: f32) -> (kept: []text.Glyph, right_to_left: bool) {
+	n := len(glyphs)
+	if n > 1 && glyphs[0].cluster > glyphs[n - 1].cluster {
+		right := glyphs[n - 1].x_em + glyphs[n - 1].advance_em
+		start := 0
+		for start < n && (right - glyphs[start].x_em) * size > room + 0.001 {start += 1}
+		return glyphs[start:], true
+	}
+	end := n
+	for end > 0 && (glyphs[end - 1].x_em + glyphs[end - 1].advance_em) * size > room + 0.001 {end -= 1}
+	return glyphs[:end], false
 }
 
 // The caret's width in logical px, as in Zed.
