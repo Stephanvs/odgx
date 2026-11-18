@@ -211,10 +211,11 @@ Handler :: struct {
 }
 
 Routing_Snapshot :: struct {
-	hitboxes:    [dynamic]Hitbox, // paint order
-	focus_order: [dynamic]Focus_Stop, // paint order
-	dispatch:    [dynamic]Dispatch_Node, // pre-order: a parent comes before its children
-	handlers:    [dynamic]Handler, // in the order ui.action declared them
+	hitboxes:        [dynamic]Hitbox, // paint order
+	focus_order:     [dynamic]Focus_Stop, // paint order
+	dispatch:        [dynamic]Dispatch_Node, // pre-order: a parent comes before its children
+	handlers:        [dynamic]Handler, // in the order ui.action declared them
+	dismiss_outside: [MAX_LAYERS]Id, // per layer: the root of an open overlay that a press outside it closes; 0 = none
 }
 
 // ---------------------------------------------------------------------------
@@ -251,11 +252,14 @@ Scroll_Latch :: struct {
 	deadline_ns: i64, // the run is over unless another scroll arrives before this
 }
 
+MAX_ROUTED_TEXT :: 256 // bytes of typed text one frame delivers; the rest waits for the next frame
+
 Interaction :: struct {
 	pointer:             Logical,
 	pointer_inside:      bool,
 	mods:                Mods,
 	held:                [Mouse_Button]Id, // press target per button, until release
+	held_senses:         [Mouse_Button]Senses, // what the press target sensed: only a target with Drag turns into a drag
 	press_pos:           [Mouse_Button]Logical,
 	dragging:            [Mouse_Button]bool,
 	scroll_latch:        Maybe(Scroll_Latch), // nil = no run of scrolls in progress
@@ -266,6 +270,7 @@ Interaction :: struct {
 	pending_len:         int,
 	pending_deadline_ns: i64,
 	modality:            Modality,
+	text:                [MAX_ROUTED_TEXT]u8, // backs Routed.text: valid until the next route
 }
 
 // ---------------------------------------------------------------------------
@@ -305,21 +310,35 @@ Routed :: struct {
 
 // Routes the longest prefix of `input.events` that holds at most one discrete
 // event, against the previous frame's snapshot. Pure: no clock, no OS, no
-// build state, and no box of the previous frame.
+// build state, and no box of the previous frame. It runs every frame, also
+// with no events, because the hover stack it returns is the first pass's.
 //
 // Pointer: the hover stack is every hit box containing the pointer, walked
 // from the end of prev.hitboxes (topmost) and stopping after the first box with
 // Block. Paint order decides who is on top, not build order, so an overlay
 // needs no special case: a popup paints above the list, so it is first in the
-// stack, and its Block keeps the list from seeing the press.
+// stack, and its Block keeps the list from seeing the press. A rect holds its
+// top and left edges and not its bottom and right ones, so two boxes that
+// share an edge never both hold the pointer.
 //   Down    target = first in the stack with Click (or Drag). Remember it per
-//           button (ix.held). Count clicks within double_click_ms and a few px.
+//           button (ix.held). A left press on the target of the previous left
+//           press, within double_click_ms of it (by the events' own times) and
+//           within drag_threshold px of where it landed, adds one to the click
+//           count; any other press starts the count again at 1.
 //           If an overlay with Dismiss_Outside is open and the stack holds none
 //           of its boxes, set `dismissed`, consume the press, and stop here.
+//           Only the topmost such overlay is tested, so a press in a menu
+//           closes the submenu above it and not the menu.
 //   Up      released = held; clicked = held if held is still in the stack and
 //           the press never became a drag.
 //   Move    while held: drag_delta accumulates; past drag_threshold, dragging.
-//           While anything is held, the stack is just the held box (capture).
+//           Only a target that senses Drag becomes a drag, so a button still
+//           clicks when the pointer slips a few px during the press. The move
+//           that crosses the threshold reports all movement since the press, so
+//           the deltas of one drag add up to the pointer's path.
+//           While anything is held, the stack is cut to the held box and what
+//           lies under it, and it is empty while the pointer is off the held box
+//           (capture): no other box lights up during a press or a drag.
 //   Scroll  A run of scrolls keeps one target. The first scroll of a run picks
 //           it: the first box in the stack with Scroll that has room on the
 //           side the delta's larger axis moves toward (Hitbox.room), else the
@@ -329,7 +348,8 @@ Routed :: struct {
 //           whichever end the content has reached, for as long as each arrives
 //           within SCROLL_LATCH_MS of the last and the pointer stays within
 //           SCROLL_LATCH_SLOP of where the run began. A press ends the run,
-//           and so does a target that is no longer in the snapshot.
+//           and so does a target that is no longer in the snapshot. A
+//           Scroll_Event carries no time, so the run is timed by the frame's.
 //   Pinch   same target as a scroll; deltas sum into pinch_log2.
 //
 // Keys: the focus path is the chain of prev.dispatch nodes from the one for
@@ -349,19 +369,301 @@ Routed :: struct {
 //   GPUI's bubbling, settled before the build: the child wins over its parent,
 //   and build order cannot change the answer.
 //
-// The batch ends after the first press, release, or action, so state changes
-// from one event are built before the next event is routed.
+// What a batch holds. Moves coalesce to the last position. Scrolls and pinches
+// sum while they go to one target; a scroll bound for another target starts
+// the next batch. Typed text merges into Routed.text, up to MAX_ROUTED_TEXT
+// bytes; text that would not fit starts the next batch. Text with no focused
+// box that accepts it is dropped. Window events gather into Routed.window, and
+// Focus_Lost lets go of every held button, because its release may never
+// arrive.
+//
+// The batch ends after the first press, release, or action, and after a
+// clipboard answer, an IME event, or a drop, of which a Routed holds only one.
+// So state changes from one event are built before the next event is routed.
 @(private)
 route :: proc(prev: ^Routing_Snapshot, ix: ^Interaction, km: ^Keymap, input: Frame_Input, settings: OS_Settings) -> (r: Routed, taken: int) {
-	unimplemented()
+	double_click_ns := (settings.double_click_ms if settings.double_click_ms > 0 else 500) * 1_000_000
+	slop := settings.drag_threshold if settings.drag_threshold > 0 else 4
+	text_target := ix.focused if accepts_text(prev, ix.focused) else 0
+	taken = len(input.events)
+	batch: for event, i in input.events {
+		switch e in event {
+		case Pointer_Event:
+			ix.mods = e.mods
+			if e.kind == .Leave {
+				ix.pointer_inside = false
+				continue
+			}
+			move(ix, &r, e.pos, slop)
+			#partial switch e.kind {
+			case .Down:
+				press(prev, ix, &r, e, double_click_ns, slop)
+				taken = i + 1
+				break batch
+			case .Up:
+				release(prev, ix, &r, e)
+				taken = i + 1
+				break batch
+			}
+		case Scroll_Event:
+			ix.mods = e.mods
+			target := scroll_target(prev, ix, e.pos, e.delta, input.time_ns)
+			if r.scroll_target != 0 && target != r.scroll_target {
+				taken = i
+				break batch
+			}
+			ix.pointer, ix.pointer_inside, ix.modality = e.pos, true, .Pointer
+			r.scroll_target = target
+			r.scroll += e.delta
+		case Pinch_Event:
+			target := scroll_target(prev, ix, e.pos, {}, input.time_ns)
+			if r.scroll_target != 0 && target != r.scroll_target {
+				taken = i
+				break batch
+			}
+			ix.pointer, ix.pointer_inside, ix.modality = e.pos, true, .Pointer
+			r.scroll_target = target
+			r.pinch_log2 += e.delta_log2
+		case Key_Event:
+			ix.mods = e.mods
+			if !e.down {continue}
+			ix.modality = .Keyboard
+			if text_target != 0 && e.text != "" && !merge_text(ix, &r, e.text) {
+				taken = i
+				break batch
+			}
+		case Text_Event:
+			if text_target != 0 && !merge_text(ix, &r, e.text) {
+				taken = i
+				break batch
+			}
+		case Ime_Event:
+			r.ime = e
+			taken = i + 1
+			break batch
+		case Clipboard_Event:
+			r.clipboard = e
+			taken = i + 1
+			break batch
+		case Window_Event:
+			r.window += {e.kind}
+			if e.kind == .Focus_Lost {
+				ix.held, ix.held_senses, ix.dragging = {}, {}, {}
+				ix.scroll_latch = nil
+			}
+		case Drop_Event:
+			ix.pointer, ix.pointer_inside = e.pos, true
+			r.drop = e
+			taken = i + 1
+			break batch
+		}
+	}
+	if r.text != "" || r.ime != nil {r.text_target = text_target}
+	hover := route_hover(prev, ix)
+	r.hover, r.hover_len, r.hot = hover.hover, hover.hover_len, hover.hot
+	return
 }
 
 // The hover stack for the pointer against the snapshot of a frame just laid
 // out. Used after each build pass so hover looks always match what is about to
-// be presented.
+// be presented. A pointer outside the window hovers nothing.
 @(private)
-route_hover :: proc(snapshot: ^Routing_Snapshot, ix: ^Interaction) -> Routed {
-	unimplemented()
+route_hover :: proc(snapshot: ^Routing_Snapshot, ix: ^Interaction) -> (r: Routed) {
+	if !ix.pointer_inside {return}
+	st := capture(snapshot, stack_at(snapshot, ix.pointer), ix)
+	for k in 0 ..< st.len {
+		h := &snapshot.hitboxes[st.at[k]]
+		r.hover[k] = h.id
+		if r.hot == 0 && h.senses & {.Hover, .Click} != {} {r.hot = h.id}
+	}
+	r.hover_len = st.len
+	return
+}
+
+// The hit boxes under a point, topmost first, as indices into the snapshot's
+// hit boxes. Boxes deeper than MAX_HOVER_DEPTH are left out: they are the
+// outermost, which rarely look different on hover.
+@(private = "file")
+Stack :: struct {
+	at:  [MAX_HOVER_DEPTH]u32,
+	len: int,
+}
+
+@(private = "file")
+stack_at :: proc(s: ^Routing_Snapshot, p: Logical) -> (st: Stack) {
+	for i := len(s.hitboxes) - 1; i >= 0 && st.len < MAX_HOVER_DEPTH; i -= 1 {
+		h := &s.hitboxes[i]
+		if p.x < h.rect.min.x || p.y < h.rect.min.y || p.x >= h.rect.max.x || p.y >= h.rect.max.y {continue}
+		st.at[st.len] = u32(i)
+		st.len += 1
+		if .Block in h.senses {break}
+	}
+	return
+}
+
+@(private = "file")
+stack_holds :: proc(s: ^Routing_Snapshot, st: Stack, id: Id) -> bool {
+	for k in 0 ..< st.len {
+		if s.hitboxes[st.at[k]].id == id {return true}
+	}
+	return false
+}
+
+@(private = "file")
+capture :: proc(s: ^Routing_Snapshot, stack: Stack, ix: ^Interaction) -> Stack {
+	st := stack
+	for held in ix.held {
+		if held == 0 {continue}
+		for k in 0 ..< st.len {
+			if s.hitboxes[st.at[k]].id != held {continue}
+			cut := Stack {
+				len = st.len - k,
+			}
+			copy(cut.at[:], st.at[k:st.len])
+			return cut
+		}
+		return {}
+	}
+	return st
+}
+
+@(private = "file")
+move :: proc(ix: ^Interaction, r: ^Routed, pos: Logical, slop: f32) {
+	for b in Mouse_Button {
+		if ix.held[b] == 0 || .Drag not_in ix.held_senses[b] {continue}
+		if ix.dragging[b] {
+			if b == .Left {r.drag_delta += pos - ix.pointer}
+		} else if far(pos, ix.press_pos[b], slop) {
+			ix.dragging[b] = true
+			if b == .Left {r.drag_delta += pos - ix.press_pos[b]}
+		}
+	}
+	ix.pointer, ix.pointer_inside, ix.modality = pos, true, .Pointer
+}
+
+@(private = "file")
+press :: proc(s: ^Routing_Snapshot, ix: ^Interaction, r: ^Routed, e: Pointer_Event, double_click_ns: i64, slop: f32) {
+	ix.scroll_latch = nil
+	st := stack_at(s, e.pos)
+	for layer := MAX_LAYERS - 1; layer > 0; layer -= 1 {
+		root := s.dismiss_outside[layer]
+		if root == 0 {continue}
+		inside := false
+		for k in 0 ..< st.len {
+			if s.hitboxes[st.at[k]].overlay == root {inside = true}
+		}
+		if !inside {
+			r.dismissed = root
+			return
+		}
+		break
+	}
+
+	target: Id
+	senses: Senses
+	for k in 0 ..< st.len {
+		h := &s.hitboxes[st.at[k]]
+		if h.senses & {.Click, .Drag} != {} {
+			target, senses = h.id, h.senses
+			break
+		}
+	}
+	b := e.button
+	r.pressed[b] = target
+	ix.held[b], ix.held_senses[b], ix.press_pos[b], ix.dragging[b] = target, senses, e.pos, false
+	chain := &ix.clicks
+	if b != .Left {
+		chain^ = {}
+		return
+	}
+	again := target != 0 && chain.id == target && e.time_ns - chain.time_ns <= double_click_ns && !far(e.pos, chain.pos, slop)
+	chain^ = {
+		id      = target,
+		time_ns = e.time_ns,
+		pos     = e.pos,
+		count   = chain.count + 1 if again else 1,
+	}
+}
+
+@(private = "file")
+release :: proc(s: ^Routing_Snapshot, ix: ^Interaction, r: ^Routed, e: Pointer_Event) {
+	b := e.button
+	held := ix.held[b]
+	r.released[b] = held
+	if held != 0 && !ix.dragging[b] && stack_holds(s, stack_at(s, e.pos), held) {
+		r.clicked[b] = held
+		if b == .Left {r.click_count = ix.clicks.count if ix.clicks.id == held else 1}
+	}
+	ix.held[b], ix.held_senses[b], ix.dragging[b] = 0, {}, false
+}
+
+// Picks the target of a scroll at `pos` and keeps the run going (see route).
+// A zero delta, as a pinch has, wants no particular side.
+@(private = "file")
+scroll_target :: proc(s: ^Routing_Snapshot, ix: ^Interaction, pos, delta: Logical, now_ns: i64) -> Id {
+	LATCH_NS :: SCROLL_LATCH_MS * 1_000_000
+	if latch, running := ix.scroll_latch.?; running && now_ns <= latch.deadline_ns && !far(pos, latch.origin, SCROLL_LATCH_SLOP) {
+		for &h in s.hitboxes {
+			if h.id != latch.target {continue}
+			ix.scroll_latch = Scroll_Latch{latch.target, latch.origin, now_ns + LATCH_NS}
+			return latch.target
+		}
+	}
+	want: Scroll_Room
+	switch {
+	case abs(delta.x) > abs(delta.y):
+		want = {.Right} if delta.x > 0 else {.Left}
+	case delta.y > 0:
+		want = {.Bottom}
+	case delta.y < 0:
+		want = {.Top}
+	}
+	st := stack_at(s, pos)
+	first, roomy: Id
+	for k in 0 ..< st.len {
+		h := &s.hitboxes[st.at[k]]
+		if .Scroll not_in h.senses {continue}
+		if first == 0 {first = h.id}
+		if want != {} && want <= h.room {
+			roomy = h.id
+			break
+		}
+	}
+	target := roomy if roomy != 0 else first
+	ix.scroll_latch = Scroll_Latch{target, pos, now_ns + LATCH_NS} if target != 0 else nil
+	return target
+}
+
+// Appends typed text to Routed.text. The first piece is used as it is; a
+// second one is copied with it into ix.text. False when it does not fit.
+@(private = "file")
+merge_text :: proc(ix: ^Interaction, r: ^Routed, s: string) -> bool {
+	if r.text == "" {
+		r.text = s
+		return true
+	}
+	n := len(r.text)
+	if n + len(s) > MAX_ROUTED_TEXT {return false}
+	if raw_data(r.text) != raw_data(ix.text[:]) {copy(ix.text[:], r.text)}
+	copy(ix.text[n:], s)
+	r.text = string(ix.text[:n + len(s)])
+	return true
+}
+
+@(private = "file")
+accepts_text :: proc(s: ^Routing_Snapshot, id: Id) -> bool {
+	if id == 0 {return false}
+	for &h in s.hitboxes {
+		if h.id == id {return .Text_Input in h.senses}
+	}
+	return false
+}
+
+// Farther apart than `distance`, in logical px.
+@(private = "file")
+far :: proc(a, b: Logical, distance: f32) -> bool {
+	d := a - b
+	return d.x * d.x + d.y * d.y > distance * distance
 }
 
 // Keeps hover and held state from `r`, drops everything event-derived (presses,

@@ -403,5 +403,8 @@ collect :: proc(cx: ^Context, f: ^Frame) {
 			append(&r.focus_order, Focus_Stop{id = b.id, box = i, scope = scope})
 		}
 	}
+	for root, layer in f.layer_roots[1:] {
+		if root != 0 && .Dismiss_Outside in f.boxes[root].flags {r.dismiss_outside[layer + 1] = f.boxes[root].id}
+	}
 	cx.out.region_count = 0
 }

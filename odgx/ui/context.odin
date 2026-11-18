@@ -336,14 +336,9 @@ frame :: proc(cx: ^Context, input: Frame_Input, build: Build_Proc, user: rawptr)
 	f.findings = make([dynamic]Finding, f.allocator)
 	f.deferred_glyphs = false
 
-	// Routing reads only the previous frame's snapshot. A frame with no events
-	// keeps the hover it had and has nothing else to route.
-	taken := 0
-	if len(input.events) > 0 {
-		cx.routed, taken = route(&cx.prev.routing, &cx.ix, cx.desc.keymap, input, cx.desc.settings)
-	} else {
-		cx.routed = routed_quiet(cx.routed, cx.routed)
-	}
+	// Routing reads only the previous frame's snapshot.
+	routed, taken := route(&cx.prev.routing, &cx.ix, cx.desc.keymap, input, cx.desc.settings)
+	cx.routed = routed
 
 	// A click mutates application state partway through the build, so widgets
 	// built before it saw the old state. Rebuilding once without the events
@@ -351,7 +346,7 @@ frame :: proc(cx: ^Context, input: Frame_Input, build: Build_Proc, user: rawptr)
 	unsettled: bool
 	for cx.pass = 0;; cx.pass += 1 {
 		run_pass(cx, build, user, build_allocator)
-		hover := pointer_hover(cx)
+		hover := route_hover(&cx.curr.routing, &cx.ix)
 		unsettled = f.consumed_input || f.size_mismatch || hover.hover_len != cx.routed.hover_len || hover.hover != cx.routed.hover
 		if !unsettled || cx.pass + 1 >= MAX_PASSES {
 			cx.routed.hover, cx.routed.hover_len, cx.routed.hot = hover.hover, hover.hover_len, hover.hot
@@ -444,14 +439,6 @@ run_pass :: proc(cx: ^Context, build: Build_Proc, user: rawptr, build_allocator:
 	ensure(len(cx.stack) == 1, "ui: a box opened in the build was never closed")
 	layout(cx, f)
 	collect(cx, f)
-}
-
-// The hover stack of the pointer against the pass just laid out. A pointer
-// that never entered the window hovers nothing.
-@(private = "file")
-pointer_hover :: proc(cx: ^Context) -> Routed {
-	if !cx.ix.pointer_inside {return {}}
-	return route_hover(&cx.curr.routing, &cx.ix)
 }
 
 @(private = "file")
