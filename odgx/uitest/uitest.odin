@@ -10,6 +10,9 @@
 // gpu.reference_render, which needs no GPU at all.
 package uitest
 
+import "core:fmt"
+import "core:math"
+import "core:strings"
 import "trellis:draw"
 import "trellis:text"
 import "trellis:ui"
@@ -46,12 +49,52 @@ Harness :: struct {
 
 // Fonts that fail to load or a context that cannot allocate end the test with a
 // message: a broken environment, not a result to assert on.
+//
+// The harness points into itself afterwards, so it must stay where it is until
+// destroy.
 init :: proc(h: ^Harness, desc := Desc{}) {
-	unimplemented()
+	h^ = {desc = desc}
+	d := &h.desc
+	if d.size == {} {d.size = {1280, 800}}
+	if d.scale == 0 {d.scale = 1}
+	if d.frame_ms == 0 {d.frame_ms = 1000.0 / 60}
+	h.size, h.scale = d.size, d.scale
+
+	fonts := d.fonts
+	if fonts == nil {
+		ensure(text.font_set_load_default(&h.fonts, system_fallbacks = false) == .None, "uitest: the embedded fonts do not load")
+		if len(d.icon_font) > 0 {
+			ensure(text.font_set_add_face(&h.fonts, .Icons, d.icon_font) == .None, "uitest: the icon font does not load")
+		}
+		fonts = &h.fonts
+	}
+	ensure(text.system_init(&h.text_system, fonts) == .None, "uitest: the text system cannot allocate")
+	theme := d.theme
+	if theme == nil {
+		h.theme = ui.theme_one_dark()
+		theme = &h.theme
+	}
+	store := d.store
+	if store == nil {
+		draw.retained_store_init(&h.store)
+		store = &h.store
+	}
+	// The framework's default bindings arrive with the keymap; until then a
+	// harness without a keymap routes against an empty one.
+	keymap := d.keymap if d.keymap != nil else &h.keymap
+	err := ui.context_init(&h.cx, {text_system = &h.text_system, theme = theme, keymap = keymap, store = store, os = d.os, checks = true})
+	ensure(err == .None, "uitest: the context cannot allocate")
+	h.queue = make([dynamic]ui.Event)
 }
 
 destroy :: proc(h: ^Harness) {
-	unimplemented()
+	ui.context_destroy(&h.cx)
+	text.system_destroy(&h.text_system)
+	if h.desc.fonts == nil {text.font_set_destroy(&h.fonts)}
+	if h.desc.store == nil {draw.retained_store_destroy(&h.store)}
+	delete(h.queue)
+	delete(h.clipboard)
+	h^ = {}
 }
 
 // Runs frames until the queue is empty, at least one, the way the host would:
@@ -64,21 +107,50 @@ destroy :: proc(h: ^Harness) {
 // that finding and its call site. A build that is not repeatable makes every
 // assertion after it unreliable, so the test stops there instead of going on.
 run :: proc(h: ^Harness, user: ^$T, build: proc(cx: ^ui.Context, user: ^T)) -> ui.Frame_Result {
-	// for {
-	//     r := ui.frame(&h.cx, {h.time_ns, h.queue[:], h.size, h.scale, true, false, h.presented_hash},
-	//                   transmute(ui.Build_Proc)build, rawptr(user))
-	//     ensure(len(r.findings) == 0, the first finding, formatted with its loc)
-	//     remove h.queue[:r.taken]; if r.present { h.presented_hash = r.hash }
-	//     answer r.actions; h.time_ns += frame_ns
-	//     if len(h.queue) == 0 { return r }
-	// }
-	unimplemented()
+	frame_ns := i64(f64(h.desc.frame_ms) * 1e6)
+	for {
+		input := ui.Frame_Input {
+			time_ns        = h.time_ns,
+			events         = h.queue[:],
+			size           = h.size,
+			scale          = h.scale,
+			active         = true,
+			presented_hash = h.presented_hash,
+		}
+		r := ui.frame(&h.cx, input, transmute(ui.Build_Proc)build, rawptr(user))
+		h.last = r
+		if len(r.findings) > 0 {fmt.panicf("uitest: %s", finding_text(r.findings[0]))}
+		ensure(r.taken > 0 || len(h.queue) == 0, "uitest: a frame consumed none of the queued events")
+		remove_range(&h.queue, 0, r.taken)
+		if r.present {h.presented_hash = r.hash}
+		for action in r.actions {
+			#partial switch a in action {
+			case ui.Clipboard_Write:
+				set_clipboard(h, a.text)
+			case ui.Clipboard_Read:
+				append(&h.queue, ui.Clipboard_Event{target = a.target, text = h.clipboard})
+			}
+		}
+		h.time_ns += frame_ns
+		if len(h.queue) == 0 {return r}
+	}
+}
+
+@(private = "file")
+finding_text :: proc(finding: ui.Finding) -> string {
+	switch f in finding {
+	case ui.Unsettled:
+		return fmt.tprintf("the build is not repeatable (%v): box %x built at %v describes the window differently when built again", f.reason, f.id, f.loc)
+	case ui.Unnamed_Control:
+		return fmt.tprintf("a %v that can be focused and clicked has no name: built at %v", f.role, f.loc)
+	}
+	return "an unknown finding"
 }
 
 // Moves the clock without running a frame (tooltip delays, chord timeouts,
 // caret blink). The next run sees the new time.
 advance :: proc(h: ^Harness, ms: i64) {
-	unimplemented()
+	h.time_ns += ms * 1_000_000
 }
 
 pointer_move :: proc(h: ^Harness, pos: ui.Logical) {
@@ -156,37 +228,235 @@ Node :: struct {
 }
 
 // The first match in paint order.
+//
+// The node's text is in the temp allocator.
 find :: proc(h: ^Harness, q: Query) -> (Node, bool) {
-	unimplemented()
+	f := last_frame(h)
+	for layer in 0 ..< ui.MAX_LAYERS {
+		for &b, i in f.boxes[1:] {
+			if int(b.layer) == layer && matches(h, f, ui.Box_Index(i + 1), q) {return node_of(h, f, ui.Box_Index(i + 1), context.temp_allocator), true}
+		}
+	}
+	return {}, false
 }
 
+// Every match, in paint order. The nodes and their text are in `allocator`.
 find_all :: proc(h: ^Harness, q: Query, allocator := context.temp_allocator) -> []Node {
-	unimplemented()
+	f := last_frame(h)
+	nodes := make([dynamic]Node, allocator)
+	for layer in 0 ..< ui.MAX_LAYERS {
+		for &b, i in f.boxes[1:] {
+			if int(b.layer) == layer && matches(h, f, ui.Box_Index(i + 1), q) {append(&nodes, node_of(h, f, ui.Box_Index(i + 1), allocator))}
+		}
+	}
+	return nodes[:]
 }
 
 clipboard :: proc(h: ^Harness) -> string {
-	unimplemented()
+	return h.clipboard
 }
 
 set_clipboard :: proc(h: ^Harness, s: string) {
-	unimplemented()
+	delete(h.clipboard)
+	h.clipboard = strings.clone(s)
+}
+
+// The frame the user would have seen: the one the last run returned.
+@(private = "file")
+last_frame :: proc(h: ^Harness) -> ^ui.Frame {
+	ensure(h.last.draw != nil, "uitest: no frame has run yet")
+	return h.cx.prev
+}
+
+@(private = "file")
+matches :: proc(h: ^Harness, f: ^ui.Frame, i: ui.Box_Index, q: Query) -> bool {
+	b := &f.boxes[i]
+	if q.role != .None && b.role != q.role {return false}
+	if q.name != "" && name_of(b) != q.name {return false}
+	if q.within != .None {
+		p := b.parent
+		for p != 0 && f.boxes[p].role != q.within {p = f.boxes[p].parent}
+		if p == 0 {return false}
+	}
+	if q.contains != "" && !strings.contains(subtree_text(f, i, context.temp_allocator), q.contains) {return false}
+	return true
+}
+
+@(private = "file")
+node_of :: proc(h: ^Harness, f: ^ui.Frame, i: ui.Box_Index, allocator := context.allocator) -> Node {
+	b := &f.boxes[i]
+	return {
+		id = b.id,
+		role = b.role,
+		name = name_of(b),
+		text = subtree_text(f, i, allocator),
+		rect = b.rect,
+		focused = b.id != 0 && h.cx.ix.focused == b.id,
+		hovered = hovered(h, b.id),
+		selected = .Selected in b.flags,
+		disabled = .Disabled in b.flags,
+	}
+}
+
+// An icon's label is its codepoint, which names nothing.
+@(private = "file")
+name_of :: proc(b: ^ui.Box) -> string {
+	if b.name != "" || b.role == .Icon {return b.name}
+	return b.label
+}
+
+@(private = "file")
+hovered :: proc(h: ^Harness, id: ui.Id) -> bool {
+	r := &h.cx.routed
+	for hover in r.hover[:r.hover_len] {
+		if id != 0 && hover == id {return true}
+	}
+	return false
+}
+
+// Every label of the subtree of `root`, itself included, in pre-order and
+// joined with spaces.
+@(private = "file")
+subtree_text :: proc(f: ^ui.Frame, root: ui.Box_Index, allocator := context.allocator) -> string {
+	sb := strings.builder_make(allocator)
+	for i := root; i != 0; i = next_in_subtree(f, i, root) {
+		b := &f.boxes[i]
+		if b.role != .Label || b.label == "" {continue}
+		if strings.builder_len(sb) > 0 {strings.write_byte(&sb, ' ')}
+		strings.write_string(&sb, b.label)
+	}
+	return strings.to_string(sb)
+}
+
+@(private = "file")
+next_in_subtree :: proc(f: ^ui.Frame, i, root: ui.Box_Index) -> ui.Box_Index {
+	if f.boxes[i].first != 0 {return f.boxes[i].first}
+	for x := i; x != root; x = f.boxes[x].parent {
+		if f.boxes[x].next != 0 {return f.boxes[x].next}
+	}
+	return 0
 }
 
 // The last frame as an indented outline, one box per line:
 //   Title_Bar [0 0 1280 34]
 //     Button "Commands" [612 6 88 22] hovered
 // Readable by people and agents without a GPU.
+//
+// A rect is x, y, width, and height in logical px, rounded to 1/100. A label
+// shows its text in quotes, and an icon its codepoint.
 dump_tree :: proc(h: ^Harness, allocator := context.allocator) -> string {
-	unimplemented()
+	f := last_frame(h)
+	sb := strings.builder_make(allocator)
+	for root in f.layer_roots {
+		if root == 0 {continue}
+		depth := 0
+		for i := root; i != 0; {
+			b := &f.boxes[i]
+			for _ in 0 ..< depth {strings.write_string(&sb, "  ")}
+			fmt.sbprint(&sb, b.role)
+			switch {
+			case b.role == .Icon:
+				fmt.sbprintf(&sb, " U+%04X", utf8_first(b.label))
+			case name_of(b) != "":
+				fmt.sbprintf(&sb, " %q", name_of(b))
+			}
+			strings.write_string(&sb, " [")
+			write_rect(&sb, b.rect.min.x, b.rect.min.y, b.rect.max.x - b.rect.min.x, b.rect.max.y - b.rect.min.y)
+			strings.write_byte(&sb, ']')
+			if hovered(h, b.id) {strings.write_string(&sb, " hovered")}
+			if b.id != 0 && h.cx.ix.focused == b.id {strings.write_string(&sb, " focused")}
+			if .Selected in b.flags {strings.write_string(&sb, " selected")}
+			if .Disabled in b.flags {strings.write_string(&sb, " disabled")}
+			strings.write_byte(&sb, '\n')
+
+			if b.first != 0 {
+				i = b.first
+				depth += 1
+				continue
+			}
+			for i != root && f.boxes[i].next == 0 {
+				i = f.boxes[i].parent
+				depth -= 1
+			}
+			i = 0 if i == root else f.boxes[i].next
+		}
+	}
+	return strings.to_string(sb)
+}
+
+@(private = "file")
+utf8_first :: proc(s: string) -> rune {
+	for r in s {return r}
+	return 0
 }
 
 // The last draw list, one instance per line: kind, rect, colors, clip.
+//
+// The clip table comes first, one line per entry. Rects are x, y, width, and
+// height in target px, and colors are #rrggbbaa.
 dump_draw :: proc(h: ^Harness, allocator := context.allocator) -> string {
-	unimplemented()
+	l := h.last.draw
+	ensure(l != nil, "uitest: no frame has run yet")
+	sb := strings.builder_make(allocator)
+	fmt.sbprintf(&sb, "List %dx%d clear %s\n", l.size_px.x, l.size_px.y, hex(l.clear))
+	for c, i in l.clips {
+		fmt.sbprintf(&sb, "Clip %d [", i)
+		write_rect(&sb, c.min.x, c.min.y, c.max.x - c.min.x, c.max.y - c.min.y)
+		strings.write_string(&sb, "]\n")
+	}
+	for inst in l.instances {
+		fmt.sbprint(&sb, inst.kind, "[")
+		write_rect(&sb, inst.rect[0], inst.rect[1], inst.rect[2] - inst.rect[0], inst.rect[3] - inst.rect[1])
+		fmt.sbprintf(&sb, "] %s", hex(inst.color))
+		#partial switch inst.kind {
+		case .Rect:
+			if inst.param[0] > 0 {fmt.sbprintf(&sb, " border %s %v", hex(inst.color2), inst.param[0])}
+			if inst.flags & {.Border_Top, .Border_Right, .Border_Bottom, .Border_Left} != {} {fmt.sbprint(&sb, "", inst.flags)}
+			if inst.data[0] > 0 {fmt.sbprintf(&sb, " radius %v", inst.data[0])}
+		case .Shadow:
+			fmt.sbprintf(&sb, " sigma %v spread %v radius %v", inst.param[0], inst.param[1], inst.data[0])
+		case .Glyph, .Glyph_Sdf, .Image:
+			fmt.sbprintf(&sb, " page %d", inst.page)
+		}
+		fmt.sbprintf(&sb, " clip %d\n", inst.clip)
+	}
+	return strings.to_string(sb)
+}
+
+@(private = "file")
+hex :: proc(c: draw.Color) -> string {
+	return fmt.tprintf("#%02x%02x%02x%02x", c.r, c.g, c.b, c.a)
+}
+
+@(private = "file")
+write_rect :: proc(sb: ^strings.Builder, values: ..f32) {
+	for v, i in values {
+		if i > 0 {strings.write_byte(sb, ' ')}
+		rounded := math.round(v * 100) / 100
+		if rounded == 0 {rounded = 0}
+		if rounded == math.trunc(rounded) {
+			fmt.sbprintf(sb, "%d", int(rounded))
+		} else {
+			digits := fmt.tprintf("%.2f", rounded)
+			strings.write_string(sb, strings.trim_right(digits, "0"))
+		}
+	}
 }
 
 // The last draw list made self-contained: every atlas page is added to its
 // uploads, so gpu.capture_list can render it on a fresh device.
+//
+// The frame's own uploads are replaced, because whole pages cover them.
+// Calling it twice gives the same list.
 last_draw :: proc(h: ^Harness) -> ^draw.List {
-	unimplemented()
+	l := h.last.draw
+	ensure(l != nil, "uitest: no frame has run yet")
+	clear(&l.uploads)
+	for atlas in ([2]^text.Atlas{&h.text_system.mono, &h.text_system.color}) {
+		texel := 4 if atlas.kind == .Color else 1
+		for &page, i in atlas.pages {
+			append(&l.uploads, draw.Texture_Upload{atlas = atlas.kind, page = draw.Page_Index(i), rect = {0, 0, atlas.page_size, atlas.page_size}, pixels = page.pixels, stride = int(atlas.page_size) * texel})
+		}
+	}
+	return l
 }
