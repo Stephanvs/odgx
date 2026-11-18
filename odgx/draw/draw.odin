@@ -140,21 +140,22 @@ Error :: enum u8 {
 @(private)
 TABLE_LIMIT :: 65_535
 
-// Starting capacities of the tables that grow: commands (push_retained grows
-// them) and uploads (the text system appends to them).
-@(private)
-CMDS_RESERVE :: 64
+// A list holds at most this many commands. Every retained draw is one command,
+// and so is every run of instances between two retained draws.
+MAX_CMDS :: 4096
+
+// The uploads table starts at this capacity and grows: the text system appends to it.
 @(private)
 UPLOADS_RESERVE :: 64
 
 // Allocates every buffer the list will use: room for max_instances instances,
-// and full clip and transform tables, so a frame never grows them. Afterwards
-// the list is empty, sized 0 x 0, ready for list_reset. On an error the list
-// holds nothing and list_destroy is still safe to call.
+// MAX_CMDS commands, and full clip and transform tables, so a frame never grows
+// them. Afterwards the list is empty, sized 0 x 0, ready for list_reset. On an
+// error the list holds nothing and list_destroy is still safe to call.
 list_init :: proc(l: ^List, max_instances: int, allocator := context.allocator) -> mem.Allocator_Error {
 	l^ = {max_instances = max_instances}
 	err: mem.Allocator_Error
-	l.cmds, err = make([dynamic]Cmd, 0, CMDS_RESERVE, allocator)
+	l.cmds, err = make([dynamic]Cmd, 0, MAX_CMDS, allocator)
 	if err == nil {l.instances, err = make([dynamic]Instance, 0, max_instances, allocator)}
 	if err == nil {l.clips, err = make([dynamic]Rect, 0, TABLE_LIMIT, allocator)}
 	if err == nil {l.xforms, err = make([dynamic]Xform, 0, TABLE_LIMIT, allocator)}
@@ -226,7 +227,7 @@ push :: proc(l: ^List, inst: Instance) -> bool {
 	if run != nil {
 		run.count += 1
 	} else {
-		// list_init and push_retained keep this slot spare, so pushing an instance never allocates.
+		// push_retained keeps this slot spare, so a run can always open.
 		assert(len(l.cmds) < cap(l.cmds))
 		append(&l.cmds, Cmd_Instances{first = u32(len(l.instances)), count = 1})
 	}
@@ -236,9 +237,11 @@ push :: proc(l: ^List, inst: Instance) -> bool {
 
 // Appends a retained draw, closing the open immediate run so order is kept.
 // It draws the whole layer as it is now: its count and version are recorded.
-// A stale handle is a programmer error. The command table grows here, never in
-// `push`; if it cannot grow, the draw is dropped and the frame shows the rest.
-push_retained :: proc(l: ^List, store: ^Retained_Store, layer: Retained, xform, clip: u16) {
+// A stale handle is a programmer error. Returns false, appending nothing, when
+// the command table is full: it holds MAX_CMDS commands, less one slot that
+// stays spare so an instance pushed after this draw can still open its run. The
+// caller records the overflow and keeps going, as with `push`.
+push_retained :: proc(l: ^List, store: ^Retained_Store, layer: Retained, xform, clip: u16) -> bool {
 	rl := retained_layer(store, layer)
 	ensure(rl != nil, "stale retained handle")
 	assert(int(clip) < len(l.clips), "push_retained: no such clip in this list")
@@ -246,10 +249,9 @@ push_retained :: proc(l: ^List, store: ^Retained_Store, layer: Retained, xform, 
 		rl.extent * l.xforms[xform].scale <= RETAINED_COORD_LIMIT,
 		"retained layer too far from the world origin for this zoom: see retained.odin",
 	)
-	if cap(l.cmds) - len(l.cmds) < 2 {
-		if reserve(&l.cmds, 2 * cap(l.cmds) + 2) != nil {return}
-	}
+	if len(l.cmds) + 2 > cap(l.cmds) {return false}
 	append(&l.cmds, Cmd_Retained{layer = layer, count = u32(rl.count), xform = xform, clip = clip, version = rl.version})
+	return true
 }
 
 @(private)

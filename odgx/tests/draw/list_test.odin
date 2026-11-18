@@ -136,6 +136,30 @@ building_a_frame_allocates_nothing :: proc(t: ^testing.T) {
 	testing.expect_value(t, len(l.instances), 1_000)
 }
 
+@(test)
+push_retained_refuses_draws_past_the_command_limit :: proc(t: ^testing.T) {
+	store: draw.Retained_Store
+	draw.retained_store_init(&store)
+	defer draw.retained_store_destroy(&store)
+	layer, _ := draw.retained_create(&store, 1)
+
+	l: draw.List
+	draw.list_init(&l, 8)
+	defer draw.list_destroy(&l)
+	draw.list_reset(&l, {800, 600}, {})
+
+	accepted := 0
+	for _ in 0 ..< 5_000 {
+		if draw.push_retained(&l, &store, layer, 0, 0) {accepted += 1}
+	}
+	// 4,096 commands, less the slot kept spare for the run of an instance pushed next.
+	testing.expect_value(t, accepted, 4_095)
+	testing.expect_value(t, len(l.cmds), 4_095)
+	testing.expect(t, draw.push(&l, DOT), "an instance still fits after the last retained draw")
+	testing.expect_value(t, len(l.cmds), 4_096)
+	testing.expect(t, !draw.push_retained(&l, &store, layer, 0, 0), "a full table refuses another retained draw")
+}
+
 // One frame described as data, so a hash test can change one input at a time.
 Frame_Spec :: struct {
 	size:     [2]i32,
