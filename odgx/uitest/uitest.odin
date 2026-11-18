@@ -108,7 +108,9 @@ destroy :: proc(h: ^Harness) {
 // Runs frames until the queue is empty, at least one, the way the host would:
 // one frame per discrete event. Each frame advances the clock by frame_ms.
 // Answers the frame's actions itself: Clipboard_Write sets the clipboard,
-// Clipboard_Read queues a Clipboard_Event. Returns the last frame's result.
+// Clipboard_Read queues a Clipboard_Event with a copy of what the clipboard
+// holds then, so a write before the answer arrives does not change it.
+// Returns the last frame's result.
 //
 // Every test also checks the build procedure it drives. The harness sets
 // Context_Desc.checks, and a frame that reports a ui.Finding ends the test with
@@ -136,7 +138,7 @@ run :: proc(h: ^Harness, user: ^$T, build: proc(cx: ^ui.Context, user: ^T)) -> u
 			case ui.Clipboard_Write:
 				set_clipboard(h, a.text)
 			case ui.Clipboard_Read:
-				append(&h.queue, ui.Clipboard_Event{target = a.target, text = h.clipboard})
+				send(h, ui.Clipboard_Event{target = a.target, text = h.clipboard})
 			}
 		}
 		h.time_ns += frame_ns
