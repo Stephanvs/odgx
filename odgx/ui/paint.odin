@@ -15,7 +15,9 @@ import "trellis:text"
 //   focus target  = ix.focused == id && ix.focus_visible
 //   open target   = 1 while an overlay is open
 //   t += (target - t) * (1 - exp2(-cx.dt / tau)),  tau = theme.metrics.hover_fade_ms
-//   snap when |target - t| < 0.01
+//   snap to the targets once no box that reads the fades (the box, and the
+//   boxes whose fade_from names it) paints differently at t than at the
+//   targets: the fade has made its last visible change
 //
 // A box in its first frame starts settled (t = target), so a new box never
 // requests frames; RAD marks every new box as animating. Returns true while
@@ -28,10 +30,15 @@ import "trellis:text"
 animate :: proc(cx: ^Context) -> bool {
 	ix := &cx.ix
 	r := &cx.routed
-	tau := cx.desc.theme.metrics.hover_fade_ms
+	f := cx.curr
+	th := cx.desc.theme
+	tau := th.metrics.hover_fade_ms
 	step := f32(1) if tau <= 0 else 1 - math.pow(f32(2), -cx.dt * 1000 / tau)
-	moving := false
-	for &b in cx.curr.boxes[1:] {
+	// Per box that owns a slot: where its fades go, and whether a box that
+	// reads them still paints differently there.
+	targets := make([][3]f32, len(f.boxes), f.allocator)
+	changing := make([]bool, len(f.boxes), f.allocator)
+	for &b, i in f.boxes {
 		slot := b.slot
 		if slot == nil {continue}
 		hovered := false
@@ -40,26 +47,49 @@ animate :: proc(cx: ^Context) -> bool {
 				if id == b.id {hovered = true}
 			}
 		}
-		fades := [3]struct {
-			t:      ^f32,
-			target: bool,
-		} {
-			{&slot.hot_t, hovered && paint_delta_set(b.style.hover)},
-			{&slot.active_t, ix.held[.Left] == b.id && paint_delta_set(b.style.active)},
-			{&slot.focus_t, ix.focused == b.id && ix.focus_visible && paint_delta_set(b.style.focused)},
+		targets[i] = {
+			1 if hovered && paint_delta_set(b.style.hover) else 0,
+			1 if ix.held[.Left] == b.id && paint_delta_set(b.style.active) else 0,
+			1 if ix.focused == b.id && ix.focus_visible && paint_delta_set(b.style.focused) else 0,
 		}
-		for fade in fades {
-			target := f32(1) if fade.target else 0
-			t := fade.t
-			if slot.born_frame == cx.frame {
-				t^ = target
-				continue
-			}
-			t^ += (target - t^) * step
-			if abs(target - t^) < 0.01 {t^ = target} else {moving = true}
+		for t, k in ([3]^f32{&slot.hot_t, &slot.active_t, &slot.focus_t}) {
+			t^ = targets[i][k] if slot.born_frame == cx.frame else t^ + (targets[i][k] - t^) * step
+		}
+	}
+	for &b, i in f.boxes {
+		owner := Box_Index(i) if b.fade_from == 0 else b.fade_from
+		slot := f.boxes[owner].slot
+		if slot == nil || changing[owner] {continue}
+		now := painted_colors(th, &b, {slot.hot_t, slot.active_t, slot.focus_t})
+		end := painted_colors(th, &b, targets[owner])
+		if b.style.border_w == 0 {now[1], end[1] = {}, {}}
+		if b.role != .Label && b.role != .Icon {now[2], end[2] = {}, {}}
+		changing[owner] = now != end
+	}
+	moving := false
+	for &b, i in f.boxes {
+		if b.slot == nil {continue}
+		if changing[i] {
+			moving = true
+		} else {
+			b.slot.hot_t, b.slot.active_t, b.slot.focus_t = targets[i][0], targets[i][1], targets[i][2]
 		}
 	}
 	return moving
+}
+
+// The fill, border, and text colors of `b` with its looks mixed in at fades
+// `t` (hot, active, focus): what paint_box draws with.
+@(private = "file")
+painted_colors :: proc(th: ^Theme, b: ^Box, t: [3]f32) -> (c: [3]Color) {
+	c = {b.style.bg, b.style.border, b.style.text_color}
+	if b.style.border_w > 0 && c[1] == {} {c[1] = th.colors.border}
+	for look, k in ([3]Paint_Delta{b.style.hover, b.style.active, b.style.focused}) {
+		c[0] = mix(c[0], look.bg, t[k])
+		c[1] = mix(c[1], look.border, t[k])
+		c[2] = mix(c[2], look.text_color, t[k])
+	}
+	return
 }
 
 // What a built-in widget asks paint to draw beyond its box's style. A tagged
@@ -175,19 +205,10 @@ paint_box :: proc(cx: ^Context, f: ^Frame, b: ^Box) -> bool {
 		emit(f, draw.shadow_instance(r, radius, shadow.blur * scale, shadow.spread * scale, shadow.color), clip_px) or_return
 	}
 
-	bg, border, text_color := b.style.bg, b.style.border, b.style.text_color
-	if b.style.border_w > 0 && border == {} {border = th.colors.border}
-	if slot := b.slot if b.fade_from == 0 else f.boxes[b.fade_from].slot; slot != nil {
-		looks := [3]struct {
-			delta: Paint_Delta,
-			t:     f32,
-		}{{b.style.hover, slot.hot_t}, {b.style.active, slot.active_t}, {b.style.focused, slot.focus_t}}
-		for look in looks {
-			bg = mix(bg, look.delta.bg, look.t)
-			border = mix(border, look.delta.border, look.t)
-			text_color = mix(text_color, look.delta.text_color, look.t)
-		}
-	}
+	fades: [3]f32
+	if slot := b.slot if b.fade_from == 0 else f.boxes[b.fade_from].slot; slot != nil {fades = {slot.hot_t, slot.active_t, slot.focus_t}}
+	colors := painted_colors(th, b, fades)
+	bg, border, text_color := colors[0], colors[1], colors[2]
 	border_px := max(1, math.floor(b.style.border_w * scale)) if b.style.border_w > 0 && border.a > 0 else 0
 	if bg.a > 0 || (border_px > 0 && border.a > 0) {
 		inst := draw.rect_instance(rect, bg, radius, border, border_px)
