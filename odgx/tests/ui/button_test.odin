@@ -144,3 +144,30 @@ a_text_color_in_the_style_paints_the_label_and_the_icon :: proc(t: ^testing.T) {
 	}
 	testing.expect_value(t, glyphs, 4) // the icon and three letters
 }
+
+FOCUSED_TEXT :: ui.Color{255, 0, 0, 255}
+
+focused_text_build :: proc(cx: ^ui.Context, _: ^Nothing) {
+	ui.button(cx, "Red", style = {focused = {text_color = FOCUSED_TEXT}})
+}
+
+// The color of the first glyph drawn.
+glyph_color :: proc(r: ui.Frame_Result) -> ui.Color {
+	for inst in r.draw.instances {
+		if inst.kind == .Glyph {return inst.color}
+	}
+	return {}
+}
+
+@(test)
+a_buttons_focused_look_sets_the_color_of_its_label :: proc(t: ^testing.T) {
+	f: Instant
+	instant_init(&f, {200, 100})
+	defer uitest.destroy(&f.h)
+	nothing: Nothing
+	r := uitest.run(&f.h, &nothing, focused_text_build)
+	testing.expect_value(t, glyph_color(r), ui.Color{220, 224, 229, 255})
+	uitest.key(&f.h, "tab")
+	r = uitest.run(&f.h, &nothing, focused_text_build)
+	testing.expect_value(t, glyph_color(r), FOCUSED_TEXT)
+}

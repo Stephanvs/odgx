@@ -63,3 +63,31 @@ a_tooltip_shows_after_its_delay_on_a_deadline_and_a_press_hides_it :: proc(t: ^t
 	testing.expect(t, !shown, "and it stays hidden while the pointer stays")
 	testing.expect_value(t, r.next, ui.Next_Frame{})
 }
+
+disabled_tip_build :: proc(cx: ^ui.Context, _: ^Nothing) {
+	if ui.v_flex(cx, {pad = ui.pad_all(10)}) {
+		save := ui.button(cx, "Save", disabled = true)
+		ui.tooltip(cx, save.id, "Nothing to save")
+	}
+}
+
+@(test)
+a_press_on_a_disabled_control_hides_its_tooltip :: proc(t: ^testing.T) {
+	f: Instant
+	instant_init(&f, {300, 200})
+	defer uitest.destroy(&f.h)
+	nothing: Nothing
+	uitest.run(&f.h, &nothing, disabled_tip_build)
+	save, _ := uitest.find(&f.h, {role = .Button, name = "Save"})
+	uitest.pointer_move(&f.h, center(save))
+	uitest.run(&f.h, &nothing, disabled_tip_build)
+	uitest.advance(&f.h, 600)
+	uitest.run(&f.h, &nothing, disabled_tip_build)
+	_, shown := uitest.find(&f.h, {role = .Tooltip})
+	testing.expect(t, shown)
+
+	uitest.click(&f.h, save)
+	uitest.run(&f.h, &nothing, disabled_tip_build)
+	_, shown = uitest.find(&f.h, {role = .Tooltip})
+	testing.expect(t, !shown, "a press hides the tooltip")
+}
