@@ -2,7 +2,7 @@
 
 Trellis is the working name: the frame a canopy grows on. It is an immediate-mode core with the RAD Debugger's mechanism, GPUI's vocabulary, and Zed's look. One deliberate change sits at the center: input is routed before the build, against the previous frame's layout in paint order, and every frame that consumed input is rebuilt once before it is shown.
 
-**Status.** Implementation is under way. The milestone table in section 3 marks what is done. A procedure that is not implemented yet is a stub that stops the program with `not yet implemented`.
+**Status.** Milestones M0 to M9 are built for Windows. The block "Where the work stands" in section 3 says which of their checks pass, which failed, and which wait for a person. The macOS and Linux files of `platform` and `gpu` are stubs that stop the program with `not yet implemented` and the file and line of the stub.
 
 Contents: 1 Decisions. 2 Repository, packages, build. 3 Milestones. 4 Testing and seeing what was rendered. 5 How the design answers the hard questions. 6 Decisions still open.
 
@@ -14,11 +14,11 @@ Contents: 1 Decisions. 2 Repository, packages, build. 3 Milestones. 4 Testing an
 
 | OS | API | Presentation | Shaders |
 | --- | --- | --- | --- |
-| Windows | Direct3D 11, feature level 11_0; WARP when no hardware device | DXGI flip model, `B8G8R8A8_UNORM` with no sRGB view, two buffers, `FRAME_LATENCY_WAITABLE_OBJECT`, maximum latency 1, `Present(1, 0)`. HWND swap chain first (M1); DirectComposition swap chain with stretch scaling and premultiplied alpha from M7 | HLSL 5.0, compiled offline to DXBC, embedded with `#load` |
+| Windows | Direct3D 11, feature level 11_0; WARP when no hardware device | DXGI flip-sequential model, `B8G8R8A8_UNORM` with no sRGB view, two buffers, `FRAME_LATENCY_WAITABLE_OBJECT`, maximum latency 1, `Present(1, 0)`. A DirectComposition swap chain with stretch scaling and premultiplied alpha; an HWND swap chain where DirectComposition cannot be set up | HLSL 5.0, compiled offline to DXBC, embedded with `#load` |
 | macOS | Metal | `CAMetalLayer`, `BGRA8Unorm`, three drawables; `CAMetalDisplayLink` (macOS 14+), else `CVDisplayLink`; `presentsWithTransaction` during live resize | MSL, compiled to a `.metallib` on macOS builds, embedded |
 | Linux | OpenGL 3.3 core through SDL3's context (EGL on Wayland, GLX on X11) | `SDL_GL_SetSwapInterval(1)`, or -1 (adaptive) when available | GLSL 330, compiled by the driver at startup |
 
-**The backend interface is whole frames** (`gpu/gpu.odin`): `device_create`, `surface_create`, `surface_resize`, `surface_waitable`, `upload` (atlas pixels), `retained_sync` (dirty ranges of retained layers), `render` (draw and present), `capture`, and `capture_list` for tests. A backend never exposes buffers, pipelines, or handles. Each backend file hides its API entirely (about 1,000 lines each), and the host's frame stays three calls long.
+**The backend interface is whole frames** (`gpu/gpu.odin`): `device_create` (or `device_create_start` and `device_create_finish`, which create the device on a thread of its own), `surface_create`, `surface_presentation`, `surface_resize`, `upload` (atlas pixels), `retained_sync` (dirty ranges of retained layers), `render` (draw and present), `capture`, and, for tests, `capture_list` and `reference_render`. A backend never exposes buffers, pipelines, or handles. Each backend file hides its API entirely (the Direct3D 11 files are about 750 lines), and the host's frame is four calls: `surface_resize`, `upload`, `retained_sync`, and `render`.
 
 **Instance format** (`draw/draw.odin`). One 64-byte `draw.Instance` serves every primitive:
 - `rect`, `data` (radii or atlas UVs), `color`, `color2`, and `param`;
@@ -35,7 +35,7 @@ Clips and transforms are indices and atlas pages are array slices, so nothing sp
 - Immediate instances: one dynamic structured buffer of 16 MiB by default (262,144 instances), filled with `WRITE_DISCARD` each frame.
 - Clip and transform tables: structured buffers (D3D11, Metal) or buffer textures read with `texelFetch` (GL 3.3). A uniform block would not do: GL 3.3 guarantees only 16 KiB per block.
 - Atlases: an R8 array of 2048² pages (at most 8) and an RGBA8 array of 1024² pages (at most 2).
-- Retained layers: one static-usage buffer each, rewritten by dirty range.
+- Retained layers: one default-usage buffer each, rewritten by dirty range.
 
 **Shader strategy.** One hand-written file per backend, each about 300 lines, with identical structure and function names:
 - Rounded-box signed distance with per-corner radii and a border.
@@ -52,8 +52,9 @@ Output is premultiplied, with blend `ONE, INV_SRC_ALPHA`, into a UNORM target. B
 
 **Vsync and idle.**
 - Idle: nothing is drawn and nothing is presented.
-- Animating: the loop waits on the swap chain's frame-latency waitable together with input, inside one `MsgWaitForMultipleObjects`. A frame starts the moment the surface can take one, and input during the wait wakes the loop at once. Then `Present(1, 0)`.
-- Several windows have one waitable each, and their frames render in sequence on the one immediate context.
+- Animating: the loop waits on the window's refresh signal (`platform.window_refresh`) together with input, inside one `MsgWaitForMultipleObjects`. On Windows a thread per window waits for the vertical blank of the display the window is on (`D3DKMTWaitForVerticalBlankEvent`) and signals an event. A frame starts at that refresh, and input during the wait wakes the loop at once. Then `Present(1, 0)`. A display that sends no refresh still animates, at 20 frames a second.
+- The swap chain's frame-latency waitable does not pace frames. It signals only after a present, at the compositor's rate, which follows the fastest display and not the window's.
+- Several windows have one refresh signal each, and their frames render in sequence on the one immediate context.
 - When a frame hashes equal to the last presented frame, it is neither submitted nor presented. This is Blick's whole-painter skip.
 
 **Rejected, why, and the cost of being wrong.**
@@ -68,15 +69,16 @@ Output is premultiplied, with blend `ONE, INV_SRC_ALPHA`, into a UNORM target. B
 
 | OS | Layer | What it provides |
 | --- | --- | --- |
-| Windows | Trellis's own Win32 layer on `core:sys/windows`, plus small bindings Odin lacks: `imm32` (5 functions) and DirectComposition (3 interfaces) | Custom frame (`WM_NCCALCSIZE`). `WM_NCHITTEST` answered from the published hit regions, including `HTMAXBUTTON` for Windows 11 snap layouts. Per-monitor-v2 DPI and `WM_DPICHANGED`. IME through `WM_IME_*` and `ImmSetCompositionWindow` / `ImmSetCandidateWindow`. A wake event plus `MsgWaitForMultipleObjects`. A `USER_TIMER_MINIMUM` timer during size and move loops. Dark-mode attribute. Window cloaking until the first frame. |
+| Windows | Trellis's own Win32 layer on `core:sys/windows`, plus small bindings Odin lacks: `imm32` (6 functions), the display's vertical-blank wait (`gdi32`, 4 functions), and, in `gpu`, DirectComposition (3 interfaces) | Custom frame (`WM_NCCALCSIZE`). `WM_NCHITTEST` answered from the published hit regions, including `HTMAXBUTTON` for Windows 11 snap layouts. Per-monitor-v2 DPI and `WM_DPICHANGED`. IME through `WM_IME_*` and `ImmSetCompositionWindow` / `ImmSetCandidateWindow`. A wake event plus `MsgWaitForMultipleObjects`. A `USER_TIMER_MINIMUM` timer during size and move loops. Dark-mode attribute. Window cloaking until the first frame. |
 | macOS | Its own AppKit layer on `vendor:darwin` | `NSWindow` with a full-size content view and transparent title bar, traffic lights inset into the app's bar. An `NSView` subclass backed by `CAMetalLayer` that implements `NSTextInputClient` from the published IME state. A `CFRunLoopSource` for wake. Live-resize redraws. |
 | Linux | SDL3 (system library, `vendor:sdl3`) behind the same interface | Wayland and X11, fractional scaling, text-input-v3 and XIM, xkb, clipboard, `SDL_SetWindowHitTest` answered from the published hit regions, an OpenGL context, `SDL_PushEvent` for wake. |
 
 The interface (`platform/platform.odin`):
 - `pump` turns OS messages into `ui.Event` values. Positions become logical pixels here. A key press arrives as one event that names the key by the active layout's legend and carries the text the press types, so the router never has to guess whether a press is typing (section 5, question 7).
 - `window_publish` stores a copy of `ui.Window_Out`: cursor, IME caret, and hit regions. The OS's synchronous questions (`WM_NCHITTEST`, `firstRectForCharacterRange`) are answered from that copy and never call into the UI.
-- `window_act` performs `ui.Window_Action` values.
+- `window_act` performs the `ui.Window_Action` values that minimize, maximize, and close a window. The host performs the clipboard actions and `Open_Window`.
 - `surface_target` hands the GPU what it renders into.
+- `window_refresh` returns an OS object that signals at the next refresh of the window's display. The host passes it to `pump` to pace an animation.
 - `wake` is contextless and safe from any thread.
 
 The platform calls up into the host only from inside `pump`, through `on_modal_tick`, while the OS holds the thread in a loop of its own.
@@ -115,7 +117,7 @@ Color emoji, ClearType, and hinting are not in the first renderer. The RGBA atla
 - **When frames run.** A window runs a frame when any of these holds:
   - it has queued events;
   - its waker rang;
-  - the last frame asked for one (`Next_Frame.asap`: an animation is moving, `ui.request_frame` was called, or glyph rasterization was deferred);
+  - the last frame asked for one (`Next_Frame.asap`: an animation is moving, `ui.request_frame` was called, or glyph rasterization was deferred), and the window's display has refreshed since;
   - a timer is due (`Next_Frame.deadline_ns`: caret blink, tooltip delay, chord timeout, or a time the application asked for with `ui.request_frame_at`);
   - it was resized, exposed, or changed DPI.
 - **Idle.** With nothing due, `pump` waits with no timeout. A focused text field's caret stops blinking after 10 s without input, so an idle window does not wake twice a second forever.
@@ -153,13 +155,15 @@ canopy/                         repository root
 │  ├─ ui/                       the immediate-mode core, theme, widgets
 │  ├─ platform/                 Win32, AppKit, SDL3 (one file set per OS, by build tag)
 │  ├─ gpu/                      D3D11, Metal, GL backends
-│  │  └─ shaders/               ui.hlsl (+ ui_vs.dxbc, ui_ps.dxbc), ui.metal, ui.glsl
+│  │  └─ shaders/               ui.hlsl (+ ui_vs.dxbc, ui_ps.dxbc, ui.hash); ui.metal and ui.glsl with M10 and M11
 │  ├─ host/                     the loop and the wiring
 │  ├─ uitest/                   the headless harness
-│  ├─ examples/                 hello, workbench (with its icon font), workbench_test, graph_view
-│  ├─ tests/                    draw, text, ui, gpu (goldens under tests/gpu/golden/<backend>/)
-│  └─ tools/task/               task.odin: check | test | examples | shaders | goldens
-└─ app/                         the Canopy application; uses trellis only through the collection
+│  ├─ examples/                 rects, text, hello, workbench (with its icon font), graph_view, and the
+│  │                            headless tests hello_test, workbench_test, graph_view_test
+│  ├─ tests/                    draw, text, text_render, ui, gpu, platform, host
+│  │                            (goldens under tests/gpu/golden/<backend>/ and tests/text_render/golden/<backend>/)
+│  └─ tools/task/               task.odin: check | test | examples | shaders | goldens | compare
+└─ app/                         the Canopy application, not started; uses trellis only through the collection
    ├─ README.md
    ├─ src/                      main, plus domain packages: repo/ (git, tree-sitter), graph/, workbench/
    ├─ vendor/tree-sitter/       C sources and the script that builds the static library
@@ -191,14 +195,14 @@ They need Odin dev-2026-11 or later. On Windows they also need the MSVC C++ buil
 odin run tools/task -collection:trellis=. -- check               type-check every package for all three OS targets
 odin run tools/task -collection:trellis=. -- test [name...]      run the test packages; logs go to build/test-<name>.txt
 odin run tools/task -collection:trellis=. -- examples            build every example into build/
-odin run tools/task -collection:trellis=. -- shaders             only when ui.hlsl changes; rewrites the DXBC (arrives with M1)
+odin run tools/task -collection:trellis=. -- shaders             only when ui.hlsl changes; rewrites the DXBC and ui.hash
 odin check ui -no-entry-point -collection:trellis=. -vet -strict-style     one package by hand
 odin build examples/workbench -collection:trellis=. -o:speed -subsystem:windows -out:build/workbench.exe
 ```
 
 The tool is `tools/task`, not `tools/build`: `odin run` names its executable after the package directory, and on macOS and Linux an executable called `build` would collide with the `build/` output directory.
 
-From `app/`:
+From `app/`, once it exists:
 
 ```
 odin build src -collection:trellis=../trellis -collection:canopy=src -o:speed -subsystem:windows -out:build/canopy.exe
@@ -213,29 +217,60 @@ odin build src -collection:trellis=../trellis -collection:canopy=src -o:speed -s
 Windows first. Each milestone ends in something a person or an agent can run and check.
 
 **Where the work stands on 2026-11-18.**
-- Done: M0, M1, M2, M3, and M4. `examples/hello` opens a window, draws through Direct3D 11, counts a click, and renders no frame while idle. M2's decision gate is still open: the owner has not yet judged the 100 percent capture.
-- Done ahead of their milestone: the Win32 layer that M5, M6, and M7 need (input, input methods, the custom title bar, DPI changes), the GPU half of M8 (retained layers, lines, distance-field glyphs), and a CPU renderer of the shader contract, `gpu.reference_render`.
-- In progress: the UI half of M5.
-- Not started: M6, the rest of M7, the UI half of M8, and M9.
-- M10 and M11 need a Mac and a Linux machine to run them on. Their code type-checks from Windows and nothing more.
+- Built and running: M0 to M9, on Windows. Every test package passes, the device-loss tests pass with `-define:TRELLIS_SIMULATE_DEVICE_LOSS=true`, and every example builds. `hello`, `workbench`, and `graph_view` run in hidden windows driven by `TRELLIS_SCRIPT`. In an optimized build the workbench scrolls its 100,000 rows at a median of 0.37 ms of CPU per frame, and `graph_view` loads 50,000 nodes and 150,000 edges while it is panned and zoomed.
+- Not met:
+  - M2: the captures of `examples/text` match their goldens, but no test compares them with the reference render. The two renderers are compared on small glyph scenes only.
+  - M7: the first present took 212 to 239 ms in five runs of an optimized `hello` on the development machine, against 150 ms. Creating the hardware Direct3D 11 device took 184 to 209 ms of that.
+  - M8: in an optimized `graph_view`, the first frame that merges the loader's batches took 7.69 ms of CPU, against 4 ms. Every other frame of the same run took at most 0.89 ms.
+- Checks that only a person can make, not made yet:
+  - M2: the owner compares the 100 percent capture with the same strings in Zed.
+  - M5: a Japanese input method shows its composition underlined and its candidate window at the caret; `@` types on a German layout while a `ctrl-alt-q` binding exists; `ctrl-z` undoes on a Russian layout. Tests reach the input-method code only through synthetic window messages.
+  - M5 and M6: copy and paste through the system clipboard. No test reads or writes it. `tests/platform/clipboard` is a program a person runs to check it.
+  - M6: resting the pointer on the maximize button shows the Windows 11 snap layouts. A test checks only that the button answers `HTMAXBUTTON`.
+  - M7: text stays sharp after a window is dragged from a 100 percent to a 150 percent monitor, and a continuous resize shows no black or stale edges.
+  - M9: a real device loss. Recovery is tested with simulated losses only, because a driver reset would hit every program on the machine.
+- Decisions that wait for the owner (section 6):
+  - Text at 100 percent scale. Until the owner decides, the portable rasterizer counts as crisp enough, and M2b is not built.
+  - Startup time. Until the owner decides, about 220 ms on the development machine counts as accepted.
+- M10 and M11 are not started. They need a Mac and a Linux machine to run on. Their code type-checks from Windows and nothing more.
+
+**Known limits.** These hold for the code described above.
+- Text that mixes directions in one line is laid out wrong. So is a right-to-left line that the shaper splits into several runs, as when the space between two Hebrew words comes from another face: it is laid out as if it ran left to right.
+- A `Text_Field` holds one line of at most 512 bytes. Undo steps back one edit at a time, a typed character is usually an edit of its own, and the field keeps eight states, so undo reaches back at most seven edits.
+- After a window has been idle, the first hover look appears at once instead of fading in, because a fade steps by all the time since the last frame.
+- A rectangle's border width and corner radii scale with its transform. A node border in a retained layer under a zooming camera grows thicker as the camera zooms in. Lines keep their width in target pixels.
+- Retained canvas content draws fully opaque inside a menu or modal that is still fading in.
+- The settle check compares boxes, not what a canvas recorded. A canvas whose two build passes draw different things reports no `Unsettled` finding.
+- An animating window runs its next frame on any wake that comes at least 1 ms after its last frame, not only on its display's refresh. Another window's timer or input can give it extra frames between two refreshes.
+- `gpu.capture` of a window surface taken right after a resize, or after the surface was recreated, returns a blank image.
+- Every failed Direct3D call in a frame counts as a lost device. The host recreates the device whatever the cause, and when the failure repeats, `host.run` returns `Device_Lost` after three attempts.
+- `ui.Waker` holds one word. A ring that arrives after its window closed and a new window took its slot runs one frame of the new window.
+- A `TRELLIS_SCRIPT` drives only the first open window. Its format has no right or middle button, no modifiers on pointer and scroll commands, no pinch, no wait for idle, no resize, and no input-method commands. Commands that fall due in one tick share one frame.
+- With `TRELLIS_CAPTURE` set, the host writes every presented frame as a PNG inside the loop. In a debug build one 1920 by 1200 PNG takes about 850 ms, so fades and script waits stretch while capturing.
+- Every window's frame and system menu are dark, because `Window_Desc` has no choice of light or dark. A wheel line scrolls a fixed 20 logical pixels.
+- When DirectComposition cannot be set up, a window gets a swap chain of its own and the host prints a warning. Such a window shows what the OS paints at its edges during a resize. No test forces this fallback.
+- Each call of `gpu.capture_list` creates a device with the full default atlas arrays, about 40 MB.
+- Without `-define:TRELLIS_SIMULATE_DEVICE_LOSS=true` the device-loss tests in `tests/host` and `tests/gpu` log that they skipped, and pass. The task runner's `test` does not set the define.
+- The test `a_resized_window_shows_its_last_frame_stretched_until_the_next` in `tests/gpu` shows a small window that takes no focus while it runs, because the compositor draws only a window that is shown.
+- The two-window tests in `tests/host` time a probe thread with sleeps, so they can fail on a heavily loaded machine.
 
 | # | Builds | Done when |
 | --- | --- | --- |
 | M0 | Done. Odin and the MSVC C++ build tools are installed. Every package and example type-checks for all three OS targets, and the examples link. `tools/task` runs the checks, the tests, and the example builds. The workbench example embeds the Lucide icon font | `odin run tools/task -collection:trellis=. -- check` exits 0 |
-| M1 | `draw`; the D3D11 backend (HWND swap chain); a minimal Win32 window; the Rect and Shadow kinds; `gpu.capture_list` on WARP; `gpu.reference_render`, the CPU reference renderer, for the same two kinds | `examples/rects` shows rounded rects, borders, and shadows; `odin test tests/gpu` matches `golden/d3d11/rects.png` within ±2 per channel, and the WARP capture and the reference render of the same list agree within the same ±2 |
+| M1 | `draw`; the D3D11 backend (an HWND swap chain, which since M7 is the fallback when DirectComposition cannot be set up); a minimal Win32 window; the Rect and Shadow kinds; `gpu.capture_list` on WARP; `gpu.reference_render`, the CPU reference renderer, for the same two kinds | `examples/rects` shows rounded rects, borders, and shadows; `odin test tests/gpu` matches `golden/d3d11/rects.png` within ±2 per channel, and the WARP capture and the reference render of the same list agree within the same ±2 |
 | M2 | `text`: Font_Set, kb shaping, stb coverage, atlas, uploads, the Glyph kind in the D3D11 shader and in the reference renderer | Captures of `examples/text` at 100, 125, 150, and 200% match goldens and the reference render. Unit tests cover shape-cache keys, line breaking, fallback to a second face, skyline packing, and page eviction. **Decision gate:** the 100% capture goes to the owner next to the same strings in Zed. The strings include a line of Chinese and a line of Japanese at the UI size, because small ideographs are where an unhinted rasterizer shows first. "Crisp enough" skips M2b |
 | M2b | Only if the gate says so: the DirectWrite rasterizer behind the Rasterizer port (`dwrite_bindings_windows.odin`, `raster_dwrite_windows.odin`) | The same captures with `raster = .Native`, accepted by the owner. Goldens for the native rasterizer live beside the portable ones. Headless tests are unchanged |
 | M3 | The headless `ui` core: Context, ids, State_Table, div and label, layout, paint; `uitest` with `dump_tree`; the frame's allocation rule (`Context_Desc.checks`) | `odin test tests/ui` covers Fit, Grow, Percent, min and max, wrap before height, truncation, clipping, the duplicate-id assertion, and eviction. hello's `dump_tree` matches a checked-in outline. The tests run with checks on, so layout and paint run under a panic allocator: a heap allocation inside a frame fails the test that caused it |
 | M4 | Routing against the previous frame's `Routing_Snapshot`, signals, Paint_Delta with real-time fades, the settle pass and the settle check, `ui.request_frame_at`, button; `host` on Win32 and D3D11 | `hello.odin` runs and counts clicks. A uitest test clicks the button. `TRELLIS_TRACE` shows zero frames during 10 s idle and one presented frame per click. A uitest test asks for a frame 150 ms ahead, moves the clock, and sees one frame at that time and none before it. A test whose build is deliberately not repeatable fails with an `Unsettled` finding that names the call site |
 | M5 | Keymap, contexts, bubbling, focus order and scopes, Tab; `text_field` with edit operations and clipboard; key events that carry their text; on Win32, key names by layout, AltGr, and IME; the `Unnamed_Control` finding | Unit tests: chord parsing, innermost-wins, pending chords with timeout, edit operations. A press with Ctrl and Alt that carries text is typed and fires no `ctrl-alt` binding; the same press without text fires it. A headless typing test, and one that sends an IME composition and its commit with `uitest.send`. Manual: a Japanese IME composition is underlined and its candidate window sits at the caret (capture attached); `@` types on a German layout while a `ctrl-alt-q` binding exists; `ctrl-z` undoes on a Russian layout |
 | M6 | Layers, Popup, context_menu, modal (scrim, focus trap and restore), tooltip deadlines, uniform_list, list_item, tabs, title bar with hit regions; a run of scrolls keeps its target | `workbench.odin` runs; `headless_test.odin` passes. Scrolling 100,000 rows stays under 2 ms CPU per frame in the trace. A uitest test scrolls an inner list to its end within one run and the list around it does not move; a scroll after the latch time moves it. Hovering the maximize button shows Windows 11 snap layouts |
-| M7 | Per-monitor DPI changes, live resize through the modal tick, the DirectComposition swap chain, waitable pacing, first frame before show, startup trace; the D3D11 device is created on a worker thread while the main thread creates the window | Text stays crisp after a drag from a 100% to a 150% monitor (captures of both). A continuous resize shows no black or stale edges (screen recording). A uitest test calls `uitest.resize` with a new size and a new scale, and a list shows its new rows in that same frame. `TRELLIS_TRACE=startup` reports first present under 150 ms on the development machine |
+| M7 | Per-monitor DPI changes, live resize through the modal tick, the DirectComposition swap chain, animation paced by the refresh of each window's display (`platform.window_refresh`), first frame before show, startup trace; the D3D11 device is created on a worker thread while the main thread creates the window | Text stays crisp after a drag from a 100% to a 150% monitor (captures of both). A continuous resize shows no black or stale edges (screen recording). A uitest test calls `uitest.resize` with a new size and a new scale, and a list shows its new rows in that same frame. `TRELLIS_TRACE=startup` reports first present under 150 ms on the development machine |
 | M8 | Canvas recording, the retained store and its sync, the Line and Glyph_Sdf kinds in the shader and in the reference renderer, the camera, waker and loader thread, label limits | `graph_view.odin` pans and zooms 50,000 nodes and 150,000 edges at the display rate, under 4 ms CPU per frame, while the loader streams. A uitest test hovers a known node and asserts the application's hovered index |
-| M9 | `ui.open_window`, per-window wakers, simulated device loss (`-define:TRELLIS_SIMULATE_DEVICE_LOSS=true`) | Two windows animate independently. A forced loss recovers within one frame, and a capture after recovery matches the one before. A loss forced three times in a row makes `host.run` return `Device_Lost` instead of spinning |
+| M9 | `ui.open_window`, per-window wakers, simulated device loss (`-define:TRELLIS_SIMULATE_DEVICE_LOSS=true`) | Two windows animate independently. A forced loss recovers within one frame, and a capture after recovery matches the one before. A loss that comes back at each of the three recovery attempts makes `host.run` return `Device_Lost` instead of spinning |
 | M10 | macOS: the AppKit platform, the Metal backend, `ui.metal` | Examples run; Metal goldens pass, and Metal captures agree with the reference renderer; Japanese IME works |
 | M11 | Linux: the SDL3 platform, the GL 3.3 backend, the vendor libraries built | Examples run on Wayland (GNOME) and X11; goldens pass on llvmpipe, and its captures agree with the reference renderer |
 
-Canopy's own work (tree-sitter parsing, graph layout) runs alongside from M8 and is not listed here.
+Canopy's own work (tree-sitter parsing, graph layout) can run alongside from M8. It has not started, and it is not listed here.
 
 **Not scheduled yet.** Each of these fits the design as it stands and waits for a caller that needs it:
 - *A drawing helper for large canvases.* The graph example carries about 150 lines of its own spatial grid, picking, and label level-of-detail. Once that code has settled inside Canopy, it can move into an optional package on top of retained layers (a sealed, spatially indexed drawing with hit keys, as one of the rejected designs proposed). Extracting it before it has a second user would be guessing.
@@ -261,16 +296,17 @@ Canopy's own work (tree-sitter parsing, graph layout) runs alongside from M8 and
   - *The settle check.* When a build pass comes out settled, the frame is built once more and the two trees are compared. A difference is an `Unsettled` finding. This is the test of the rule that a build procedure be repeatable (section 1.4), which every behavior test now runs for free.
   - *The allocation rule.* Route, layout, and paint run under a panic allocator, so a heap allocation inside a frame stops at the line that made it. The application's own build is exempt.
   - *Unnamed controls.* A box that can be tabbed to and activated but has no name is an `Unnamed_Control` finding: a screen reader, a test, and a script would all have nothing to call it.
-- **Golden images.** `gpu.capture_list` renders a self-contained list (`uitest.last_draw`) on a fresh offscreen device. That is WARP on Windows, llvmpipe on Linux, and Metal on macOS. The pixels are compared with PNGs under `tests/gpu/golden/<backend>/`, allowing ±2 per channel. `odin run tools/task -- goldens` regenerates them on purpose.
+- **Golden images.** `gpu.capture_list` renders a self-contained list (`uitest.last_draw`) on a fresh offscreen device. That is WARP on Windows, llvmpipe on Linux, and Metal on macOS. The pixels are compared with PNGs under `tests/gpu/golden/<backend>/` and `tests/text_render/golden/<backend>/`, allowing ±2 per channel. `odin run tools/task -collection:trellis=. -- goldens` regenerates them on purpose.
 - **The reference renderer.** `gpu.reference_render` draws the same self-contained list on the CPU, with the formulas of the shader contract written out in Odin. Tests compare each backend's capture with it, within the same ±2. A golden shows that one backend still draws what it drew before. The reference shows that the three hand-written shaders agree with one description, and which of them is wrong when they do not. It also produces a PNG on a machine with no GPU and no software adapter.
 - **How an agent sees what was rendered:**
   1. `uitest.dump_tree`: an indented outline of the frame. Role, name, rect, and state per box, readable without a GPU.
   2. `uitest.dump_draw`: one line per instance.
   3. `gpu.capture_list` or `gpu.reference_render`, and `core:image/png`: a PNG of any headless frame, with a GPU or without one.
-  4. The real application with `TRELLIS_CAPTURE=<dir>`, or F12: the host writes the presented frame of each window as `<dir>/<window>-<frame>.png`, read back from the swap chain.
-  5. `TRELLIS_TRACE=1`: one line per frame with why it ran (event, wake, animation, timer, resize), the number of passes, CPU time, and whether it presented. "No frames while idle" becomes a log an agent can read.
-  6. `TRELLIS_SCRIPT=<file>`: the host injects events from a script written in the same terms as uitest (`key mod-shift-p`, `type close`, `wait 500`, `capture palette.png`). A script names a control the way a test does, by role and name (`click Button "Commands"`), so it survives a change of layout. It can also resize the window (`resize 900 600`) and drive an input method (`ime compose にほ`, `ime commit 日本`). That is end-to-end automation on the real platform and GPU.
+  4. The real application with `TRELLIS_CAPTURE=<dir>`: the host writes every presented frame of each window as `<dir>/<window>-<frame>.png`, read back from the swap chain. While a capture directory is set, by `TRELLIS_CAPTURE` or `host.Desc.capture_dir`, F12 writes the window's presented frame there instead of reaching the UI.
+  5. `TRELLIS_TRACE=1`: one line per frame on stderr with why it ran (`First`, `Input`, `Window`, `Wake`, `Animation`, `Timer`), the number of passes, CPU time, and whether it presented, then the startup trace. "No frames while idle" becomes a log an agent can read. `TRELLIS_TRACE=startup` prints only the startup trace: where the time from process start to the first present went, and how each window presents.
+  6. `TRELLIS_SCRIPT=<file>`: the host injects events into the first open window from a script, one command per line (`wait 500`, `move 120 40`, `click 210 146`, `scroll 150 400 0 120`, `type close`, `key ctrl-shift-p`, `capture palette.png`, `quit`). Positions are logical pixels in the window. While a script plays, the host ignores real pointer and key input, keeps the clipboard to itself, and shows the window without taking focus. That is end-to-end automation on the real platform and GPU.
   7. `TRELLIS_RECORD=<file>`: the host writes the real input it receives in that same script format. A bug seen by hand becomes a script an agent can replay.
+  8. `TRELLIS_HIDDEN=1`: no window is ever shown, but every window still runs frames and draws. With `TRELLIS_SCRIPT` it drives a real program on a desktop someone is using.
 
 ---
 
@@ -297,7 +333,7 @@ Canopy's own work (tree-sitter parsing, graph layout) runs alongside from M8 and
 
 **4. Identity.** A box's `Id` is a hash of its nearest identified ancestor's `Id` and either its explicit `id` (an int, string, or address) or its call site (`#caller_location`: file-path pointer, line, column). Label text never enters it.
 - *In a loop,* the box built per iteration passes a stable id (`id = int(sym.id)`).
-- *A duplicate in one frame* (only boxes that hold state are checked) asserts in debug builds with both call sites and the parent chain. Release builds salt the second id with its occurrence count, report it in the frame trace, and continue.
+- *A duplicate in one frame* (only boxes that hold state are checked) asserts in debug builds with both call sites and the parent chain. Release builds salt the second id with its occurrence count and continue, with no report.
 - *A box not built for one frame* loses its slot at the end of that frame. That is harmless by construction: slots hold only fades, timers, and the last rect, and everything that matters lives in application state.
 
 **5. State that outlives a frame.**
@@ -364,7 +400,7 @@ Each pass is a loop over a pre-order index list, with no recursion.
 
 **14. Errors.**
 - *Values the caller handles:*
-  - startup: `host.Error`, a `#shared_nil` union of `platform.Error`, `gpu.Error`, `text.Error`, and `ui.Error` (no display, no adapter, a window or swap chain that fails, out of memory);
+  - startup: `host.Error`, a `#shared_nil` union of `platform.Error`, `gpu.Error`, `text.Error`, `ui.Error`, and `host.Script_Error` (no display, no adapter, a window or swap chain that fails, out of memory, a `TRELLIS_SCRIPT` that cannot be read or parsed);
   - `text.Error` from loading fonts (only a corrupt embedded font fails; missing system fallbacks are listed in `Font_Set.missing`);
   - `ui.Keymap_Error` from a chord that does not parse (keymaps may come from user files);
   - `draw.Error` from creating a retained layer;
@@ -374,7 +410,7 @@ Each pass is a loop over a pre-order index list, with no recursion.
   - Atlas full: the glyph is drawn on the next frame, after the oldest page is evicted, and the frame asks for that frame itself.
   - Raster budget spent: the glyph completes next frame.
   - An occluded window: not rendered.
-- *Limits (boxes, depth, slots, instances per frame).* Reaching one usually means a list is not virtualized. Debug builds assert, with a message naming the limit and the `Limits` field that raises it. Release builds drop what does not fit, keep running, and report it in `Frame_Result.over_limit` and the frame trace, so a shipped application degrades instead of stopping.
+- *Limits (boxes, depth, slots, instances per frame).* Reaching one usually means a list is not virtualized. Debug builds assert, with a message naming the limit and the `Limits` field that raises it. Release builds drop what does not fit, keep running, and report it in `Frame_Result.over_limit`, so a shipped application degrades instead of stopping.
 - *Findings, in checking builds:* a build procedure that is not repeatable, and a control with no name. They are reported with a call site in `Frame_Result.findings` and not asserted, because the frame they describe was still built and shown correctly.
 - *Assertions, because these are programmer errors:*
   - a duplicate id (debug builds);
@@ -391,10 +427,11 @@ Each pass is a loop over a pre-order index list, with no recursion.
 These are the owner's to make. Each has a default the plan proceeds on until told otherwise.
 
 1. **The mechanism itself.** The plan keeps the RAD Debugger's immediate mode: the application rebuilds the window every frame and reads what happened from return values. The independent reviewer of the three candidate designs preferred the other whole shape, GPUI's retained model carried into Odin (application state in framework-owned entities, `notify` to invalidate, handler procedures registered per element). Its case is stricter ownership and commit rules; its cost in a language without closures is a separate handler procedure, a registration call, and a tag for every interaction. `rationale.md` records both sides. *Default: immediate mode.*
-2. **Text at 100% scale.** Is the portable rasterizer crisp enough next to Zed, or does DirectWrite go in right after the text milestone? Decided on a capture at the end of M2. *Default: decide then.*
+2. **Text at 100% scale.** Is the portable rasterizer crisp enough next to Zed, or does DirectWrite go in right after the text milestone? M2 has ended, and the 100% capture waits for the owner. *Default: crisp enough for now. M2b is not built, and the Rasterizer port stays open for DirectWrite.*
 3. **The library's name.** *Default: Trellis.*
 4. **Icons.** Decided: Lucide, under the ISC license. The workbench example embeds the font from the `lucide-static` package and names the codepoints it uses. The framework still ships no icons.
 5. **The code font.** The library embeds Lilex, as Zed does. The website sets code in JetBrains Mono. *Default: Lilex in the library; the application can put its own face first.*
 6. **Hover fades.** Zed's hover is instant; the RAD Debugger fades. *Default: a 60 ms fade, set by `hover_fade_ms` in the theme; 0 turns it off.*
 7. **Linux.** Is SDL3 acceptable as a system dependency of the published library, or must native Wayland come before the library is extracted? *Default: SDL3.*
 8. **The second build pass.** It keeps every shown frame consistent and keeps resizing free of blank strips, and it asks build procedures to be repeatable. Debug builds and tests check that they are. `TRELLIS_MAX_BUILD_PASSES=1` trades that for one frame of lag after input. *Default: two passes.*
+9. **Startup time.** M7 asks for a first present under 150 ms. On the development machine the driver alone takes about 200 ms to create a hardware Direct3D 11 device, so the first present comes at about 220 ms. Is that accepted, or does the first frame draw on the software adapter or the CPU renderer while the hardware device is created? A third option is to check first whether an overlay or a driver setting causes the 200 ms. *Default: accept about 220 ms on that machine, and change the M7 target to say what was measured.*
