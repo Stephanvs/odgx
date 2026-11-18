@@ -214,14 +214,62 @@ open_layer :: proc(cx: ^Context, layer: u8, flags: Box_Flags, loc: runtime.Sourc
 // The dialog is a focus scope: Tab cycles inside it, and when it opens its first
 // focusable box takes focus. Escape or a press on the scrim closes it; closing
 // in any way returns focus to whatever had it before.
+//
+// The scrim is the box `p` is closed by; the dialog is its child. Both block
+// the pointer, so a press on the dialog reaches neither the scrim nor what is
+// below. The dialog's style takes the defaults below where it sets nothing.
 @(deferred_in_out = _modal_end)
 modal :: proc(cx: ^Context, p: ^Popup, style := Style{}, loc := #caller_location) -> bool {
-	unimplemented()
+	open, ok := p.(Popup_Open)
+	if !ok {return false}
+	layer := current_box(cx).layer + 1
+	assert(int(layer) < MAX_LAYERS - 1, "ui: overlays nest deeper than MAX_LAYERS")
+	id := id_derive(current_box(cx).id, nil, loc)
+	if signal_for(cx, id).pressed {
+		cx.curr.consumed_input = true
+		popup_close(cx, p)
+		return false
+	}
+	if !open_layer(cx, layer, {}, loc) {return false}
+
+	th := cx.desc.theme
+	scrim := open_box_with_id(cx, {bg = th.colors.modal_scrim}, .Group, {}, id, loc)
+	if scrim == nil {
+		close_box(cx)
+		return false
+	}
+	scrim.float = Float_Fill_Window{}
+	interact(cx, {.Click, .Block})
+
+	st := style
+	st.dir = .Column
+	st.elevation = .Modal
+	if st.bg == {} {st.bg = th.colors.elevated_surface_background}
+	if st.border_w == 0 {st.border_w = 1}
+	if st.radius == 0 {st.radius = th.metrics.radius_lg}
+	if st.pad == {} {st.pad = pad_all(4)}
+	if st.gap == 0 {st.gap = 4}
+	dialog := open_box(cx, st, .Dialog, {.Focus_Scope, .Dispatch}, nil, loc)
+	if dialog == nil {
+		close_box(cx)
+		close_box(cx)
+		return false
+	}
+	dialog.float = Float_Window_Top_Center{}
+	interact(cx, {.Block})
+	if open.opened_frame == cx.frame {request_focus(cx, dialog.id, .Autofocus)}
+	append(&cx.popups, p)
+	return true
 }
 
 @(private)
 _modal_end :: proc(cx: ^Context, p: ^Popup, _: Style, _: runtime.Source_Code_Location, opened: bool) {
-	unimplemented()
+	if !opened {return}
+	if declare_action(cx, action_of(Std.Cancel)) {popup_close(cx, p)}
+	pop(&cx.popups)
+	close_box(cx) // the dialog
+	close_box(cx) // the scrim
+	close_box(cx) // the layer root
 }
 
 // One row of a menu: label left, shortcut text right. Choosing it closes the

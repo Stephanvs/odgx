@@ -192,6 +192,7 @@ Focus_Stop :: struct {
 	id:    Id,
 	box:   Box_Index,
 	scope: Id, // the nearest Focus_Scope box, this one included (a menu is focusable and a scope); 0 = the window
+	layer: u8,
 }
 
 // One box on the action path (Box_Flag.Dispatch), as routing needs it: which
@@ -216,6 +217,8 @@ Routing_Snapshot :: struct {
 	dispatch:        [dynamic]Dispatch_Node, // pre-order: a parent comes before its children
 	handlers:        [dynamic]Handler, // in the order ui.action declared them
 	dismiss_outside: [MAX_LAYERS]Id, // per layer: the root of an open overlay that a press outside it closes; 0 = none
+	modal:           Id, // the topmost open modal dialog, a focus scope; 0 = none
+	modal_layer:     u8,
 }
 
 // ---------------------------------------------------------------------------
@@ -578,7 +581,8 @@ deliver :: proc(s: ^Routing_Snapshot, ix: ^Interaction, r: ^Routed, a: Action, p
 }
 
 // The next focus stop after the focused one in `step`'s direction, wrapping,
-// among the stops of the same focus scope.
+// among the stops of the same focus scope. While a modal is open, focus below
+// it counts as no focus, and Tab goes into the modal.
 @(private = "file")
 move_focus :: proc(s: ^Routing_Snapshot, ix: ^Interaction, step: int) {
 	stops := s.focus_order[:]
@@ -591,7 +595,9 @@ move_focus :: proc(s: ^Routing_Snapshot, ix: ^Interaction, step: int) {
 			break
 		}
 	}
+	if s.modal != 0 && at >= 0 && stops[at].layer < s.modal_layer {at = -1}
 	scope := stops[at].scope if at >= 0 else stops[n - 1].scope
+	if at < 0 && s.modal != 0 {scope = s.modal}
 	start := at if at >= 0 else (-1 if step > 0 else n)
 	for k in 1 ..= n {
 		stop := stops[((start + step * k) % n + n) % n]
@@ -875,6 +881,10 @@ request_focus :: proc(cx: ^Context, id: Id, priority: Focus_Priority) {
 //
 // Focus that a press or take_focus moved is not shown as a focus look
 // (Interaction.focus_visible); the other priorities leave that as it was.
+//
+// A text field draws an explicit request for it as focus in the frame that
+// makes it. Autofocus and Restore name their target only here, after the
+// build, so a move by either asks for another frame to draw it.
 @(private)
 resolve_focus :: proc(cx: ^Context) {
 	for priority in ([3]Focus_Priority{.Explicit, .Autofocus, .Restore}) {
@@ -890,8 +900,12 @@ resolve_focus :: proc(cx: ^Context) {
 			}
 		}
 		if target == 0 {continue}
+		if priority == .Explicit {
+			cx.ix.focus_visible = false
+		} else if target != cx.ix.focused {
+			cx.request = true
+		}
 		cx.ix.focused = target
-		if priority == .Explicit {cx.ix.focus_visible = false}
 		return
 	}
 }

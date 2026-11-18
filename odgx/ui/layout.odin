@@ -393,6 +393,7 @@ collect :: proc(cx: ^Context, f: ^Frame) {
 		} else {
 			node_of[i] = parent_node
 		}
+		if b.role == .Dialog && .Focus_Scope in b.flags {r.modal, r.modal_layer = b.id, b.layer}
 		if b.senses == {} {continue}
 		room := b.scroll_room
 		if .Scroll in b.senses && b.flags & {.Scroll_X, .Scroll_Y} == {} {room = ~Scroll_Room{}}
@@ -405,7 +406,7 @@ collect :: proc(cx: ^Context, f: ^Frame) {
 					break
 				}
 			}
-			append(&r.focus_order, Focus_Stop{id = b.id, box = i, scope = scope})
+			append(&r.focus_order, Focus_Stop{id = b.id, box = i, scope = scope, layer = b.layer})
 		}
 	}
 	for root, layer in f.layer_roots[1:] {
