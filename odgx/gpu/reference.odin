@@ -108,7 +108,7 @@ Varyings :: struct {
 	radii:  [4]f32, // top left, top right, bottom right, bottom left
 	border: [4]f32, // top, right, bottom, left widths
 	param:  f32, // Rect: edge softness. Shadow: sigma. Line: half width. Glyph_Sdf: texel range.
-	uv:     [4]f32, // u0, v0, u1, v1 at the corners of bounds
+	uv:     [4]f32, // u0, v0, u1, v1 at the corners of quad
 	color:  [4]f32, // premultiplied fill or tint
 	color2: [4]f32, // premultiplied border color
 	page:   int,
@@ -138,7 +138,6 @@ vertex :: proc(list: ^draw.List, inst: draw.Instance) -> Varyings {
 	v := Varyings {
 		bounds = {inst.rect.x, inst.rect.y, inst.rect.z, inst.rect.w} * xf.scale + {xf.offset.x, xf.offset.y, xf.offset.x, xf.offset.y},
 		radii  = inst.data * xf.scale,
-		uv     = inst.data,
 		color  = premultiplied(inst.color),
 		color2 = premultiplied(inst.color2),
 		page   = int(inst.page),
@@ -181,6 +180,13 @@ vertex :: proc(list: ^draw.List, inst: draw.Instance) -> Varyings {
 		quad = {min(v.bounds.x, v.bounds.z) - reach, min(v.bounds.y, v.bounds.w) - reach, max(v.bounds.x, v.bounds.z) + reach, max(v.bounds.y, v.bounds.w) + reach}
 	}
 	v.quad = {max(quad.x, clip.min.x), max(quad.y, clip.min.y), min(quad.z, clip.max.x), min(quad.w, clip.max.y)}
+	// The uv at each corner of the quad, linear across bounds, so a quad that
+	// was clipped or grown keeps the mapping of the whole sprite.
+	size := [2]f32{max(v.bounds.z - v.bounds.x, 1e-6), max(v.bounds.w - v.bounds.y, 1e-6)}
+	uv0, uv1 := [2]f32{inst.data.x, inst.data.y}, [2]f32{inst.data.z, inst.data.w}
+	first := uv0 + ([2]f32{v.quad.x, v.quad.y} - {v.bounds.x, v.bounds.y}) / size * (uv1 - uv0)
+	last := uv0 + ([2]f32{v.quad.z, v.quad.w} - {v.bounds.x, v.bounds.y}) / size * (uv1 - uv0)
+	v.uv = {first.x, first.y, last.x, last.y}
 	// A Line's pixels are tested against the exact clip, and its coverage is
 	// already zero at the edges of its quad, so the grid moves none of them.
 	v.raster = v.quad
@@ -334,15 +340,14 @@ shade_glyph :: proc(v: ^Varyings, atlases: ^Reference_Atlases, p: [2]f32) -> [4]
 
 // The field is 128 / 255 on the outline and changes by 128 / 255 every
 // param texels, rising inward. The backend takes the texels one target pixel
-// spans from fwidth(uv); uv is linear across bounds, so that is the slope of
-// the mapping on each axis.
+// spans from fwidth(uv), which is the slope of the interpolated uv.
 @(private = "file")
 shade_glyph_sdf :: proc(v: ^Varyings, atlases: ^Reference_Atlases, p: [2]f32) -> [4]f32 {
 	atlas := &atlases[.Mono]
 	field := sample(atlas, v.page, uv_at(v, p)).r
 	texels := (field * 255 - 128) * v.param / 128
-	size := [2]f32{max(v.bounds.z - v.bounds.x, 1e-6), max(v.bounds.w - v.bounds.y, 1e-6)}
-	texels_per_px := [2]f32{abs(v.uv.z - v.uv.x) / size.x, abs(v.uv.w - v.uv.y) / size.y} * f32(atlas.page_size)
+	slope := uv_slope(v)
+	texels_per_px := [2]f32{abs(slope.x), abs(slope.y)} * f32(atlas.page_size)
 	d := texels / max(0.5 * (texels_per_px.x + texels_per_px.y), 1e-6)
 	return v.color * smoothstep(-0.5, 0.5, d)
 }
@@ -370,13 +375,18 @@ shade_line :: proc(v: ^Varyings, _: ^Reference_Atlases, p: [2]f32) -> [4]f32 {
 	return v.color * saturate(v.param + 0.5 - d)
 }
 
-// The uv the rasterizer interpolates at p: linear across bounds, so a quad that
-// was clipped or grown keeps the mapping of the whole sprite.
+// The uv the rasterizer interpolates at p: the uv of the quad's corners,
+// interpolated between the corners as it covers them.
 @(private = "file")
 uv_at :: proc(v: ^Varyings, p: [2]f32) -> [2]f32 {
-	size := [2]f32{max(v.bounds.z - v.bounds.x, 1e-6), max(v.bounds.w - v.bounds.y, 1e-6)}
-	along := (p - {v.bounds.x, v.bounds.y}) / size
-	return {v.uv.x, v.uv.y} + ({v.uv.z, v.uv.w} - {v.uv.x, v.uv.y}) * along
+	return {v.uv.x, v.uv.y} + (p - {v.raster.x, v.raster.y}) * uv_slope(v)
+}
+
+// How far uv moves per target pixel on each axis.
+@(private = "file")
+uv_slope :: proc(v: ^Varyings) -> [2]f32 {
+	size := [2]f32{max(v.raster.z - v.raster.x, 1e-6), max(v.raster.w - v.raster.y, 1e-6)}
+	return ([2]f32{v.uv.z, v.uv.w} - {v.uv.x, v.uv.y}) / size
 }
 
 // One atlas array as uploads leave it: each page page_size texels square, and
