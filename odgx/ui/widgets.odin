@@ -118,13 +118,14 @@ button :: proc(
 }
 
 // The style of a button's label or icon: the kind's colors, and the text
-// colors of the button's style where it sets them.
+// colors of the button's style where it sets them, its looks included.
 @(private = "file")
 foreground :: proc(style: Style, color: Color, hover: Maybe(Color)) -> Style {
 	fg := Style {
 		text_color = style.text_color if style.text_color != {} else color,
 		hover      = {text_color = hover},
 		active     = {text_color = hover},
+		focused    = {text_color = style.focused.text_color},
 	}
 	if c, set := style.hover.text_color.?; set {fg.hover.text_color = c}
 	if c, set := style.active.text_color.?; set {fg.active.text_color = c}
