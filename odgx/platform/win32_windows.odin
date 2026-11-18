@@ -75,7 +75,7 @@ Win32 :: struct {
 Win32_Window :: struct {
 	chrome:         ui.Chrome,
 	min_size:       ui.Logical, // of the client area
-	pointer:      ui.Logical, // where the pointer was last seen, for a leave or a lost capture
+	pointer:        ui.Logical, // where the pointer was last seen, for a leave or a lost capture
 	pointer_inside: bool,
 	tracking:       bit_set[Tracking], // the area TrackMouseEvent watches for a leave
 	held:           bit_set[ui.Mouse_Button], // pressed inside the window; the window holds the capture while any is
@@ -516,7 +516,7 @@ window_proc :: proc "system" (hwnd: win32.HWND, msg: win32.UINT, wparam: win32.W
 	b := (^Win32)(p.backend)
 	context = b.ctx
 	w: Window
-	for candidate, i in p.windows {
+	for &candidate, i in p.windows {
 		if candidate.native == hwnd {w = Window(i + 1)}
 	}
 	if w == 0 {return win32.DefWindowProcW(hwnd, msg, wparam, lparam)}
