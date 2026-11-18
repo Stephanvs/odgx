@@ -1,6 +1,8 @@
 package ui
 
 import "base:runtime"
+import "core:hash/xxhash"
+import "core:mem"
 
 // Identity.
 //
@@ -30,7 +32,21 @@ Id_Source :: union {
 // strings are static data, so the pointer is stable for the life of the binary.
 // Hot reload changes it, which resets only visual leftovers.
 id_derive :: proc(parent: Id, source: Id_Source, loc: runtime.Source_Code_Location) -> Id {
-	unimplemented()
+	// The first word names the kind of source, so an int and an address with
+	// the same bits never give the same Id.
+	key: [3]u64
+	switch v in source {
+	case nil:
+		key = {0, u64(uintptr(raw_data(loc.file_path))), u64(u32(loc.line)) << 32 | u64(u32(loc.column))}
+	case int:
+		key = {1, u64(v), 0}
+	case rawptr:
+		key = {2, u64(uintptr(v)), 0}
+	case string:
+		key = {3, xxhash.XXH3_64_default(transmute([]u8)v), u64(len(v))}
+	}
+	id := Id(xxhash.XXH3_64_with_seed(mem.slice_to_bytes(key[:]), u64(parent)))
+	return id if id != 0 else 1
 }
 
 Slot_Index :: distinct u32 // 0 = none
@@ -50,6 +66,7 @@ Slot :: struct {
 	rect:           Rect, // latest laid-out rect, window space
 	content:        Logical, // latest content extent, for scroll clamping
 	loc:            runtime.Source_Code_Location, // who built it this frame: duplicate diagnostics
+	live_at:        u32, // this slot's position in State_Table.live, so removal and shifting update it in O(1)
 }
 
 // Open addressing with linear probing over a power-of-two array, at most half
@@ -64,28 +81,78 @@ State_Table :: struct {
 
 @(private)
 state_init :: proc(t: ^State_Table, max_slots: int, allocator := context.allocator) -> Error {
-	unimplemented()
+	capacity := 2
+	for capacity < 2 * max_slots {capacity <<= 1}
+	slots, slots_err := make([]Slot, capacity, allocator)
+	if slots_err != nil {return .Out_Of_Memory}
+	live, live_err := make([dynamic]Slot_Index, 0, max_slots, allocator)
+	if live_err != nil {
+		delete(slots, allocator)
+		return .Out_Of_Memory
+	}
+	t^ = {
+		slots = slots,
+		live  = live,
+		mask  = u64(capacity - 1),
+	}
+	return .None
 }
 
 @(private)
 state_destroy :: proc(t: ^State_Table) {
-	unimplemented()
+	delete(t.slots, t.live.allocator)
+	delete(t.live)
+	t^ = {}
 }
 
 // Finds or inserts the slot for `id` and stamps it seen. `duplicate` is true
 // when the same Id was already stamped in this frame and pass.
+// At max_slots (the table is kept at most half full): asserts in debug builds.
+// In release builds returns nil and the caller records Limit.Slots: the box
+// still draws, with no fades and no remembered rect. A duplicate keeps the
+// first builder's `loc`, so the diagnostic can name both call sites.
 @(private)
 state_touch :: proc(t: ^State_Table, id: Id, frame: u64, pass: u8, loc: runtime.Source_Code_Location) -> (slot: ^Slot, duplicate: bool) {
-	// At max_slots (the table is kept at most half full): assert in debug builds
-	// ("TRELLIS: state table full; raise Limits.max_slots"). In release builds
-	// return nil and let the caller record Limit.Slots: the box still draws, with
-	// no fades and no remembered rect.
-	unimplemented()
+	i := u64(id) & t.mask
+	for _ in 0 ..< len(t.slots) {
+		s := &t.slots[i]
+		if s.id == id {
+			duplicate = s.seen_frame == frame && s.seen_pass == pass
+			s.seen_frame, s.seen_pass = frame, pass
+			if !duplicate {s.loc = loc}
+			return s, duplicate
+		}
+		if s.id == 0 {break}
+		i = (i + 1) & t.mask
+	}
+	if len(t.live) == cap(t.live) {
+		when ODIN_DEBUG {
+			panic("TRELLIS: state table full; raise Limits.max_slots")
+		}
+		return nil, false
+	}
+	t.slots[i] = {
+		id         = id,
+		seen_frame = frame,
+		seen_pass  = pass,
+		loc        = loc,
+		live_at    = u32(len(t.live)),
+	}
+	append(&t.live, Slot_Index(i + 1))
+	return &t.slots[i], false
 }
 
 @(private)
 state_find :: proc(t: ^State_Table, id: Id) -> ^Slot {
-	unimplemented()
+	if id == 0 {return nil}
+	i := u64(id) & t.mask
+	for _ in 0 ..< len(t.slots) {
+		s := &t.slots[i]
+		if s.id == id {return s}
+		if s.id == 0 {return nil}
+		i = (i + 1) & t.mask
+	}
+	return nil
 }
 
 // Removes every live slot the final pass of `frame` did not stamp: those with
@@ -96,5 +163,39 @@ state_find :: proc(t: ^State_Table, id: Id) -> ^Slot {
 // Running it twice for the same frame removes nothing the second time.
 @(private)
 state_evict :: proc(t: ^State_Table, frame: u64, final_pass: int) {
-	unimplemented()
+	for k := 0; k < len(t.live); {
+		i := u64(t.live[k] - 1)
+		s := &t.slots[i]
+		if s.seen_frame == frame && int(s.seen_pass) >= final_pass {
+			k += 1
+			continue
+		}
+		// Removal moves the last live entry into position k, so k is read again.
+		state_remove(t, i)
+	}
+}
+
+@(private = "file")
+state_remove :: proc(t: ^State_Table, i: u64) {
+	at := t.slots[i].live_at
+	last := t.live[len(t.live) - 1]
+	t.live[at] = last
+	t.slots[u64(last) - 1].live_at = at
+	pop(&t.live)
+
+	// Backward shift: an entry after the hole moves into it when its home is
+	// not between the hole and the entry, so every probe chain stays unbroken.
+	hole := i
+	j := (i + 1) & t.mask
+	for _ in 0 ..< len(t.slots) {
+		if t.slots[j].id == 0 {break}
+		home := u64(t.slots[j].id) & t.mask
+		if (j - home) & t.mask >= (j - hole) & t.mask {
+			t.slots[hole] = t.slots[j]
+			t.live[t.slots[hole].live_at] = Slot_Index(hole + 1)
+			hole = j
+		}
+		j = (j + 1) & t.mask
+	}
+	t.slots[hole] = {}
 }
