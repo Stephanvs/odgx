@@ -350,7 +350,10 @@ input_message :: proc(p: ^Platform, w: Window, hwnd: win32.HWND, msg: win32.UINT
 
 	case win32.WM_KEYUP, win32.WM_SYSKEYUP:
 		if wparam == win32.VK_PROCESSKEY {return 0, false}
-		if key := key_from_message(wparam, lparam); key != .None {
+		// ui.Key names no modifier, but the UI keeps the modifiers of the last
+		// event it saw, so a modifier's release arrives as a release of key None.
+		modifier := wparam == win32.VK_SHIFT || wparam == win32.VK_CONTROL || wparam == win32.VK_MENU || wparam == win32.VK_LWIN || wparam == win32.VK_RWIN
+		if key := key_from_message(wparam, lparam); key != .None || modifier {
 			emit_input(b, w, ui.Key_Event{key = key, mods = key_mods(), time_ns = _now_ns_impl()})
 		}
 		return 0, msg == win32.WM_KEYUP

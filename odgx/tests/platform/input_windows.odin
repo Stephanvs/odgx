@@ -255,6 +255,7 @@ focus_resize_and_close_arrive_in_order :: proc(t: ^testing.T) {
 	expect_events(t, pump_events(&f), {
 		ui.Window_Event{kind = .Focus_Gained},
 		ui.Window_Event{kind = .Resized},
+		ui.Key_Event{},
 		ui.Window_Event{kind = .Focus_Lost},
 		ui.Window_Event{kind = .Close_Requested},
 	})

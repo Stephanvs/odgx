@@ -611,6 +611,8 @@ window_proc :: proc "system" (hwnd: win32.HWND, msg: win32.UINT, wparam: win32.W
 		emit(b, w, .Focus_Gained)
 	case win32.WM_KILLFOCUS:
 		state.info.active = false
+		// The releases of keys held now go to the window that gains focus.
+		emit_input(b, w, ui.Key_Event{mods = {}, time_ns = _now_ns_impl()})
 		emit(b, w, .Focus_Lost)
 	case win32.WM_ERASEBKGND:
 		// The swap chain covers the client area; erasing would flash the class brush.
