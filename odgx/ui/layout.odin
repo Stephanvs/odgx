@@ -397,7 +397,7 @@ collect :: proc(cx: ^Context, f: ^Frame) {
 		if b.senses == {} {continue}
 		room := b.scroll_room
 		if .Scroll in b.senses && b.flags & {.Scroll_X, .Scroll_Y} == {} {room = ~Scroll_Room{}}
-		append(&r.hitboxes, Hitbox{id = b.id, box = i, rect = draw.rect_intersect(b.rect, b.clip), senses = b.senses, room = room, layer = b.layer, overlay = f.boxes[f.layer_roots[b.layer]].id if b.layer > 0 else 0})
+		append(&r.hitboxes, Hitbox{id = b.id, box = i, rect = draw.rect_intersect(b.rect, b.clip), senses = b.senses, room = room, layer = b.layer, overlay = f.boxes[f.layer_roots[b.layer]].id if b.layer > 0 else 0, disabled = .Disabled in b.flags})
 		if .Focus in b.senses {
 			scope: Id
 			for p := i; p != 0; p = f.boxes[p].parent {

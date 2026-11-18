@@ -186,6 +186,9 @@ Hitbox :: struct {
 	room:    Scroll_Room, // for a box with Scroll: where a scroll can still go
 	layer:   u8,
 	overlay: Id, // the overlay root this box belongs to; 0 = base layer
+	// A disabled control takes a press and clicks nothing: no box under it is
+	// pressed. Hover still reaches it, and the boxes under it, as before.
+	disabled: bool,
 }
 
 Focus_Stop :: struct {
@@ -765,6 +768,7 @@ press :: proc(s: ^Routing_Snapshot, ix: ^Interaction, r: ^Routed, e: Pointer_Eve
 	senses: Senses
 	u := under(s, e.pos)
 	for h in under_next(&u) {
+		if h.disabled {break}
 		if h.senses & {.Click, .Drag} != {} {
 			target, senses = h.id, h.senses
 			break
