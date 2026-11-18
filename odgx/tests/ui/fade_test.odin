@@ -1,0 +1,67 @@
+package ui_test
+
+import "core:testing"
+import "trellis:draw"
+import "trellis:ui"
+import "trellis:uitest"
+
+Fade_App :: struct {
+	shown: bool,
+}
+
+fade_build :: proc(cx: ^ui.Context, s: ^Fade_App) {
+	if s.shown {ui.button(cx, "Fade", kind = .Filled)}
+}
+
+// The first Rect instance is the button's fill.
+fill_of :: proc(r: ui.Frame_Result) -> draw.Color {
+	for inst in r.draw.instances {
+		if inst.kind == .Rect {return inst.color}
+	}
+	return {}
+}
+
+@(test)
+a_hover_fades_in_over_real_time_and_stops_asking_for_frames_when_it_ends :: proc(t: ^testing.T) {
+	h: uitest.Harness
+	uitest.init(&h, {size = {200, 100}}) // 60 ms half-life, 60 frames a second
+	defer uitest.destroy(&h)
+	s := Fade_App{shown = true}
+	r := uitest.run(&h, &s, fade_build)
+	testing.expect_value(t, fill_of(r), draw.Color{0x2e, 0x34, 0x3e, 0xff}) // element_background
+	testing.expect(t, !r.next.asap)
+	button, _ := uitest.find(&h, {role = .Button, name = "Fade"})
+
+	// One frame of 16.67 ms moves the look 1 - 2^(-16.67 / 60) = 17.5% of the way.
+	uitest.pointer_move(&h, center(button))
+	r = uitest.run(&h, &s, fade_build)
+	testing.expect_value(t, fill_of(r), draw.Color{0x2f, 0x35, 0x3f, 0xff})
+	testing.expect(t, r.next.asap, "a running fade asks for the next frame")
+
+	// 0.825^24 < 0.01, where the fade snaps to its end.
+	frames := 1
+	for r.next.asap && frames < 100 {
+		r = uitest.run(&h, &s, fade_build)
+		frames += 1
+	}
+	testing.expect_value(t, frames, 24)
+	testing.expect_value(t, fill_of(r), draw.Color{0x36, 0x3c, 0x46, 0xff}) // element_hover
+	idle := uitest.run(&h, &s, fade_build)
+	testing.expect(t, !idle.next.asap && !idle.present, "a finished fade asks for nothing")
+}
+
+@(test)
+a_box_that_appears_under_the_pointer_starts_with_its_hover_look :: proc(t: ^testing.T) {
+	h: uitest.Harness
+	uitest.init(&h, {size = {200, 100}})
+	defer uitest.destroy(&h)
+	s: Fade_App
+	uitest.run(&h, &s, fade_build)
+	uitest.pointer_move(&h, {10, 10})
+	uitest.run(&h, &s, fade_build)
+
+	s.shown = true
+	r := uitest.run(&h, &s, fade_build)
+	testing.expect_value(t, fill_of(r), draw.Color{0x36, 0x3c, 0x46, 0xff})
+	testing.expect(t, !r.next.asap, "a new box never asks for frames")
+}
