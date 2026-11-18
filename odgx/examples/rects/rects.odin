@@ -13,6 +13,8 @@
 // --trace-startup prints how long each part of startup took, from the moment
 // the OS created the process to the return of the first present, and exits
 // without showing the window.
+//
+// With TRELLIS_HIDDEN=1 the window is never shown, as a host's windows are not.
 package rects
 
 import "core:fmt"
@@ -131,7 +133,8 @@ run :: proc(options: Options) -> string {
 	// The device is created while the window opens: the driver takes far longer.
 	creation := gpu.device_create_start({adapter = options.adapter})
 	p: platform.Platform
-	platform_err := platform.init(&p, {app_name = "rects"})
+	hidden, _ := os.lookup_env("TRELLIS_HIDDEN", context.temp_allocator)
+	platform_err := platform.init(&p, {app_name = "rects", hidden = hidden != "" && hidden != "0"})
 	defer if platform_err == .None {platform.destroy(&p)}
 	startup_lap(&trace, .Platform_Init)
 	window: platform.Window

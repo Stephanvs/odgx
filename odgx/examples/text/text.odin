@@ -11,6 +11,8 @@
 // --scale draws at that scale whatever the monitor's is. --capture renders
 // offscreen, with no window, writes the PNG, and exits; it uses the software
 // adapter unless --adapter says otherwise, and scale 1 unless --scale does.
+//
+// With TRELLIS_HIDDEN=1 the window is never shown, as a host's windows are not.
 package specimen
 
 import "core:fmt"
@@ -168,7 +170,8 @@ run_window :: proc(options: Options) -> string {
 	defer draw.list_destroy(&list)
 
 	p: platform.Platform
-	if err := platform.init(&p, {app_name = "text"}); err != .None {return fmt.tprint("platform.init:", err)}
+	hidden, _ := os.lookup_env("TRELLIS_HIDDEN", context.temp_allocator)
+	if err := platform.init(&p, {app_name = "text", hidden = hidden != "" && hidden != "0"}); err != .None {return fmt.tprint("platform.init:", err)}
 	defer platform.destroy(&p)
 	window, window_err := platform.window_open(&p, {title = "Trellis text", size = SPECIMEN_SIZE, chrome = .System})
 	if window_err != .None {return fmt.tprint("platform.window_open:", window_err)}
