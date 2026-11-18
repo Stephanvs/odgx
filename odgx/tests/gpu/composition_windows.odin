@@ -109,6 +109,12 @@ a_window_surface_is_composed :: proc(t: ^testing.T) {
 	defer delete(img.pixels)
 	testing.expect_value(t, [2]int{img.width, img.height}, [2]int{96, 64})
 	testing.expect_value(t, [4]u8{img.pixels[0], img.pixels[1], img.pixels[2], img.pixels[3]}, [4]u8{0x35, 0x74, 0xF0, 0xFF})
+
+	// A host recovering from a lost device recreates its surfaces on the same windows.
+	gpu.surface_destroy(d, s)
+	again, again_err := gpu.surface_create(d, gpu.Hwnd_Target{rawptr(hwnd)}, size)
+	if !testing.expect_value(t, again_err, gpu.Error.None) {return}
+	testing.expect_value(t, gpu.surface_presentation(d, again), gpu.Presentation.Composition)
 }
 
 // Grows a shown window in steps, then shrinks it. After each step the surface
