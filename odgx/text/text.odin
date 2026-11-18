@@ -189,8 +189,8 @@ Glyph_Status :: enum u8 {
 	// every page of its atlas is in use by this frame and no frame has drawn all
 	// of that atlas's glyphs since it was last empty. Then one frame's text most
 	// likely needs more than the whole atlas or its table, and a window does not
-	// spin on it; the frame trace names the limit to raise. The next frame that
-	// runs still evicts, so text that fits is drawn again whatever came before.
+	// spin on it. Nothing reports the glyph. The next frame that runs still
+	// evicts, so text that fits is drawn again whatever came before.
 	Failed,
 }
 

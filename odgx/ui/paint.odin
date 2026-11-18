@@ -173,8 +173,8 @@ Edit_Decoration :: struct {
 //           radius, and Border_* flags from style.sides
 //   label   text glyphs: text.glyph_key_for at the physical size and pen x, then
 //           text.glyph; Deferred sets f.deferred_glyphs (the frame asks for
-//           another, and the text completes there), Failed skips the glyph for
-//           good and is reported in the trace. Truncate with "…" when the run
+//           another, and the text completes there), Failed skips the glyph, asks
+//           for no frame, and reports nothing. Truncate with "…" when the run
 //           overflows and wrap is off; one line per Frame.lines entry when wrapped.
 //   opacity an opening overlay's Slot.open_t scales the alpha of everything it
 //           and its subtree emit, by draw.fade: this frame's instances here,

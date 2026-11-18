@@ -497,9 +497,11 @@ any_event_queued :: proc(h: ^Host) -> bool {
 	return false
 }
 
-// The longest burst one tick runs for a window. Each frame of a burst consumes
-// at least one event, so a burst ends sooner unless events keep arriving
-// (clipboard answers). What is left stays queued, and the next tick runs it.
+// The longest burst one tick runs for a window. A frame of a burst takes at
+// least one event, except the one frame that runs a chord's timeout action and
+// leaves the batch to the next. So a burst ends sooner unless events keep
+// arriving (clipboard answers). What is left stays queued, and the next tick
+// runs it.
 MAX_BURST_FRAMES :: 1024
 
 // Runs the window's frame if it is due, then the rest of its burst.
