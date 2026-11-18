@@ -1,5 +1,8 @@
 package ui
 
+import "trellis:draw"
+import "trellis:text"
+
 // Layout: Clay-style sizing (Fit, Fixed, Grow, Percent, each with min and max)
 // on two axes, solved width first, so wrapped text knows its width before it
 // reports its height. (RAD measures TextContent on Y with the X dimension; that
@@ -39,7 +42,324 @@ package ui
 // the next pass's or frame's signals read them.
 @(private)
 layout :: proc(cx: ^Context, f: ^Frame) {
-	unimplemented()
+	order := paint_order(f)
+	size := make([][2]f32, len(f.boxes), f.allocator)
+	window := cx.input.size
+
+	#reverse for i in order {measure(cx, f, size, i, 0)}
+	for i in order {distribute(f, size, i, 0, window)}
+	for i in order {
+		if b := &f.boxes[i]; b.role == .Label && b.style.wrap && b.run != nil {
+			first := len(f.lines)
+			text.wrap(b.run, text_px(cx, b), size[i].x - pad_sum(&b.style, 0), &f.lines)
+			b.lines = {u32(first), u32(len(f.lines))}
+		}
+	}
+	#reverse for i in order {measure(cx, f, size, i, 1)}
+	for i in order {distribute(f, size, i, 1, window)}
+	for i in order {place(f, size, i, window)}
+
+	for i in order {
+		b := &f.boxes[i]
+		assumed := b.assumed
+		if assumed != {} && (abs(assumed.x - size[i].x) > 0.5 || abs(assumed.y - size[i].y) > 0.5) {f.size_mismatch = true}
+		if b.slot != nil {
+			b.slot.rect = b.rect
+			b.slot.content = b.content
+		}
+	}
+}
+
+// Every box of the frame in paint order: layer by layer, and in pre-order
+// within a layer. Boxes are appended in the order they open, which is pre-order
+// for each layer's tree, so a stable sort by layer is all it takes.
+@(private)
+paint_order :: proc(f: ^Frame) -> []Box_Index {
+	starts: [MAX_LAYERS + 1]int
+	for b in f.boxes[1:] {starts[b.layer + 1] += 1}
+	for l in 1 ..= MAX_LAYERS {starts[l] += starts[l - 1]}
+	order := make([]Box_Index, len(f.boxes) - 1, f.allocator)
+	for b, i in f.boxes[1:] {
+		order[starts[b.layer]] = Box_Index(i + 1)
+		starts[b.layer] += 1
+	}
+	return order
+}
+
+// Bottom-up on one axis: the box's own size from its content (a label's text,
+// or its children, gaps, and padding), its Size, and its limits.
+@(private = "file")
+measure :: proc(cx: ^Context, f: ^Frame, size: [][2]f32, i: Box_Index, axis: int) {
+	b := &f.boxes[i]
+	content: f32
+	#partial switch b.role {
+	case .Label:
+		if axis == 0 {
+			b.run = text.shape_cached(cx.desc.text_system, b.label, b.style.font)
+			if b.run != nil {content = text.measure(b.run, text_px(cx, b)).x}
+		} else {
+			lines := max(int(b.lines[1] - b.lines[0]), 1)
+			content = f32(lines) * text.line_metrics(cx.desc.text_system, b.style.font, text_px(cx, b)).line_height
+		}
+	case .Icon:
+		content = text_px(cx, b)
+	case:
+		main := axis == main_axis(&b.style)
+		count := 0
+		for c := b.first; c != 0; c = f.boxes[c].next {
+			if f.boxes[c].float != nil {continue}
+			content = content + size[c][axis] if main else max(content, size[c][axis])
+			count += 1
+		}
+		if main && count > 1 {content += b.style.gap * f32(count - 1)}
+	}
+	content += pad_sum(&b.style, axis)
+	b.content[axis] = content
+	s := axis_size(&b.style, axis)
+	switch s.kind {
+	case .Fit, .Grow:
+		size[i][axis] = clamp_size(content, s)
+	case .Fixed:
+		size[i][axis] = clamp_size(s.value, s)
+	case .Percent:
+		size[i][axis] = clamp_size(0, s)
+	}
+}
+
+// Top-down on one axis: box `i` hands its content box to its children. Along
+// its main axis Percent children take their share first, Grow children split
+// what is left by weight, and on overflow Fit and Grow children shrink toward
+// their minimum, widest first. Across it, Grow and Percent fill or share the
+// content box, Align.Stretch stretches Fit children, and a Fit child wider than
+// the content box shrinks to it.
+@(private = "file")
+distribute :: proc(f: ^Frame, size: [][2]f32, i: Box_Index, axis: int, window: Logical) {
+	b := &f.boxes[i]
+	if b.float != nil || b.parent == 0 {float_size(b, size, i, axis, window)}
+	if b.first == 0 {return}
+	inner := size[i][axis] - pad_sum(&b.style, axis)
+
+	if axis != main_axis(&b.style) {
+		for c := b.first; c != 0; c = f.boxes[c].next {
+			child := &f.boxes[c]
+			if child.float != nil {continue}
+			s := axis_size(&child.style, axis)
+			switch s.kind {
+			case .Percent:
+				size[c][axis] = clamp_size(s.value * inner, s)
+			case .Grow:
+				size[c][axis] = clamp_size(inner, s)
+			case .Fit:
+				v := inner if b.style.align == .Stretch else min(size[c][axis], inner)
+				size[c][axis] = clamp_size(v, s)
+			case .Fixed:
+			}
+		}
+		return
+	}
+
+	used: f32
+	count := 0
+	for c := b.first; c != 0; c = f.boxes[c].next {
+		child := &f.boxes[c]
+		if child.float != nil {continue}
+		if s := axis_size(&child.style, axis); s.kind == .Percent {size[c][axis] = clamp_size(s.value * inner, s)}
+		used += size[c][axis]
+		count += 1
+	}
+	if count > 1 {used += b.style.gap * f32(count - 1)}
+	free := inner - used
+
+	// Each round either places all of `free` or pins at least one child at its
+	// limit, so a round per child is enough.
+	for _ in 0 ..= count {
+		if abs(free) < 0.001 {break}
+		if free > 0 {
+			weight: f32
+			for c := b.first; c != 0; c = f.boxes[c].next {
+				if s := axis_size(&f.boxes[c].style, axis); can_grow(&f.boxes[c], s, size[c][axis]) {weight += s.value}
+			}
+			if weight <= 0 {break}
+			share := free
+			for c := b.first; c != 0; c = f.boxes[c].next {
+				s := axis_size(&f.boxes[c].style, axis)
+				if !can_grow(&f.boxes[c], s, size[c][axis]) {continue}
+				grown := clamp_size(size[c][axis] + share * s.value / weight, s)
+				free -= grown - size[c][axis]
+				size[c][axis] = grown
+			}
+		} else {
+			widest, second: f32 = 0, 0
+			ties := 0
+			for c := b.first; c != 0; c = f.boxes[c].next {
+				if !can_shrink(&f.boxes[c], axis, size[c][axis]) {continue}
+				switch v := size[c][axis]; {
+				case v > widest:
+					widest, second, ties = v, widest, 1
+				case v == widest:
+					ties += 1
+				case v > second:
+					second = v
+				}
+			}
+			if ties == 0 {break}
+			step := min(-free / f32(ties), widest - second)
+			for c := b.first; c != 0; c = f.boxes[c].next {
+				if size[c][axis] != widest || !can_shrink(&f.boxes[c], axis, widest) {continue}
+				shrunk := max(widest - step, axis_size(&f.boxes[c].style, axis).min)
+				free += widest - shrunk
+				size[c][axis] = shrunk
+			}
+		}
+	}
+}
+
+// A root or a floating box has no parent to share space with: Grow and Percent
+// are taken of the window, and Float_Fill_Window is the window.
+@(private = "file")
+float_size :: proc(b: ^Box, size: [][2]f32, i: Box_Index, axis: int, window: Logical) {
+	if _, fill := b.float.(Float_Fill_Window); fill {
+		size[i][axis] = window[axis]
+		return
+	}
+	s := axis_size(&b.style, axis)
+	#partial switch s.kind {
+	case .Grow:
+		size[i][axis] = clamp_size(window[axis], s)
+	case .Percent:
+		size[i][axis] = clamp_size(s.value * window[axis], s)
+	}
+}
+
+@(private = "file")
+can_grow :: proc(b: ^Box, s: Size, v: f32) -> bool {
+	return b.float == nil && s.kind == .Grow && s.value > 0 && (s.max <= 0 || v < s.max)
+}
+
+@(private = "file")
+can_shrink :: proc(b: ^Box, axis: int, v: f32) -> bool {
+	s := axis_size(&b.style, axis)
+	return b.float == nil && (s.kind == .Fit || s.kind == .Grow) && v > s.min
+}
+
+// Top-down: the children of box `i` flow along its main axis from its padded,
+// scrolled origin, spread by `justify` and placed across by `align`. Also sets
+// each child's clip from the clip it inherits.
+@(private = "file")
+place :: proc(f: ^Frame, size: [][2]f32, i: Box_Index, window: Logical) {
+	b := &f.boxes[i]
+	if b.parent == 0 {
+		b.rect = {{}, Logical(size[i])}
+		b.clip = {{}, window}
+	} else if b.float != nil {
+		b.rect = float_rect(f, b, Logical(size[i]), window)
+		b.clip = {{}, window}
+	}
+	child_clip := draw.rect_intersect(b.clip, b.rect) if b.style.clip else b.clip
+	if b.first == 0 {return}
+
+	main := main_axis(&b.style)
+	cross := 1 - main
+	inner := size[i] - {pad_sum(&b.style, 0), pad_sum(&b.style, 1)}
+	origin := cast([2]f32)(b.rect.min - b.scroll) + {b.style.pad[3], b.style.pad[0]}
+
+	used: f32
+	count := 0
+	for c := b.first; c != 0; c = f.boxes[c].next {
+		if f.boxes[c].float != nil {continue}
+		used += size[c][main]
+		count += 1
+	}
+	if count > 1 {used += b.style.gap * f32(count - 1)}
+	free := inner[main] - used
+	gap := b.style.gap
+	cursor := origin[main]
+	switch b.style.justify {
+	case .Start:
+	case .Center:
+		cursor += free / 2
+	case .End:
+		cursor += free
+	case .Space_Between:
+		if count > 1 && free > 0 {gap += free / f32(count - 1)}
+	}
+
+	for c := b.first; c != 0; c = f.boxes[c].next {
+		child := &f.boxes[c]
+		child.clip = child_clip
+		if child.float != nil {continue}
+		pos: [2]f32
+		pos[main] = cursor
+		pos[cross] = origin[cross]
+		switch b.style.align {
+		case .Start, .Stretch:
+		case .Center:
+			pos[cross] += (inner[cross] - size[c][cross]) / 2
+		case .End:
+			pos[cross] += inner[cross] - size[c][cross]
+		}
+		child.rect = {Logical(pos), Logical(pos + size[c])}
+		cursor += size[c][main] + gap
+	}
+}
+
+// Where a floating box goes, flipped to the other side of its anchor point or
+// clamped so that it stays inside the window.
+@(private = "file")
+float_rect :: proc(f: ^Frame, b: ^Box, size: Logical, window: Logical) -> Rect {
+	at: Logical
+	switch v in b.float {
+	case Float_At_Point:
+		at = v.point
+		for axis in 0 ..< 2 {
+			if at[axis] + size[axis] > window[axis] {at[axis] = v.point[axis] - size[axis]}
+		}
+	case Float_Below:
+		for &other in f.boxes[1:] {
+			if other.id == v.anchor {
+				at = {other.rect.min.x, other.rect.max.y}
+				if at.y + size.y > window.y {at.y = other.rect.min.y - size.y}
+				break
+			}
+		}
+	case Float_Window_Top_Center:
+		at = {(window.x - size.x) / 2, (window.y - size.y) / 5}
+	case Float_Fill_Window:
+	}
+	for axis in 0 ..< 2 {at[axis] = clamp(at[axis], 0, max(window[axis] - size[axis], 0))}
+	return {at, at + size}
+}
+
+// The text size of a label or an icon in logical px, with the theme's default
+// for a zero style.text_size.
+@(private)
+text_px :: proc(cx: ^Context, b: ^Box) -> f32 {
+	if b.style.text_size > 0 {return b.style.text_size}
+	return cx.desc.theme.metrics.icon_size if b.role == .Icon else cx.desc.theme.metrics.text_base
+}
+
+@(private = "file")
+axis_size :: proc(s: ^Style, axis: int) -> Size {
+	return s.w if axis == 0 else s.h
+}
+
+@(private = "file")
+main_axis :: proc(s: ^Style) -> int {
+	return 0 if s.dir == .Row else 1
+}
+
+// Edges are top, right, bottom, left.
+@(private)
+pad_sum :: proc(s: ^Style, axis: int) -> f32 {
+	return s.pad[3] + s.pad[1] if axis == 0 else s.pad[0] + s.pad[2]
+}
+
+// The minimum wins over the maximum when they disagree.
+@(private = "file")
+clamp_size :: proc(v: f32, s: Size) -> f32 {
+	r := v
+	if s.max > 0 {r = min(r, s.max)}
+	return max(r, s.min, 0)
 }
 
 // Fills f.routing, the Routing_Snapshot the next frame's input is routed
@@ -51,7 +371,36 @@ layout :: proc(cx: ^Context, f: ^Frame) {
 // senses and the interactive boxes on top of them. A title bar with more than
 // MAX_HIT_REGIONS such boxes is a programmer error (assert): dropping one
 // would turn a button into a place that drags the window.
+//
+// Window_Out.regions arrive with the title bar; until then every point of the
+// window is Client.
 @(private)
 collect :: proc(cx: ^Context, f: ^Frame) {
-	unimplemented()
+	r := &f.routing
+	node_of := make([]u32, len(f.boxes), f.allocator)
+	for i in paint_order(f) {
+		b := &f.boxes[i]
+		parent_node := node_of[b.parent]
+		if .Dispatch in b.flags {
+			node_of[i] = u32(len(r.dispatch))
+			append(&r.dispatch, Dispatch_Node{id = b.id, box = i, parent = parent_node, key_context = b.key_context})
+		} else {
+			node_of[i] = parent_node
+		}
+		if b.senses == {} {continue}
+		room := b.scroll_room
+		if .Scroll in b.senses && b.flags & {.Scroll_X, .Scroll_Y} == {} {room = ~Scroll_Room{}}
+		append(&r.hitboxes, Hitbox{id = b.id, box = i, rect = draw.rect_intersect(b.rect, b.clip), senses = b.senses, room = room, layer = b.layer, overlay = f.boxes[f.layer_roots[b.layer]].id if b.layer > 0 else 0})
+		if .Focus in b.senses {
+			scope: Id
+			for p := b.parent; p != 0; p = f.boxes[p].parent {
+				if .Focus_Scope in f.boxes[p].flags {
+					scope = f.boxes[p].id
+					break
+				}
+			}
+			append(&r.focus_order, Focus_Stop{id = b.id, box = i, scope = scope})
+		}
+	}
+	cx.out.region_count = 0
 }
