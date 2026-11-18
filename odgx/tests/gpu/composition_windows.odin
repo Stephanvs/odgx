@@ -2,6 +2,7 @@ package gpu_test
 
 import win32 "core:sys/windows"
 import "core:testing"
+import "core:time"
 import "trellis:draw"
 import "trellis:gpu"
 
@@ -45,6 +46,35 @@ edged_frame :: proc(list: ^draw.List, size: [2]i32) {
 	w, h := f32(size.x), f32(size.y)
 	draw.push(list, draw.rect_instance({{w - EDGE_WIDTH, 0}, {w, h}}, draw.hex(EDGE)))
 	draw.push(list, draw.rect_instance({{0, h - EDGE_WIDTH}, {w, h}}, draw.hex(EDGE)))
+}
+
+// A pixel of the window that the compositor must show in a color: RGBA hex,
+// as FILL and EDGE are written.
+Probe :: struct {
+	at:   [2]i32,
+	want: u32,
+}
+
+// How long the compositor may take to show a present or a resize. It shows each
+// at one of its own passes, and on a busy machine that pass can come many
+// display refreshes later.
+SHOW_TIMEOUT :: 2 * time.Second
+
+// Reads the window after each composition pass until every probe shows its
+// color, or SHOW_TIMEOUT passes. Returns the last read, in `allocator`, and nil
+// when PrintWindow could not read the window.
+read_when_shown :: proc(hwnd: win32.HWND, size: [2]i32, probes: []Probe, allocator := context.allocator) -> []u32 {
+	start := time.tick_now()
+	for {
+		win32.DwmFlush()
+		pixels := print_window(hwnd, size, allocator)
+		shown := pixels != nil
+		if shown {
+			for p in probes {shown &&= near(rgb_at(pixels, size, p.at.x, p.at.y), p.want)}
+		}
+		if shown || time.tick_since(start) > SHOW_TIMEOUT {return pixels}
+		delete(pixels, allocator)
+	}
 }
 
 // What the compositor shows of the window, as BGRA rows of `size`.
@@ -150,7 +180,8 @@ a_capture_of_a_window_surface_reads_its_last_presented_frame :: proc(t: ^testing
 // is resized as a host does on WM_SIZE, and before the next frame is rendered
 // the window's own pixels must show the last frame stretched: its edges at the
 // new edges, and no strip that the compositor filled in. Then the next frame
-// must show at its own size.
+// must show at its own size. Each state is read once the compositor shows it,
+// which under load can take many refreshes.
 @(test)
 a_resized_window_shows_its_last_frame_stretched_until_the_next :: proc(t: ^testing.T) {
 	size := [2]i32{160, 100}
@@ -167,31 +198,31 @@ a_resized_window_shows_its_last_frame_stretched_until_the_next :: proc(t: ^testi
 	defer draw.list_destroy(&list)
 	edged_frame(&list, size)
 	testing.expect_value(t, gpu.render(d, s, &list), gpu.Status.Ok)
-	win32.DwmFlush()
-	win32.DwmFlush()
+	first := read_when_shown(hwnd, size, {{{size.x - 2, size.y / 2}, EDGE}, {{size.x / 3, size.y / 3}, FILL}})
+	if !testing.expect(t, first != nil, "PrintWindow read the window") {return}
+	delete(first)
 
 	steps := [?][2]i32{{200, 120}, {240, 150}, {280, 170}, {320, 200}, {250, 130}}
 	for step in steps {
 		win32.SetWindowPos(hwnd, nil, 0, 0, step.x, step.y, win32.SWP_NOMOVE | win32.SWP_NOZORDER | win32.SWP_NOACTIVATE)
 		testing.expect_value(t, gpu.surface_resize(d, s, step), gpu.Status.Ok)
-		win32.DwmFlush()
-		win32.DwmFlush()
-		pixels := print_window(hwnd, step)
-		if !testing.expect(t, pixels != nil, "PrintWindow read the window") {return}
-		right := rgb_at(pixels, step, step.x - 2, step.y / 2)
-		bottom := rgb_at(pixels, step, step.x / 2, step.y - 2)
-		middle := rgb_at(pixels, step, step.x / 3, step.y / 3)
+		stretched := read_when_shown(hwnd, step, {{{step.x - 2, step.y / 2}, EDGE}, {{step.x / 2, step.y - 2}, EDGE}, {{step.x / 3, step.y / 3}, FILL}})
+		defer delete(stretched)
+		if !testing.expect(t, stretched != nil, "PrintWindow read the window") {return}
+		right := rgb_at(stretched, step, step.x - 2, step.y / 2)
+		bottom := rgb_at(stretched, step, step.x / 2, step.y - 2)
+		middle := rgb_at(stretched, step, step.x / 3, step.y / 3)
 		testing.expectf(t, near(right, EDGE), "at %v the new right edge shows %06X, not the last frame's edge %06X", step, right, EDGE >> 8)
 		testing.expectf(t, near(bottom, EDGE), "at %v the new bottom edge shows %06X, not the last frame's edge %06X", step, bottom, EDGE >> 8)
 		testing.expectf(t, near(middle, FILL), "at %v the middle shows %06X, not the last frame's fill %06X", step, middle, FILL >> 8)
 
 		edged_frame(&list, step)
 		testing.expect_value(t, gpu.render(d, s, &list), gpu.Status.Ok)
-		win32.DwmFlush()
-		win32.DwmFlush()
-		pixels = print_window(hwnd, step)
-		inside := rgb_at(pixels, step, step.x - EDGE_WIDTH - 2, step.y / 2)
-		edge := rgb_at(pixels, step, step.x - 2, step.y / 2)
+		shown := read_when_shown(hwnd, step, {{{step.x - EDGE_WIDTH - 2, step.y / 2}, FILL}, {{step.x - 2, step.y / 2}, EDGE}})
+		defer delete(shown)
+		if !testing.expect(t, shown != nil, "PrintWindow read the window") {return}
+		inside := rgb_at(shown, step, step.x - EDGE_WIDTH - 2, step.y / 2)
+		edge := rgb_at(shown, step, step.x - 2, step.y / 2)
 		testing.expectf(t, near(inside, FILL) && near(edge, EDGE), "at %v the new frame shows at its own size: %06X left of its edge, %06X on it", step, inside, edge)
 	}
 }
