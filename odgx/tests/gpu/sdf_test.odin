@@ -1,5 +1,6 @@
 package gpu_test
 
+import "core:math/rand"
 import "core:testing"
 import "trellis:draw"
 import "trellis:text"
@@ -61,6 +62,75 @@ sdf_edge_is_one_target_pixel_wide_at_every_zoom :: proc(t: ^testing.T) {
 		expect_pixel(t, p, 23, 9, {40, 40, 40, 255})
 		expect_pixel(t, p, 24, 9, {255, 255, 255, 255})
 	}
+}
+
+// The middle row of edge_field, uploaded to page 1.
+@(private = "file")
+EDGE_UV :: [4]f32{0, 1.0 / MONO_PAGE, 8.0 / MONO_PAGE, 2.0 / MONO_PAGE}
+
+// Black distance-field sprites of edge_field, each over `rect` in target
+// pixels, on a white 768 x 768 target.
+@(private = "file")
+edge_sprites_scene :: proc(rects: ..[4]f32) -> draw.List {
+	list: draw.List
+	draw.list_init(&list, len(rects))
+	draw.list_reset(&list, {768, 768}, WHITE)
+	append(&list.uploads, draw.Texture_Upload{atlas = .Mono, page = 1, rect = {0, 0, 8, 3}, pixels = edge_field[:], stride = 8})
+	for rect in rects {
+		inst := draw.sprite_instance({rect.xy, rect.zw}, EDGE_UV, 1, BLACK, .Glyph_Sdf)
+		inst.param.x = text.SDF_RANGE_TEXELS
+		draw.push(&list, inst)
+	}
+	return list
+}
+
+// Direct3D snaps a quad's corners to 1/256 pixel before it rasterizes: the
+// bottom edge at 440.5009 lands on 440.5, so the row of pixel centers there is
+// outside the sprite.
+@(test)
+renderers_agree_on_a_sprite_edge_that_direct3d_snaps :: proc(t: ^testing.T) {
+	list := edge_sprites_scene({148.96408, 438.034, 168.69928, 440.5009})
+	defer draw.list_destroy(&list)
+	for renderer in Renderer {
+		p := render(t, renderer, &list)
+		defer delete(p.img.pixels)
+		expect_pixel(t, p, 149, 440, {255, 255, 255, 255})
+		expect_pixel(t, p, 149, 439, {0, 0, 0, 255})
+	}
+	expect_renderers_agree(t, "snapped sprite edge", &list)
+}
+
+// Pixel (595, 54) samples between texels 3 and 4. Direct3D interpolates the
+// uv between the snapped corners, which moves the sample by 1/16 of a filter
+// step: enough to cross a step of the 8-bit filter weight.
+@(test)
+renderers_agree_on_a_sample_between_texels_of_a_scaled_sprite :: proc(t: ^testing.T) {
+	list := edge_sprites_scene({580.4383, 53.99654, 610.77045, 57.788055})
+	defer draw.list_destroy(&list)
+	for renderer in Renderer {
+		p := render(t, renderer, &list)
+		defer delete(p.img.pixels)
+		expect_pixel(t, p, 595, 54, {88, 88, 88, 255})
+	}
+	expect_renderers_agree(t, "sample between texels", &list)
+}
+
+// 256 sprites, one per 48 px cell, at fractional positions and uniform scales
+// from 0.75 to 5.5 target pixels per texel.
+@(test)
+renderers_agree_on_sprites_at_random_fractional_positions_and_scales :: proc(t: ^testing.T) {
+	state := rand.create(0x5DF_0007)
+	random := rand.default_random_generator(&state)
+	rects: [256][4]f32
+	for &rect, i in rects {
+		scale := rand.float32_range(0.75, 5.5, random)
+		cell := [2]f32{f32(i % 16), f32(i / 16)} * 48
+		at := cell + {rand.float32_range(0, 48 - 8 * scale, random), rand.float32_range(0, 48 - scale, random)}
+		rect = {at.x, at.y, at.x + 8 * scale, at.y + scale}
+	}
+	list := edge_sprites_scene(..rects[:])
+	defer draw.list_destroy(&list)
+	expect_renderers_agree(t, "random sprites", &list)
 }
 
 // Whether every channel of `got` is within 2 of `want`.
