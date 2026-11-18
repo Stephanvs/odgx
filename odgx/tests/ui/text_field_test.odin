@@ -228,7 +228,7 @@ the_caret_blinks_on_frame_deadlines_only_while_the_field_has_focus :: proc(t: ^t
 }
 
 @(test)
-take_focus_draws_the_field_focused_in_that_same_frame :: proc(t: ^testing.T) {
+take_focus_or_a_press_draws_the_field_focused_in_that_same_frame :: proc(t: ^testing.T) {
 	f: Instant
 	instant_init(&f, {300, 100})
 	defer uitest.destroy(&f.h)
@@ -239,6 +239,14 @@ take_focus_draws_the_field_focused_in_that_same_frame :: proc(t: ^testing.T) {
 	testing.expect_value(t, carets(&f.h), 1)
 	field, _ := uitest.find(&f.h, {role = .Text_Field})
 	testing.expect(t, field.focused)
+
+	s.take = false
+	uitest.key(&f.h, "tab") // to the button
+	uitest.run(&f.h, &s, field_build)
+	testing.expect_value(t, carets(&f.h), 0)
+	uitest.send(&f.h, ui.Pointer_Event{kind = .Down, pos = {char_x(0), FIELD_Y}})
+	uitest.run(&f.h, &s, field_build) // the press alone, with no release yet
+	testing.expect_value(t, carets(&f.h), 1)
 }
 
 @(test)

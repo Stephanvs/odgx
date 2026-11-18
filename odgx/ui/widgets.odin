@@ -291,8 +291,10 @@ text_field :: proc(
 		signal = interact(cx, {.Hover, .Click, .Drag, .Focus, .Text_Input}),
 	}
 	b.name = strings.clone(placeholder, cx.curr.allocator)
-	focused := s.focused || take_focus || s.pressed
+	// Focus moves after the frame's last pass. A request for this field made
+	// in either pass already counts, so the frame that takes focus shows it.
 	if take_focus || s.pressed {request_focus(cx, s.id, .Explicit)}
+	focused := s.focused || cx.focus_requests[.Explicit] == s.id
 	// A field that lost focus drops its composition: the input method stops
 	// composing once Ime_State is no longer active.
 	if !focused {f.compose_len, f.compose_caret = 0, 0}
