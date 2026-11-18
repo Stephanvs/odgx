@@ -62,7 +62,7 @@ Slot :: struct {
 	active_t:       f32, // press fade, 0..1
 	focus_t:        f32, // focus border fade, 0..1
 	open_t:         f32, // overlay open animation, 0..1
-	hover_since_ns: i64, // tooltip delay; 0 = not hovered
+	hover_since_ns: i64, // tooltip delay; 0 = not hovered, -1 = pressed while hovered
 	blink_epoch_ns: i64, // caret blink phase origin; reset by every edit
 	rect:           Rect, // latest laid-out rect, window space
 	content:        Logical, // latest content extent, for scroll clamping

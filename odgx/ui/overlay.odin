@@ -349,7 +349,64 @@ menu_item :: proc(cx: ^Context, label: string, shortcut := "", disabled := false
 // theme.metrics.tooltip_delay_ms. While waiting it sets a deadline instead of
 // animating, so a hovered window does not render frames until the tooltip is
 // due. A tooltip neither takes input nor blocks it, so hovering it does not
-// unhover its target. A press hides it.
+// unhover its target. A press hides it until the pointer leaves the target.
+//
+// The wait is kept in the target's slot (Slot.hover_since_ns), so `target` is
+// the Id of a box built in this frame, such as a widget's Signal.id. The
+// tooltip sits in the top layer, below and right of the pointer.
 tooltip :: proc(cx: ^Context, target: Id, text: string) {
-	unimplemented()
+	slot := state_find(&cx.state, target)
+	if slot == nil || text == "" {return}
+	r := &cx.routed
+	ix := &cx.ix
+	hovered := false
+	if ix.modality == .Pointer {
+		for id in r.hover[:r.hover_len] {
+			if id == target {hovered = true}
+		}
+	}
+	pressed := false
+	for b in Mouse_Button {
+		if r.pressed[b] != 0 || ix.held[b] != 0 {pressed = true}
+	}
+	switch {
+	case !hovered:
+		slot.hover_since_ns = 0
+	case pressed:
+		slot.hover_since_ns = TOOLTIP_PRESSED
+	case slot.hover_since_ns == 0:
+		slot.hover_since_ns = max(cx.input.time_ns, 1)
+	}
+	if slot.hover_since_ns == TOOLTIP_PRESSED || slot.hover_since_ns == 0 {return}
+	th := cx.desc.theme
+	due := slot.hover_since_ns + th.metrics.tooltip_delay_ms * 1_000_000
+	if cx.input.time_ns < due {
+		request_frame_at(cx, due)
+		return
+	}
+
+	loc := #location()
+	if !open_layer(cx, MAX_LAYERS - 1, {}, loc) {return}
+	defer close_box(cx)
+	st := Style {
+		pad       = pad_xy(8, 4),
+		bg        = th.colors.elevated_surface_background,
+		border_w  = 1,
+		radius    = th.metrics.radius_md,
+		elevation = .Raised,
+	}
+	b := open_box_with_id(cx, st, .Tooltip, {}, id_derive(target, "tooltip", {}), loc)
+	if b == nil {return}
+	b.float = Float_At_Point{ix.pointer + TOOLTIP_OFFSET}
+	label(cx, text, {text_size = th.metrics.text_sm}, loc)
+	close_box(cx)
 }
+
+// Slot.hover_since_ns of a target pressed while hovered: no tooltip until the
+// pointer leaves it.
+@(private = "file")
+TOOLTIP_PRESSED :: -1
+
+// Where a tooltip's top-left corner sits from the pointer: clear of the arrow.
+@(private = "file")
+TOOLTIP_OFFSET :: Logical{0, 20}
