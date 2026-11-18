@@ -27,6 +27,7 @@ Cmd :: enum u16 {
 	Prev_Tab,
 	Copy_Symbol_Name,
 	Reveal_In_Graph,
+	Show_Symbol_Menu,
 }
 
 CMD_TITLES := [Cmd]string {
@@ -37,6 +38,7 @@ CMD_TITLES := [Cmd]string {
 	.Prev_Tab         = "Previous Tab",
 	.Copy_Symbol_Name = "Copy Symbol Name",
 	.Reveal_In_Graph  = "Reveal in Graph",
+	.Show_Symbol_Menu = "Show Symbol Menu",
 }
 
 // The application's keymap. Later bindings win over earlier ones, so the
@@ -56,6 +58,8 @@ keymap_build :: proc(km: ^ui.Keymap) {
 	bind(km, "ctrl-tab", Cmd.Next_Tab)
 	bind(km, "ctrl-shift-tab", Cmd.Prev_Tab)
 	bind(km, "mod-c", Cmd.Copy_Symbol_Name, ui.CTX_LIST) // only while a list has focus
+	bind(km, "shift-f10", Cmd.Show_Symbol_Menu, ui.CTX_LIST) // the context menu from the keyboard
+	bind(km, "menu", Cmd.Show_Symbol_Menu, ui.CTX_LIST)
 }
 
 // ---------------------------------------------------------------------------
@@ -220,6 +224,8 @@ symbol_panel :: proc(cx: ^ui.Context, app: ^Workbench, focus_filter: bool) {
 			if ui.action(cx, Cmd.Copy_Symbol_Name) && len(app.filtered) > 0 {
 				ui.clipboard_set(cx, app.symbols[app.filtered[app.list.selected]].name)
 			}
+			show_menu := ui.action(cx, Cmd.Show_Symbol_Menu) && len(app.filtered) > 0
+			selected_rect: ui.Rect // where the selected row was laid out, for a menu opened from the keyboard
 
 			for row in app.list.visible.first ..< app.list.visible.end {
 				sym := &app.symbols[app.filtered[row]]
@@ -239,6 +245,16 @@ symbol_panel :: proc(cx: ^ui.Context, app: ^Workbench, focus_filter: bool) {
 						app.menu_symbol = sym.id
 						ui.popup_open(cx, &app.symbol_menu) // at the pointer
 					}
+					if row == app.list.selected {selected_rect = s.rect}
+				}
+			}
+
+			// From the keyboard, the menu opens under the selected row.
+			if show_menu {
+				app.menu_symbol = app.filtered[app.list.selected]
+				ui.popup_open(cx, &app.symbol_menu)
+				if open, is_open := &app.symbol_menu.(ui.Popup_Open); is_open && selected_rect != {} {
+					open.anchor = {selected_rect.min.x + 24, selected_rect.max.y}
 				}
 			}
 		}
@@ -393,6 +409,11 @@ run_command :: proc(cx: ^ui.Context, app: ^Workbench, cmd: Cmd) {
 		}
 	case .Reveal_In_Graph:
 		if len(app.filtered) > 0 {reveal_in_graph(app, app.filtered[app.list.selected])}
+	case .Show_Symbol_Menu:
+		if len(app.filtered) > 0 {
+			app.menu_symbol = app.filtered[app.list.selected]
+			ui.popup_open(cx, &app.symbol_menu) // at the pointer
+		}
 	}
 }
 
