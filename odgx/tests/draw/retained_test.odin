@@ -9,11 +9,6 @@ NODE_A :: draw.Instance{kind = .Rect, rect = {0, 0, 10, 10}, color = {1, 2, 3, 2
 NODE_B :: draw.Instance{kind = .Rect, rect = {20, 0, 30, 10}, color = {4, 5, 6, 255}}
 EDGE :: draw.Instance{kind = .Line, rect = {5, 5, 25, 5}, color = {7, 8, 9, 255}, param = {1, 0}}
 
-// What gpu.retained_sync does once a layer's dirty range is on the GPU.
-mark_synced :: proc(l: ^draw.Retained_Layer) {
-	l.dirty_lo, l.dirty_hi = 0, 0
-}
-
 @(test)
 create_gives_an_empty_clean_layer_with_a_generation_handle :: proc(t: ^testing.T) {
 	store: draw.Retained_Store
@@ -52,7 +47,7 @@ writes_widen_the_dirty_range_and_bump_the_version :: proc(t: ^testing.T) {
 	testing.expect_value(t, l.version, u64(1))
 	testing.expect_value(t, l.instances[1], NODE_B)
 
-	mark_synced(l)
+	draw.retained_mark_synced(l)
 	draw.retained_write(&store, layer, 1, {EDGE}) // overwrite
 	testing.expect_value(t, l.count, 3)
 	testing.expect_value(t, l.dirty_lo, 1)
@@ -69,6 +64,30 @@ writes_widen_the_dirty_range_and_bump_the_version :: proc(t: ^testing.T) {
 	draw.retained_write(&store, layer, 5, {}) // nothing written
 	testing.expect_value(t, l.count, 5)
 	testing.expect_value(t, l.version, u64(3))
+}
+
+@(test)
+mark_synced_cleans_the_layer_and_keeps_what_it_draws :: proc(t: ^testing.T) {
+	store: draw.Retained_Store
+	draw.retained_store_init(&store)
+	defer draw.retained_store_destroy(&store)
+	layer, _ := draw.retained_create(&store, 8)
+	l := draw.retained_layer(&store, layer)
+	draw.retained_write(&store, layer, 0, {NODE_A, NODE_B, EDGE})
+
+	draw.retained_mark_synced(l)
+	testing.expect_value(t, [2]int{l.dirty_lo, l.dirty_hi}, [2]int{0, 0})
+	testing.expect_value(t, l.count, 3)
+	testing.expect_value(t, l.version, u64(1))
+	testing.expect_value(t, l.instances[2], EDGE)
+
+	draw.retained_mark_synced(l) // a second sync with nothing written
+	testing.expect_value(t, [2]int{l.dirty_lo, l.dirty_hi}, [2]int{0, 0})
+
+	// Only what was written after the sync is dirty again.
+	draw.retained_write(&store, layer, 2, {NODE_A, NODE_A})
+	testing.expect_value(t, [2]int{l.dirty_lo, l.dirty_hi}, [2]int{2, 4})
+	testing.expect_value(t, l.version, u64(2))
 }
 
 @(test)
@@ -97,7 +116,7 @@ truncate_shrinks_the_count_and_the_dirty_range :: proc(t: ^testing.T) {
 	l := draw.retained_layer(&store, layer)
 
 	draw.retained_write(&store, layer, 0, {NODE_A, NODE_A, NODE_A, NODE_A, NODE_A})
-	mark_synced(l)
+	draw.retained_mark_synced(l)
 	draw.retained_write(&store, layer, 1, {NODE_B, NODE_B, NODE_B, NODE_B})
 	draw.retained_truncate(&store, layer, 3)
 	testing.expect_value(t, l.count, 3)
@@ -105,7 +124,7 @@ truncate_shrinks_the_count_and_the_dirty_range :: proc(t: ^testing.T) {
 	testing.expect_value(t, l.dirty_hi, 3)
 	testing.expect_value(t, l.version, u64(3))
 
-	mark_synced(l)
+	draw.retained_mark_synced(l)
 	draw.retained_write(&store, layer, 3, {EDGE})
 	draw.retained_truncate(&store, layer, 2)
 	testing.expect_value(t, l.count, 2)
@@ -202,7 +221,7 @@ mark_all_dirty_covers_every_live_layer :: proc(t: ^testing.T) {
 	full, _ := draw.retained_create(&store, 8)
 	empty, _ := draw.retained_create(&store, 8)
 	draw.retained_write(&store, full, 0, {NODE_A, NODE_B, EDGE, EDGE})
-	mark_synced(draw.retained_layer(&store, full))
+	draw.retained_mark_synced(draw.retained_layer(&store, full))
 
 	draw.retained_mark_all_dirty(&store)
 	testing.expect_value(t, draw.retained_layer(&store, full).dirty_lo, 0)

@@ -154,6 +154,13 @@ retained_layer :: proc(s: ^Retained_Store, layer: Retained) -> ^Retained_Layer {
 	return l
 }
 
+// Records that the layer's GPU copy now holds its instances [0, count): the
+// dirty range becomes empty. gpu.retained_sync calls it after uploading that
+// range. The version does not change, because what the layer draws did not.
+retained_mark_synced :: proc(layer: ^Retained_Layer) {
+	layer.dirty_lo, layer.dirty_hi = 0, 0
+}
+
 // Device loss: every live layer becomes dirty over [0, count).
 retained_mark_all_dirty :: proc(s: ^Retained_Store) {
 	for &layer in s.layers {
