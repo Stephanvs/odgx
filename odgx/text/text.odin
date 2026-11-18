@@ -53,8 +53,8 @@ Face :: struct {
 	data:         []u8, // font file bytes, embedded or memory-mapped; never written
 	index:        int, // face index within a collection (.ttc)
 	units_per_em: f32,
-	ascent:       f32, // font units
-	descent:      f32,
+	ascent:       f32, // font units, from hhea
+	descent:      f32, // font units, positive below the baseline
 	line_gap:     f32,
 	source:       string, // file name, for diagnostics
 }
@@ -77,28 +77,6 @@ Error :: enum u8 {
 	Font_Invalid,
 	Too_Many_Faces,
 	Out_Of_Memory,
-}
-
-// Loads the embedded fonts and memory-maps the OS fallback faces (CJK, symbols,
-// emoji outlines) up front. Mapping costs no reads; pages load when a glyph is
-// first shaped. Afterwards the set never changes, which is what makes sharing it
-// across threads safe without a lock. Fails only when an embedded font is corrupt.
-font_set_load_default :: proc(fs: ^Font_Set, allocator := context.allocator) -> Error {
-	// for each embedded font (#load("fonts/...")): add_face, append to its stack
-	// for each path in system_fallback_paths(ODIN_OS): virtual.map_file_from_path
-	//     ok  -> add_face, append to the Ui and Mono stacks
-	//     err -> append(&fs.missing, path)
-	unimplemented()
-}
-
-// Adds an application font in front of the fallbacks of `font`. Call before the
-// set is shared with any thread.
-font_set_add_face :: proc(fs: ^Font_Set, font: Font, data: []u8, index := 0) -> Error {
-	unimplemented()
-}
-
-font_set_destroy :: proc(fs: ^Font_Set) {
-	unimplemented()
 }
 
 // ---------------------------------------------------------------------------
