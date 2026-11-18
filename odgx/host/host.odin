@@ -98,7 +98,7 @@ Window_Slot :: struct {
 	presented:  u64, // hash of the last frame actually presented in this window
 	last_ns:    i64, // when the window's last frame started
 	pending:    Frame_Reasons, // First, Window, Wake: why the window wants a frame besides its events and its last Next_Frame
-	shown:      bool, // shown after its first presented frame
+	shown:      bool, // shown after its first presented frame, unless TRELLIS_HIDDEN is set
 	cell:       Wake_Cell,
 }
 
@@ -495,7 +495,7 @@ run_frame :: proc(h: ^Host, slot: ^Window_Slot, reasons: Frame_Reasons) {
 	}
 
 	platform.window_publish(&h.platform_layer, slot.os, r.out)
-	if presented && !slot.shown {
+	if presented && !slot.shown && !h.observe.hidden {
 		// A scripted run leaves the focus with the window the user is working in.
 		platform.window_show(&h.platform_layer, slot.os, activate = !scripted(h))
 		slot.shown = true

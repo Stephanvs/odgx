@@ -18,6 +18,8 @@ import "trellis:ui"
 //   TRELLIS_CAPTURE=<dir>  every presented frame of each window as <dir>/<window>-<frame>.png
 //   TRELLIS_SCRIPT=<file>  events the host injects, in the format of script.odin; the
 //                          window is shown without taking focus
+//   TRELLIS_HIDDEN=1       windows are never shown, but run and draw as usual: for a
+//                          script that drives them on a desktop someone is using
 //   TRELLIS_RECORD=<file>  the real input the host receives, in that same format
 
 // A script being played.
@@ -45,6 +47,7 @@ Observe :: struct {
 	finding_count: int,
 	first_present: bool, // the first present has been traced
 	clipboard:     string, // a scripted run's clipboard
+	hidden:        bool, // TRELLIS_HIDDEN: no window is ever shown
 }
 
 // Reads the environment. A script that cannot be read or parsed stops init,
@@ -54,6 +57,7 @@ observe_init :: proc(h: ^Host) -> Script_Error {
 	o := &h.observe
 	o.started_ns = platform.now_ns()
 	if value, found := os.lookup_env("TRELLIS_TRACE", context.temp_allocator); found && value != "" && value != "0" {h.trace = true}
+	if value, found := os.lookup_env("TRELLIS_HIDDEN", context.temp_allocator); found && value != "" && value != "0" {o.hidden = true}
 	if dir, found := os.lookup_env("TRELLIS_CAPTURE", context.temp_allocator); found && dir != "" {
 		o.captures_dir = strings.clone(dir)
 		h.capture_dir = o.captures_dir
@@ -230,7 +234,7 @@ queue_chord :: proc(h: ^Host, slot: ^Window_Slot, chord: string, now_ns: i64) {
 // stderr and changes nothing else.
 @(private)
 capture_window :: proc(h: ^Host, slot: ^Window_Slot, path: string) {
-	if !slot.shown {
+	if slot.presented == 0 {
 		fmt.eprintfln("trellis: capture %s: the window has not presented a frame yet", path)
 		return
 	}
