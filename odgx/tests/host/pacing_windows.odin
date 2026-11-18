@@ -2,11 +2,13 @@
 // it is on.
 package host_test
 
+import "base:runtime"
 import "core:log"
 import "core:slice"
 import "core:sync"
 import win32 "core:sys/windows"
 import "core:testing"
+import "core:thread"
 import "trellis:host"
 import "trellis:ui"
 
@@ -38,7 +40,10 @@ build_pacing :: proc(cx: ^ui.Context, app: ^Pacing_App) {
 // The refresh period of the display the window titled `title` is on, from the
 // display's current mode; 0 when it cannot be read.
 display_period_ns :: proc(title: win32.wstring) -> i64 {
-	monitor := win32.MonitorFromWindow(win32.FindWindowW(nil, title), .MONITOR_DEFAULTTONEAREST)
+	return monitor_period_ns(win32.MonitorFromWindow(win32.FindWindowW(nil, title), .MONITOR_DEFAULTTONEAREST))
+}
+
+monitor_period_ns :: proc(monitor: win32.HMONITOR) -> i64 {
 	info := win32.MONITORINFOEXW {
 		cbSize = size_of(win32.MONITORINFOEXW),
 	}
@@ -48,6 +53,28 @@ display_period_ns :: proc(title: win32.wstring) -> i64 {
 	if !win32.GetMonitorInfoW(monitor, (^win32.MONITORINFO)(&info)) {return 0}
 	if !win32.EnumDisplaySettingsW(win32.LPCWSTR(&info.szDevice[0]), win32.ENUM_CURRENT_SETTINGS, &mode) || mode.dmDisplayFrequency <= 1 {return 0}
 	return 1_000_000_000 / i64(mode.dmDisplayFrequency)
+}
+
+// The work area of the display with the longest refresh period.
+slowest_display :: proc() -> win32.RECT {
+	Slowest :: struct {
+		area:      win32.RECT,
+		period_ns: i64,
+	}
+	slowest: Slowest
+	consider :: proc "system" (monitor: win32.HMONITOR, _: win32.HDC, _: win32.LPRECT, data: win32.LPARAM) -> win32.BOOL {
+		context = runtime.default_context()
+		slowest := (^Slowest)(rawptr(uintptr(data)))
+		info := win32.MONITORINFO {
+			cbSize = size_of(win32.MONITORINFO),
+		}
+		if period := monitor_period_ns(monitor); period > slowest.period_ns && win32.GetMonitorInfoW(monitor, &info) {
+			slowest^ = {info.rcWork, period}
+		}
+		return true
+	}
+	win32.EnumDisplayMonitors(nil, nil, consider, win32.LPARAM(uintptr(&slowest)))
+	return slowest.area
 }
 
 @(test)
@@ -82,7 +109,7 @@ an_animating_window_runs_one_frame_per_refresh_of_its_display :: proc(t: ^testin
 }
 
 PACED_TITLE :: "trellis host paced"
-TIMER_TITLE :: "trellis host timer"
+RUNG_TITLE :: "trellis host rung"
 
 // Frame start times kept; frames past this are counted only.
 PACED_CAPACITY :: 1024
@@ -101,26 +128,48 @@ build_paced :: proc(cx: ^ui.Context, app: ^Paced_App) {
 	ui.request_frame(cx)
 }
 
-// Asks for a frame 100 us after each of its frames, so the loop wakes about
-// once a millisecond, several times per refresh of a 240 Hz display.
-build_timer :: proc(cx: ^ui.Context, frames: ^int) {
-	ui.label(cx, "timer")
-	if ui.settling(cx) {return}
-	frames^ += 1
-	ui.request_frame_at(cx, ui.now_ns(cx) + 100_000)
+// Counts the frames that the ringer's wakes run.
+build_rung :: proc(cx: ^ui.Context, frames: ^int) {
+	ui.label(cx, "rung")
+	if !ui.settling(cx) {frames^ += 1}
 }
+
+// Rings a waker about once a millisecond until stopped. A sleep or a pump
+// timeout of 1 ms can last as long as the system timer's 15.6 ms period, so a
+// high-resolution waitable timer keeps the rate, without spinning.
+Ringer :: struct {
+	waker: ui.Waker,
+	stop:  bool, // atomic
+}
+
+run_ringer :: proc(r: ^Ringer) {
+	timer := win32.CreateWaitableTimerExW(nil, nil, win32.CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, win32.TIMER_ALL_ACCESS)
+	if timer == nil {return}
+	defer win32.CloseHandle(timer)
+	due := win32.LARGE_INTEGER(-10_000) // 1 ms from now, in 100 ns units
+	if !win32.SetWaitableTimerEx(timer, &due, 1, nil, nil, nil, 0) {return}
+	for !sync.atomic_load(&r.stop) {
+		win32.WaitForSingleObject(timer, win32.INFINITE)
+		ui.wake(r.waker)
+	}
+}
+
+// The frames before the animation settles: the first, the one for the window
+// events a new window gets, and up to two for the move to the slowest display.
+PACED_SKIPPED :: 4
 
 Paced_Run :: struct {
-	frames:       int, // the animating window's frames after the two every new window runs
-	shortest_ns:  i64, // between two of those frames
+	frames:       int, // the animating window's frames
+	shortest_ns:  i64, // between two frames after the first PACED_SKIPPED
 	period_ns:    i64, // of the animating window's display
-	timer_frames: int,
+	rung_frames:  int, // of the window whose waker the ringer rings
 }
 
-// Runs the animating window for the same 500 ms script, alone or beside the
-// timer window.
-paced_run :: proc(t: ^testing.T, beside_timer: bool) -> (run: Paced_Run, ok: bool) {
-	if !script_env(t, "paced-beside" if beside_timer else "paced-alone", "wait 500\nquit\n") {return}
+// Runs the animating window on the display with the longest refresh period for
+// the same 500 ms script, alone or beside a window whose waker rings every
+// millisecond.
+paced_run :: proc(t: ^testing.T, beside_rung: bool) -> (run: Paced_Run, ok: bool) {
+	if !script_env(t, "paced-beside" if beside_rung else "paced-alone", "wait 500\nquit\n") {return}
 	defer script_env_clear()
 	h: host.Host
 	init_err := host.init(&h, {app_name = "host test"})
@@ -129,44 +178,63 @@ paced_run :: proc(t: ^testing.T, beside_timer: bool) -> (run: Paced_Run, ok: boo
 	app: Paced_App
 	_, open_err := host.open_window(&h, {title = PACED_TITLE, size = {240, 120}}, &app, build_paced)
 	if !testing.expectf(t, open_err == nil, "host.open_window: %v", open_err) {return}
-	if beside_timer {
-		_, timer_err := host.open_window(&h, {title = TIMER_TITLE, size = {240, 120}}, &run.timer_frames, build_timer)
-		if !testing.expectf(t, timer_err == nil, "host.open_window: %v", timer_err) {return}
+	area := slowest_display()
+	win32.SetWindowPos(win32.FindWindowW(nil, win32.L(PACED_TITLE)), nil, area.left + 64, area.top + 64, 0, 0, win32.SWP_NOSIZE | win32.SWP_NOZORDER | win32.SWP_NOACTIVATE)
+	ringer: Ringer
+	if beside_rung {
+		rung, rung_err := host.open_window(&h, {title = RUNG_TITLE, size = {240, 120}}, &run.rung_frames, build_rung)
+		if !testing.expectf(t, rung_err == nil, "host.open_window: %v", rung_err) {return}
+		ringer.waker = host.waker(&h, rung)
 	}
 	run.period_ns = display_period_ns(win32.L(PACED_TITLE))
 	if !testing.expect(t, run.period_ns > 0, "the display's refresh period is known") {return}
+	ringing: ^thread.Thread
+	if beside_rung {ringing = thread.create_and_start_with_poly_data(&ringer, run_ringer)}
 	run_err := host.run(&h)
+	if ringing != nil {
+		sync.atomic_store(&ringer.stop, true)
+		thread.join(ringing)
+		thread.destroy(ringing)
+	}
 	if !testing.expectf(t, run_err == nil, "host.run: %v", run_err) {return}
-	run.frames = app.frames - PACING_SKIPPED
+	run.frames = app.frames
 	run.shortest_ns = max(i64)
-	for frame in PACING_SKIPPED + 1 ..< min(app.frames, PACED_CAPACITY) {
+	for frame in PACED_SKIPPED + 1 ..< min(app.frames, PACED_CAPACITY) {
 		run.shortest_ns = min(run.shortest_ns, app.starts[frame] - app.starts[frame - 1])
 	}
 	return run, true
 }
 
 // A wake for another window is no refresh of the animating window's display,
-// so a window that wakes the loop every millisecond adds no animation frames
-// and shortens no interval between them.
+// so a window whose waker rings about every millisecond adds no animation
+// frames, and puts none between two refreshes.
+//
+// The animation runs on the display with the longest refresh period, 60 Hz on
+// the machine this was measured on. On a busy desktop a frame can start up to
+// 3 ms after its refresh, most of a 240 Hz period, so there a late frame and an
+// extra one look alike; at 60 Hz the lateness is under a fifth of a period.
 @(test)
-an_animation_beside_a_window_whose_timer_keeps_waking_the_loop_runs_no_more_frames_than_alone :: proc(t: ^testing.T) {
+an_animation_beside_a_window_woken_every_millisecond_runs_no_more_frames_than_alone :: proc(t: ^testing.T) {
 	sync.mutex_lock(&window_tests)
 	defer sync.mutex_unlock(&window_tests)
-	alone, alone_ok := paced_run(t, beside_timer = false)
+	alone, alone_ok := paced_run(t, beside_rung = false)
 	if !alone_ok {return}
-	beside, beside_ok := paced_run(t, beside_timer = true)
+	beside, beside_ok := paced_run(t, beside_rung = true)
 	if !beside_ok {return}
 	log.infof(
-		"refresh period %.3f ms; alone: %d animation frames, shortest interval %.3f ms; beside a 100 us timer (%d timer frames): %d animation frames, shortest interval %.3f ms",
+		"refresh period %.3f ms; alone: %d animation frames, shortest interval %.3f ms; beside a window woken every millisecond (%d frames): %d animation frames, shortest interval %.3f ms",
 		f64(alone.period_ns) / 1e6,
 		alone.frames,
 		f64(alone.shortest_ns) / 1e6,
-		beside.timer_frames,
+		beside.rung_frames,
 		beside.frames,
 		f64(beside.shortest_ns) / 1e6,
 	)
-	testing.expectf(t, beside.frames <= alone.frames + PACED_FRAME_TOLERANCE, "beside the timer the animation ran %d frames, alone %d", beside.frames, alone.frames)
-	testing.expectf(t, beside.shortest_ns * 2 >= beside.period_ns, "the shortest interval beside the timer, %d ns, is at least half the refresh period %d ns", beside.shortest_ns, beside.period_ns)
+	testing.expectf(t, beside.frames <= alone.frames + PACED_FRAME_TOLERANCE, "beside the woken window the animation ran %d frames, alone %d", beside.frames, alone.frames)
+	testing.expectf(t, beside.shortest_ns * 2 >= beside.period_ns, "the shortest interval beside the woken window, %d ns, is at least half the refresh period %d ns", beside.shortest_ns, beside.period_ns)
 }
 
-PACED_FRAME_TOLERANCE :: 3
+// Measured at 60 Hz in 10 runs: 31 to 33 frames alone, and beside the woken
+// window between one fewer and one more than alone, never shorter apart than
+// 13.9 ms. Without the pacing rule, 223 to 319 frames beside it, 1.05 ms apart.
+PACED_FRAME_TOLERANCE :: 2
