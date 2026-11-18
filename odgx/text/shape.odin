@@ -170,7 +170,8 @@ shape_open_type :: proc(s: ^Shaper, str: string, font: Font, glyphs: ^[dynamic]G
 	// A paragraph ends after every hard line break. kbts flags the direction of
 	// a paragraph only where it resolves one, which an empty or blank paragraph
 	// never does, so such a paragraph would otherwise join the reversal of the
-	// one before it.
+	// one before it. kbts never ends a run between a CR and its LF, so the pair
+	// ends one paragraph, as it ends one line in wrap.
 	paragraph := 0 // the first glyph of the paragraph being shaped
 	right_to_left := false
 	for {
@@ -195,7 +196,7 @@ shape_open_type :: proc(s: ^Shaper, str: string, font: Font, glyphs: ^[dynamic]G
 				id         = u32(g.Id),
 				face       = face,
 				flags      = flags,
-				cluster    = u32(source.UserId),
+				cluster    = cluster_at(str, int(source.UserId)),
 				x_em       = f32(g.OffsetX) / units,
 				y_em       = f32(-g.OffsetY) / units,
 				advance_em = advance,
@@ -240,7 +241,7 @@ shape_codepoint_map :: proc(s: ^Shaper, str: string, font: Font, glyphs: ^[dynam
 		stbtt.GetGlyphHMetrics(&infos[chosen], id, &advance, &bearing)
 		flags := glyph_flags(codepoint)
 		advance_em := 0 if .Line_Break in flags else f32(advance) / s.fonts.faces[stack[chosen]].units_per_em
-		append(glyphs, Glyph{id = u32(id), face = stack[chosen], flags = flags, cluster = u32(offset), x_em = pen_em, advance_em = advance_em}) or_return
+		append(glyphs, Glyph{id = u32(id), face = stack[chosen], flags = flags, cluster = cluster_at(str, offset), x_em = pen_em, advance_em = advance_em}) or_return
 		pen_em += advance_em
 	}
 	return nil
@@ -324,6 +325,16 @@ shaper_face_of :: proc(s: ^Shaper, font: ^kbts.font, primary: Face_Index) -> Fac
 		if kb_font != nil && kb_font == font {return Face_Index(i)}
 	}
 	return primary
+}
+
+// The cluster of the codepoint at byte `offset`: that offset, except that an LF
+// directly after a CR joins the CR's cluster. A CR LF pair is one grapheme
+// cluster (UAX #29) and one hard break (UAX #14), so wrap ends one line at it
+// and no caret stop falls between the two.
+@(private = "file")
+cluster_at :: proc(str: string, offset: int) -> u32 {
+	if offset > 0 && str[offset] == '\n' && str[offset - 1] == '\r' {return u32(offset - 1)}
+	return u32(offset)
 }
 
 @(private = "file")

@@ -53,7 +53,8 @@ falls :: proc(glyphs: []Glyph) -> bool {
 
 // The end of the paragraph whose glyphs start at `start`: the first glyph after
 // its newline whose cluster lies beyond that newline. The newline ends a left
-// to right paragraph's glyphs and leads a right to left one's.
+// to right paragraph's glyphs and leads a right to left one's. A CR LF pair
+// shares one cluster, so it is one newline.
 @(private = "file")
 hard_line_end :: proc(glyphs: []Glyph, start: int) -> int {
 	newline := -1
