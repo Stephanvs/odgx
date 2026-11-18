@@ -119,8 +119,11 @@ paint_box :: proc(cx: ^Context, f: ^Frame, b: ^Box) -> bool {
 	th := cx.desc.theme
 	clip_px := snap(draw.rect_to_target(b.clip, scale))
 	if clip_px.min.x >= clip_px.max.x || clip_px.min.y >= clip_px.max.y {return true}
-	clip := draw.push_clip(&f.draw, clip_px)
 	rect := snap(draw.rect_to_target(b.rect, scale))
+	// A shadow reaches past its box, so only a flat box is skipped this way.
+	visible := draw.rect_intersect(rect, clip_px)
+	if b.style.elevation == .Flat && (visible.min.x >= visible.max.x || visible.min.y >= visible.max.y) {return true}
+	clip := draw.push_clip(&f.draw, clip_px)
 	radius := b.style.radius * scale
 
 	shadows: []Shadow
@@ -214,7 +217,7 @@ paint_label :: proc(cx: ^Context, f: ^Frame, b: ^Box, clip_px: draw.Rect, color:
 		if truncate {
 			ellipsis = text.shape_cached(ts, "…", b.style.font)
 			room := inner.x - (ellipsis.width_em * size if ellipsis != nil else 0)
-			for end > 0 && (glyphs[end - 1].x_em + glyphs[end - 1].advance_em) * size > room {end -= 1}
+			for end > 0 && (glyphs[end - 1].x_em + glyphs[end - 1].advance_em) * size > room + 0.001 {end -= 1}
 		}
 		for g in glyphs[:end] {glyph_instance(cx, f, g, pen, baseline, px, color, clip) or_return}
 		if ellipsis != nil {
