@@ -23,6 +23,39 @@ buttons_build :: proc(cx: ^ui.Context, s: ^Buttons_App) {
 	}
 }
 
+Disabled_Row_App :: struct {
+	row_clicks, button_clicks: int,
+}
+
+// A row that is clickable as a whole, holding a disabled button.
+disabled_in_row_build :: proc(cx: ^ui.Context, s: ^Disabled_Row_App) {
+	if ui.h_flex(cx, {w = ui.px(240), h = ui.px(40), pad = ui.pad_all(8)}) {
+		if ui.interact(cx, {.Hover, .Click}).clicked {s.row_clicks += 1}
+		if ui.button(cx, "Save", disabled = true).clicked {s.button_clicks += 1}
+	}
+}
+
+// A disabled control takes the press, so nothing under it is clicked.
+@(test)
+a_press_on_a_disabled_button_clicks_nothing_under_it :: proc(t: ^testing.T) {
+	h: uitest.Harness
+	uitest.init(&h, {size = {300, 100}})
+	defer uitest.destroy(&h)
+	s: Disabled_Row_App
+	uitest.run(&h, &s, disabled_in_row_build)
+	save, _ := uitest.find(&h, {role = .Button, name = "Save"})
+
+	uitest.click(&h, save)
+	uitest.run(&h, &s, disabled_in_row_build)
+	testing.expect_value(t, s.button_clicks, 0)
+	testing.expect_value(t, s.row_clicks, 0)
+
+	// Beside the button, the row takes the click.
+	uitest.click_at(&h, {save.rect.max.x + 20, save.rect.min.y + 4})
+	uitest.run(&h, &s, disabled_in_row_build)
+	testing.expect_value(t, s.row_clicks, 1)
+}
+
 buttons_init :: proc(f: ^Instant) {
 	f.theme = ui.theme_one_dark()
 	f.theme.metrics.hover_fade_ms = 0
