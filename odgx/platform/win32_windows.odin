@@ -526,6 +526,11 @@ window_proc :: proc "system" (hwnd: win32.HWND, msg: win32.UINT, wparam: win32.W
 	switch msg {
 	case win32.WM_SETTINGCHANGE:
 		read_wheel_settings(b)
+	case win32.WM_SYSCOMMAND:
+		// Alt alone, F10, or an Alt mnemonic would put the window in menu mode
+		// on a menu nobody sees, which swallows the next key. Alt+Space still
+		// opens the system menu.
+		if wparam & 0xFFF0 == win32.SC_KEYMENU && lparam != ' ' {return 0}
 	case win32.WM_NCCALCSIZE:
 		if wparam == 0 || b.windows[w - 1].chrome != .Custom {break}
 		params := (^win32.NCCALCSIZE_PARAMS)(rawptr(uintptr(lparam)))
