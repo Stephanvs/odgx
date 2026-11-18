@@ -29,10 +29,10 @@ import "trellis:draw"
 // inside every instance's bounds.
 //
 // The rules it shares with the backends: instances in list order; clips and
-// transforms looked up by index; Pixel_Snap as the vertex stage does it; atlas
-// pages read from the list's uploads; coverage, distance, and blending computed
-// in f32; premultiplied source-over in sRGB-encoded space; the result stored as
-// 8 bits per channel.
+// transforms looked up by index; Pixel_Snap as the vertex stage does it; quad
+// corners on the rasterizer's subpixel grid; atlas pages read from the list's
+// uploads; coverage, distance, and blending computed in f32; premultiplied
+// source-over in sRGB-encoded space; the result stored as 8 bits per channel.
 
 // Draws `list` and returns RGBA8 pixels of list.size_px, laid out like the
 // result of `capture`. The list must be self-contained, as for capture_list:
@@ -89,8 +89,8 @@ Target_Pixels :: struct {
 draw_instance :: proc(target: Target_Pixels, list: ^draw.List, atlases: ^Reference_Atlases, inst: draw.Instance) {
 	shade := SHADERS[inst.kind]
 	v := vertex(list, inst)
-	x0, x1 := covered_pixels(v.quad.x, v.quad.z, target.width)
-	y0, y1 := covered_pixels(v.quad.y, v.quad.w, target.height)
+	x0, x1 := covered_pixels(v.raster.x, v.raster.z, target.width)
+	y0, y1 := covered_pixels(v.raster.y, v.raster.w, target.height)
 	for y in y0 ..< y1 {
 		for x in x0 ..< x1 {
 			blend(target.pixels[(y * target.width + x) * 4:][:4], shade(&v, atlases, {f32(x), f32(y)} + 0.5))
@@ -102,7 +102,8 @@ draw_instance :: proc(target: Target_Pixels, list: ^draw.List, atlases: ^Referen
 // Every position is in target pixels.
 @(private = "file")
 Varyings :: struct {
-	quad:   [4]f32, // the pixels the rasterizer covers: x0, y0, x1, y1
+	quad:   [4]f32, // the quad the vertex stage emits: x0, y0, x1, y1
+	raster: [4]f32, // the quad as the rasterizer covers it: corners on its subpixel grid
 	bounds: [4]f32, // x0, y0, x1, y1. Line: the ends.
 	radii:  [4]f32, // top left, top right, bottom right, bottom left
 	border: [4]f32, // top, right, bottom, left widths
@@ -180,8 +181,19 @@ vertex :: proc(list: ^draw.List, inst: draw.Instance) -> Varyings {
 		quad = {min(v.bounds.x, v.bounds.z) - reach, min(v.bounds.y, v.bounds.w) - reach, max(v.bounds.x, v.bounds.z) + reach, max(v.bounds.y, v.bounds.w) + reach}
 	}
 	v.quad = {max(quad.x, clip.min.x), max(quad.y, clip.min.y), min(quad.z, clip.max.x), min(quad.w, clip.max.y)}
+	// A Line's pixels are tested against the exact clip, and its coverage is
+	// already zero at the edges of its quad, so the grid moves none of them.
+	v.raster = v.quad
+	if inst.kind != .Line {
+		for &edge in v.raster {edge = round_half_even(edge * SUBPIXEL_STEPS) / SUBPIXEL_STEPS}
+	}
 	return v
 }
+
+// Direct3D 11 rasterizes vertex positions converted to fixed point with
+// D3D11_SUBPIXEL_FRACTIONAL_BIT_COUNT fractional bits, which is 8.
+@(private = "file")
+SUBPIXEL_STEPS :: 256
 
 // The pixels [first, last) whose centers lie in [lo, hi): the top-left fill
 // rule of the rasterizer, for an axis-aligned quad.
