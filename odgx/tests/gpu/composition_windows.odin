@@ -49,11 +49,11 @@ open_test_window :: proc(size: [2]i32, shown: bool) -> win32.HWND {
 
 // The test frame: FILL with EDGE along the right and bottom edges, so a stretch
 // moves the edges and anything the compositor fills in shows as neither.
-edged_frame :: proc(list: ^draw.List, size: [2]i32) {
-	draw.list_reset(list, size, draw.hex(FILL))
+edged_frame :: proc(list: ^draw.List, size: [2]i32, fill: u32 = FILL, edge: u32 = EDGE) {
+	draw.list_reset(list, size, draw.hex(fill))
 	w, h := f32(size.x), f32(size.y)
-	draw.push(list, draw.rect_instance({{w - EDGE_WIDTH, 0}, {w, h}}, draw.hex(EDGE)))
-	draw.push(list, draw.rect_instance({{0, h - EDGE_WIDTH}, {w, h}}, draw.hex(EDGE)))
+	draw.push(list, draw.rect_instance({{w - EDGE_WIDTH, 0}, {w, h}}, draw.hex(edge)))
+	draw.push(list, draw.rect_instance({{0, h - EDGE_WIDTH}, {w, h}}, draw.hex(edge)))
 }
 
 // A pixel of the window that the compositor must show in a color: RGBA hex,
@@ -279,33 +279,51 @@ a_resized_window_shows_its_last_frame_stretched_until_the_next :: proc(t: ^testi
 }
 
 
+// The picture each device of the move test presents, so that a read tells
+// which device's frame the window shows.
+@(rodata)
+MOVE_PICTURES := [2][2]u32{{FILL, EDGE}, {0x2E8B57FF, 0x8E44ADFF}}
+
 // What a thread that reads the compositor's view of a window counts.
 Watch :: struct {
 	hwnd:    win32.HWND,
 	size:    [2]i32,
-	want:    []u32, // 0xRRGGBB per pixel
+	want:    [2][]u32, // a whole frame of each picture: 0xRRGGBB per pixel
 	running: bool, // atomic
+	shows:   int, // atomic: the picture the latest read showed whole; -1 = none yet, or a wrong read
 	samples: int,
-	wrong:   int, // samples in which a pixel is off by more than 2 in a channel
-	first:   [2]u32, // a wrong sample's first wrong pixel: what it showed, what it should
+	wrong:   int, // reads that are neither picture whole, within 2 in a channel
+	first:   [2]u32, // the first wrong read's first wrong pixel: what it showed, what the picture of its first pixel has there
 }
 
 watch_window :: proc(w: ^Watch) {
-	got := make([]u32, len(w.want))
-	defer delete(got)
 	for intrinsics.atomic_load(&w.running) {
 		pixels := print_window(w.hwnd, w.size, context.allocator)
 		if pixels == nil {continue}
 		defer delete(pixels)
 		w.samples += 1
+		picture := 1 if near(pixels[0] & 0xFFFFFF, w.want[1][0] << 8, 2) else 0
+		whole := true
 		for p, i in pixels {
-			if !near(p & 0xFFFFFF, w.want[i] << 8, 2) {
-				if w.wrong == 0 {w.first = {p & 0xFFFFFF, w.want[i]}}
+			if !near(p & 0xFFFFFF, w.want[picture][i] << 8, 2) {
+				if w.wrong == 0 {w.first = {p & 0xFFFFFF, w.want[picture][i]}}
 				w.wrong += 1
+				whole = false
 				break
 			}
 		}
+		intrinsics.atomic_store(&w.shows, picture if whole else -1)
 	}
+}
+
+// Pumps until the watcher reads `picture` whole, or SHOW_TIMEOUT passes.
+watch_until :: proc(w: ^Watch, picture: int) -> bool {
+	start := time.tick_now()
+	for intrinsics.atomic_load(&w.shows) != picture {
+		if time.tick_since(start) > SHOW_TIMEOUT {return false}
+		pump_for(time.Millisecond)
+	}
+	return true
 }
 
 // PrintWindow from another thread waits for this one to answer the window's
@@ -320,11 +338,12 @@ pump_for :: proc(duration: time.Duration) {
 }
 
 // A shown, cloaked window moves ten times between a software device and a
-// hardware one (a second software one where there is no hardware), with the
-// same frame on each. Another thread reads what the compositor shows of the
-// window as often as it can, and every read must be that frame: never nothing,
-// never a stale size, never a flash between the old device's last frame and the
-// new one's first.
+// hardware one (a second software one where there is no hardware), and each
+// device presents a picture of its own. Another thread reads what the
+// compositor shows of the window as often as it can. Every read must be one
+// picture whole: never nothing, never a stale size, never a mix of the old
+// device's last frame and the new one's first. After each move the new
+// device's picture must appear.
 @(test)
 a_window_moved_to_another_device_always_shows_a_whole_frame :: proc(t: ^testing.T) {
 	size := [2]i32{160, 100}
@@ -343,36 +362,46 @@ a_window_moved_to_another_device_always_shows_a_whole_frame :: proc(t: ^testing.
 	list: draw.List
 	draw.list_init(&list, 4)
 	defer draw.list_destroy(&list)
-	edged_frame(&list, size)
-	want := make([]u32, int(size.x * size.y))
-	defer delete(want)
-	for y in 0 ..< size.y {
-		for x in 0 ..< size.x {
-			want[y * size.x + x] = (EDGE if x >= size.x - EDGE_WIDTH || y >= size.y - EDGE_WIDTH else FILL) >> 8
+	watch := Watch {
+		hwnd    = hwnd,
+		size    = size,
+		running = true,
+		shows   = -1,
+	}
+	for &want, picture in watch.want {
+		want = make([]u32, int(size.x * size.y))
+		fill, edge := MOVE_PICTURES[picture][0], MOVE_PICTURES[picture][1]
+		for y in 0 ..< size.y {
+			for x in 0 ..< size.x {
+				want[y * size.x + x] = (edge if x >= size.x - EDGE_WIDTH || y >= size.y - EDGE_WIDTH else fill) >> 8
+			}
 		}
 	}
+	defer for want in watch.want {delete(want)}
 
 	on := 0
 	s, surface_err := gpu.surface_create(devices[on], gpu.Hwnd_Target{rawptr(hwnd)}, size)
 	if !testing.expect_value(t, surface_err, gpu.Error.None) {return}
+	edged_frame(&list, size, MOVE_PICTURES[on][0], MOVE_PICTURES[on][1])
 	testing.expect_value(t, gpu.render(devices[on], s, &list), gpu.Status.Ok)
 	first := read_when_shown(hwnd, size, {{{size.x - 2, size.y / 2}, EDGE}, {{size.x / 3, size.y / 3}, FILL}})
 	if !testing.expect(t, first != nil, "PrintWindow read the window") {return}
 	delete(first)
 
-	watch := Watch{hwnd = hwnd, size = size, want = want, running = true}
 	watcher := thread.create_and_start_with_poly_data(&watch, watch_window)
 	MOVES :: 10
-	for _ in 0 ..< MOVES {
+	for move in 1 ..= MOVES {
 		pump_for(40 * time.Millisecond)
 		to := 1 - on
 		moved, move_err := gpu.surface_move(devices[on], s, devices[to])
 		if !testing.expect_value(t, move_err, gpu.Error.None) {break}
 		testing.expect_value(t, gpu.surface_presentation(devices[to], moved), gpu.Presentation.Composition)
 		pump_for(20 * time.Millisecond)
+		edged_frame(&list, size, MOVE_PICTURES[to][0], MOVE_PICTURES[to][1])
 		testing.expect_value(t, gpu.render(devices[to], moved, &list), gpu.Status.Ok)
 		gpu.surface_destroy(devices[on], s)
 		s, on = moved, to
+		if !testing.expectf(t, watch_until(&watch, on), "move %d: the window never showed the new device's picture %06X", move, MOVE_PICTURES[on][0] >> 8) {break}
 	}
 	pump_for(60 * time.Millisecond)
 	intrinsics.atomic_store(&watch.running, false)
@@ -380,8 +409,9 @@ a_window_moved_to_another_device_always_shows_a_whole_frame :: proc(t: ^testing.
 	thread.join(watcher)
 	thread.destroy(watcher)
 	testing.expectf(t, watch.samples >= MOVES * 3, "the compositor was read %d times across %d moves", watch.samples, MOVES)
-	testing.expectf(t, watch.wrong == 0, "%d of %d reads showed something other than the frame; the first showed %06X where the frame has %06X", watch.wrong, watch.samples, watch.first[0], watch.first[1])
+	testing.expectf(t, watch.wrong == 0, "%d of %d reads showed neither picture whole; the first showed %06X where its picture has %06X", watch.wrong, watch.samples, watch.first[0], watch.first[1])
 }
+
 // A window that has moved to another device is resized before the new surface
 // presents. Until that present, the window shows the old device's last frame,
 // so it must show that frame stretched to the new size, as on one device:
