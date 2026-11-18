@@ -89,6 +89,7 @@ Limit :: enum u8 {
 	Depth,
 	Slots,
 	Instances,
+	Commands, // draw.MAX_CMDS: every retained draw takes a command of its own
 }
 Limits_Hit :: distinct bit_set[Limit; u8]
 
@@ -98,6 +99,7 @@ LIMIT_MESSAGES := [Limit]string {
 	.Depth     = "TRELLIS: depth limit; raise Limits.max_depth",
 	.Slots     = "TRELLIS: state table full; raise Limits.max_slots",
 	.Instances = "TRELLIS: instance limit; raise Limits.max_instances",
+	.Commands  = "TRELLIS: draw command limit; a frame holds draw.MAX_CMDS commands, and each retained draw takes one",
 }
 
 // The policy written on Limits, in one place.
@@ -169,7 +171,7 @@ Frame :: struct {
 	boxes:           [dynamic]Box, // [0] is the nil box; links are indices
 	layer_roots:     [MAX_LAYERS]Box_Index, // a full-window root per overlay layer, created on demand
 	routing:         Routing_Snapshot, // hit boxes, focus order, dispatch path, and action handlers: everything the next frame's routing may read of this one
-	canvases:        [dynamic]Canvas_Rec, // canvas recordings, spliced in during paint
+	canvases:        [dynamic]Canvas_Rec, // canvas recordings, spliced in during paint; [0] is the nil recording
 	lines:           [dynamic]text.Line, // wrapped lines of every label, ranges per box
 	draw:            draw.List,
 	consumed_input:  bool, // a widget reported an input-derived signal this pass
@@ -406,7 +408,8 @@ run_pass :: proc(cx: ^Context, build: Build_Proc, user: rawptr, build_allocator:
 	// Sized like the previous frame, so a warm frame does not grow its lists.
 	f.boxes = make([dynamic]Box, 0, max(len(cx.prev.boxes), 64), a)
 	f.lines = make([dynamic]text.Line, 0, max(len(cx.prev.lines), 16), a)
-	f.canvases = make([dynamic]Canvas_Rec, a)
+	f.canvases = make([dynamic]Canvas_Rec, 0, max(len(cx.prev.canvases), 1), a)
+	append(&f.canvases, Canvas_Rec{}) // Canvas_Index 0 is "not a canvas"
 	f.routing = {
 		hitboxes    = make([dynamic]Hitbox, 0, max(len(cx.prev.routing.hitboxes), 16), a),
 		focus_order = make([dynamic]Focus_Stop, 0, max(len(cx.prev.routing.focus_order), 16), a),

@@ -192,6 +192,14 @@ paint :: proc(cx: ^Context) {
 			limit_hit(cx, .Instances)
 			return
 		}
+		if b.canvas != 0 {
+			if limit, full := paint_canvas(cx, f, b).?; full {
+				limit_hit(cx, limit)
+				return
+			}
+		}
+		// A retained layer has no per-instance alpha to scale: it draws opaque
+		// inside an overlay that is still fading in.
 		if opacity[i] < 1 {
 			for &inst in f.draw.instances[first:] {
 				inst.color.a = u8(f32(inst.color.a) * opacity[i])
@@ -428,6 +436,81 @@ paint_icon :: proc(cx: ^Context, f: ^Frame, b: ^Box, clip: draw.Rect, color: Col
 	pen := center.x - g.advance_em * px / 2 - g.x_em * px
 	baseline := math.round(center.y + (metrics.ascent - metrics.descent) / 2)
 	return glyph_instance(cx, f, g, pen, baseline, px, color, clip)
+}
+
+// Splices a canvas's recording into the list, after the canvas's own fill and
+// before its children. Each canvas transform is composed with the canvas
+// origin and the window scale and pushed the first time an item uses it; that
+// is where a Canvas_Xform_Index becomes a draw.Xform_Index. Everything is
+// clipped to the canvas. Returns the limit that stopped it, if one did.
+@(private = "file")
+paint_canvas :: proc(cx: ^Context, f: ^Frame, b: ^Box) -> Maybe(Limit) {
+	rec := &f.canvases[b.canvas]
+	if len(rec.items) == 0 {return nil}
+	scale := cx.input.scale
+	clip := snap(draw.rect_to_target(draw.rect_intersect(b.clip, b.rect), scale))
+	if clip.min.x >= clip.max.x || clip.min.y >= clip.max.y {return nil}
+	origin := cast([2]f32)b.rect.min
+	pushed := make([]Maybe(draw.Xform_Index), len(rec.xforms), f.allocator)
+	list_xform := proc(f: ^Frame, rec: ^Canvas_Rec, pushed: []Maybe(draw.Xform_Index), i: Canvas_Xform_Index, origin: [2]f32, scale: f32) -> draw.Xform_Index {
+		if index, ok := pushed[i].?; ok {return index}
+		index := draw.push_xform(&f.draw, canvas_to_target(rec.xforms[i], origin, scale))
+		pushed[i] = index
+		return index
+	}
+
+	ts := cx.desc.text_system
+	for &item in rec.items {
+		switch v in item {
+		case Canvas_Instance:
+			inst := v.instance
+			inst.xform = list_xform(f, rec, pushed, v.xform, origin, scale)
+			if !emit(f, inst, clip) {return .Instances}
+		case Canvas_Retained:
+			xform := draw.push_xform(&f.draw, canvas_to_target(v.xform, origin, scale))
+			if !draw.push_retained(&f.draw, cx.desc.store, v.layer, xform, draw.push_clip(&f.draw, clip)) {return .Commands}
+		case Canvas_Text:
+			if v.run == nil {continue}
+			if v.xform == 0 {
+				// Coverage glyphs at their exact physical size and pixel phase,
+				// placed in target pixels like a label's.
+				px := v.size * scale
+				pen := (origin.x + v.origin.x) * scale
+				baseline := math.round((origin.y + v.origin.y) * scale)
+				for g in v.run.glyphs {
+					if !glyph_instance(cx, f, g, pen, baseline, px, v.color, clip) {return .Instances}
+				}
+				continue
+			}
+			xform := list_xform(f, rec, pushed, v.xform, origin, scale)
+			for g in v.run.glyphs {
+				if .Line_Break in g.flags {continue}
+				key, _ := text.glyph_key_for(g, 0, 0, .Sdf)
+				slot, status := text.glyph(ts, key)
+				switch status {
+				case .Ready:
+				case .Deferred:
+					f.deferred_glyphs = true
+					continue
+				case .Empty, .Failed:
+					continue
+				}
+				// A distance-field slot measures in em, so the run's size scales it.
+				at := v.origin + ([2]f32{g.x_em, g.y_em} + slot.offset) * v.size
+				inst := draw.sprite_instance({at, at + slot.size * v.size}, slot.uv, slot.page, v.color, .Glyph_Sdf)
+				inst.xform = xform
+				if !emit(f, inst, clip) {return .Instances}
+			}
+		}
+	}
+	return nil
+}
+
+// A canvas transform (world units or canvas pixels to canvas pixels) followed
+// by the canvas origin and the window scale: what the List draws it with.
+@(private = "file")
+canvas_to_target :: proc(xf: draw.Xform, origin: [2]f32, scale: f32) -> draw.Xform {
+	return {scale = xf.scale * scale, offset = (xf.offset + origin) * scale}
 }
 
 // One coverage glyph at physical size `px`, its pen at `pen` (target px, the

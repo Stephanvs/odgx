@@ -513,10 +513,17 @@ utf8_first :: proc(s: string) -> rune {
 	return 0
 }
 
-// The last draw list, one instance per line: kind, rect, colors, clip.
+// The last draw list, one draw per line in paint order: an instance's kind,
+// rect, colors, transform when it has one, and clip; a retained layer's
+// handle, instance count, transform, and clip.
 //
-// The clip table comes first, one line per entry. Rects are x, y, width, and
-// height in target px, and colors are #rrggbbaa.
+// The clip table comes first, one line per entry, then the transforms after
+// the identity at index 0. Rects are x, y, width, and height in target px, a
+// line's rect is its two end points, and colors are #rrggbbaa.
+//
+//   Xform 1 scale 2 offset 10 20
+//   Line [10 20 30 40] #ffffffff width 1 xform 1 clip 1
+//   Retained layer 10000 count 3 xform 1 clip 1
 dump_draw :: proc(h: ^Harness, allocator := context.allocator) -> string {
 	l := h.last.draw
 	ensure(l != nil, "uitest: no frame has run yet")
@@ -527,23 +534,49 @@ dump_draw :: proc(h: ^Harness, allocator := context.allocator) -> string {
 		write_rect(&sb, c.min.x, c.min.y, c.max.x - c.min.x, c.max.y - c.min.y)
 		strings.write_string(&sb, "]\n")
 	}
-	for inst in l.instances {
-		fmt.sbprint(&sb, inst.kind, "[")
-		write_rect(&sb, inst.rect[0], inst.rect[1], inst.rect[2] - inst.rect[0], inst.rect[3] - inst.rect[1])
-		fmt.sbprintf(&sb, "] %s", hex(inst.color))
-		#partial switch inst.kind {
-		case .Rect:
-			if inst.param[0] > 0 {fmt.sbprintf(&sb, " border %s %v", hex(inst.color2), inst.param[0])}
-			if inst.flags & {.Border_Top, .Border_Right, .Border_Bottom, .Border_Left} != {} {fmt.sbprint(&sb, "", inst.flags)}
-			if inst.data[0] > 0 {fmt.sbprintf(&sb, " radius %v", inst.data[0])}
-		case .Shadow:
-			fmt.sbprintf(&sb, " sigma %v spread %v radius %v", inst.param[0], inst.param[1], inst.data[0])
-		case .Glyph, .Glyph_Sdf, .Image:
-			fmt.sbprintf(&sb, " page %d", inst.page)
+	for x, i in l.xforms[1:] {
+		fmt.sbprintf(&sb, "Xform %d scale ", i + 1)
+		write_rect(&sb, x.scale)
+		strings.write_string(&sb, " offset ")
+		write_rect(&sb, x.offset.x, x.offset.y)
+		strings.write_byte(&sb, '\n')
+	}
+	for cmd in l.cmds {
+		switch c in cmd {
+		case draw.Cmd_Instances:
+			for inst in l.instances[c.first:][:c.count] {write_instance(&sb, inst)}
+		case draw.Cmd_Retained:
+			fmt.sbprintf(&sb, "Retained layer %x count %d xform %d clip %d\n", u32(c.layer), c.count, c.xform, c.clip)
 		}
-		fmt.sbprintf(&sb, " clip %d\n", inst.clip)
 	}
 	return strings.to_string(sb)
+}
+
+@(private = "file")
+write_instance :: proc(sb: ^strings.Builder, inst: draw.Instance) {
+	fmt.sbprint(sb, inst.kind, "[")
+	if inst.kind == .Line {
+		write_rect(sb, inst.rect[0], inst.rect[1], inst.rect[2], inst.rect[3])
+	} else {
+		write_rect(sb, inst.rect[0], inst.rect[1], inst.rect[2] - inst.rect[0], inst.rect[3] - inst.rect[1])
+	}
+	fmt.sbprintf(sb, "] %s", hex(inst.color))
+	switch inst.kind {
+	case .Rect:
+		if inst.param[0] > 0 {fmt.sbprintf(sb, " border %s %v", hex(inst.color2), inst.param[0])}
+		if inst.flags & {.Border_Top, .Border_Right, .Border_Bottom, .Border_Left} != {} {fmt.sbprint(sb, "", inst.flags)}
+		if inst.data[0] > 0 {fmt.sbprintf(sb, " radius %v", inst.data[0])}
+	case .Shadow:
+		fmt.sbprintf(sb, " sigma %v spread %v radius %v", inst.param[0], inst.param[1], inst.data[0])
+	case .Line:
+		fmt.sbprintf(sb, " width %v", inst.param[0])
+	case .Glyph_Sdf:
+		fmt.sbprintf(sb, " page %d range %v", inst.page, inst.param[0])
+	case .Glyph, .Image:
+		fmt.sbprintf(sb, " page %d", inst.page)
+	}
+	if inst.xform != 0 {fmt.sbprintf(sb, " xform %d", inst.xform)}
+	fmt.sbprintf(sb, " clip %d\n", inst.clip)
 }
 
 @(private = "file")
