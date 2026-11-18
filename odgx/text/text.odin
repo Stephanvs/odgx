@@ -87,15 +87,23 @@ Error :: enum u8 {
 Glyph :: struct {
 	id:         u32, // glyph index within `face`
 	face:       Face_Index,
+	flags:      Glyph_Flags,
 	cluster:    u32, // byte offset in the source string where this glyph's cluster starts
-	x_em:       f32, // pen position from the start of the run
-	y_em:       f32, // vertical offset (marks)
+	x_em:       f32, // pen position from the start of the run, plus the glyph's own offset
+	y_em:       f32, // vertical offset from the baseline, y down (marks)
 	advance_em: f32,
 }
 
+// What the source codepoint of a glyph means for line layout.
+Glyph_Flag :: enum u8 {
+	Whitespace, // hangs past the end of a wrapped line: never counts toward its width
+	Line_Break, // a newline or paragraph separator: ends its line in wrap; draw nothing for it
+}
+Glyph_Flags :: distinct bit_set[Glyph_Flag; u8]
+
 Shaped_Run :: struct {
 	glyphs:     []Glyph,
-	breaks:     []u32, // byte offsets where a line may break (UAX #14), ascending
+	breaks:     []u32, // byte offsets inside the string where a line may break (UAX #14), ascending
 	byte_len:   int, // length of the source string
 	width_em:   f32,
 	ascent_em:  f32, // maximum over the faces used
@@ -103,36 +111,14 @@ Shaped_Run :: struct {
 	allocator:  mem.Allocator,
 }
 
-shaped_run_destroy :: proc(r: ^Shaped_Run) {
-	unimplemented()
-}
-
 // Per-thread shaping state. kb_text_shape parses each face once per shaper from
 // the shared, immutable bytes; nothing here is shared between threads.
 Shaper :: struct {
 	fonts:    ^Font_Set,
-	kb:       rawptr, // ^kbts.Shape_Context
+	kb:       rawptr, // ^Kb_State: one kbts context per font, and the allocator they call back into
 	kb_faces: [MAX_FACES]rawptr, // ^kbts.Font, parsed lazily from fonts.faces[i].data
 	scratch:  [dynamic]Glyph,
 	allocator: mem.Allocator,
-}
-
-shaper_create :: proc(fonts: ^Font_Set, allocator := context.allocator) -> Shaper {
-	unimplemented()
-}
-
-shaper_destroy :: proc(s: ^Shaper) {
-	unimplemented()
-}
-
-// Shapes `str` with `font`'s face stack. The result owns its memory (allocator)
-// and does not reference `str`, so a stack buffer is a fine input.
-shape :: proc(s: ^Shaper, str: string, font: Font, allocator := context.allocator) -> Shaped_Run {
-	// kbts.ShapeBegin(ctx, .DONT_KNOW, .DONT_KNOW); push the stack's faces in order
-	// kbts.ShapeUtf8(ctx, str, .CODEPOINT_INDEX); kbts.ShapeEnd(ctx)
-	// for each run, for each glyph: record id, face, cluster, pen x in em
-	// segmentation pass: record break opportunities into `breaks`
-	unimplemented()
 }
 
 // ---------------------------------------------------------------------------
