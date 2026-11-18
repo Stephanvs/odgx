@@ -1,2 +1,9 @@
 # Everything a build, a test run, or a capture writes.
 build/
+
+# The task runner's own executable and debug files. `odin run tools/task`
+# deletes them after the run unless it gets -keep-executable.
+/task
+/task.exe
+/task.pdb
+/task.dSYM/
