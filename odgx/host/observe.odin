@@ -142,16 +142,22 @@ ms_since :: proc(h: ^Host, now_ns: i64) -> f64 {
 	return f64(now_ns - h.observe.started_ns) / 1e6
 }
 
+// The commands that wait until the window's queued events have run: a capture
+// shows them drawn, and a quit does not drop them.
+@(private)
+AFTER_QUEUED_EVENTS :: bit_set[Script_Op]{.Capture, .Quit}
+
 // Runs the script's commands that are due. Called at the end of a tick, after
-// the frames, so a capture sees the events queued before it already drawn.
+// the frames.
 @(private)
 script_step :: proc(h: ^Host, now_ns: i64) {
 	s := &h.observe.script
 	for s.next < len(s.commands) && now_ns >= s.resume_ns {
 		slot := first_window(h)
 		if slot == nil {return}
-		// A burst cut short at MAX_BURST_FRAMES: the next tick draws the rest first.
-		if s.commands[s.next].op == .Capture && len(slot.events) > 0 {return}
+		// Queued events include the ones earlier commands of this step queued,
+		// and a burst cut short at MAX_BURST_FRAMES: the next tick runs them first.
+		if s.commands[s.next].op in AFTER_QUEUED_EVENTS && len(slot.events) > 0 {return}
 		c := s.commands[s.next]
 		s.next += 1
 		if h.trace {fmt.eprintfln("trellis: script at=%.1fms %s", ms_since(h, platform.now_ns()), script_format(c))}
