@@ -375,6 +375,7 @@ frame :: proc(cx: ^Context, input: Frame_Input, build: Build_Proc, user: rawptr)
 	text.flush_uploads(ts, &f.draw)
 	text.end_frame(ts)
 	state_evict(&cx.state, cx.frame, cx.pass)
+	if cx.ix.pending_len > 0 {request_frame_at(cx, cx.ix.pending_deadline_ns)}
 
 	next := Next_Frame {
 		asap        = animating || cx.request || f.deferred_glyphs,

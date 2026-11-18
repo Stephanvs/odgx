@@ -14,6 +14,7 @@ import "core:fmt"
 import "core:math"
 import "core:mem/virtual"
 import "core:strings"
+import "core:unicode/utf8"
 import "trellis:draw"
 import "trellis:text"
 import "trellis:ui"
@@ -187,16 +188,85 @@ click_at :: proc(h: ^Harness, pos: ui.Logical, button := ui.Mouse_Button.Left) {
 // ("mod-shift-p", "enter", "ctrl-k ctrl-o"), with "mod" resolved for desc.os.
 // A keystroke that types on a US layout (a character key with no Ctrl, Alt, or
 // Super) carries that character as its text, exactly as type_text queues it.
+//
+// A chord that does not parse ends the test: the test itself is wrong.
 key :: proc(h: ^Harness, chord: string) {
-	unimplemented()
+	keys, n, err := ui.parse_chord(chord, h.desc.os)
+	if err != .None {fmt.panicf("uitest.key: %q does not parse: %v", chord, err)}
+	for k in keys[:n] {
+		text := ""
+		if k.mods & {.Ctrl, .Alt, .Super} == {} {
+			for row in US_KEYS {
+				if row.key == k.key {text = row.shifted if .Shift in k.mods else row.plain}
+			}
+		}
+		press(h, k.key, k.mods, text)
+	}
 }
 
 // Types `s` the way a US keyboard would: one key press per character, carrying
 // the character as its text (Key_Event.text), with Shift where the US layout
 // needs it. A character no US key types (é, 日) is queued as a Text_Event, the
 // way an emoji picker delivers it. For an input method, `send` Ime_Events.
+//
+// A newline presses Enter and a tab presses Tab, with no text: a control
+// character is never text.
 type_text :: proc(h: ^Harness, s: string) {
-	unimplemented()
+	chars: for c, i in s {
+		_, width := utf8.decode_rune_in_string(s[i:])
+		char := s[i:][:width]
+		switch c {
+		case '\n':
+			press(h, .Enter, {}, "")
+			continue chars
+		case '\t':
+			press(h, .Tab, {}, "")
+			continue chars
+		}
+		for row in US_KEYS {
+			if row.plain == char {
+				press(h, row.key, {}, char)
+				continue chars
+			}
+			if row.shifted == char {
+				press(h, row.key, {.Shift}, char)
+				continue chars
+			}
+		}
+		send(h, ui.Text_Event{text = char})
+	}
+}
+
+@(private = "file")
+press :: proc(h: ^Harness, key: ui.Key, mods: ui.Mods, text: string) {
+	send(h, ui.Key_Event{key = key, mods = mods, down = true, text = text, time_ns = h.time_ns})
+	send(h, ui.Key_Event{key = key, mods = mods, time_ns = h.time_ns})
+}
+
+// What each key of a US layout types, without and with Shift.
+@(private = "file")
+Us_Key :: struct {
+	key:     ui.Key,
+	plain:   string,
+	shifted: string,
+}
+
+@(private = "file", rodata)
+US_KEYS := [?]Us_Key {
+	{.A, "a", "A"}, {.B, "b", "B"}, {.C, "c", "C"}, {.D, "d", "D"}, {.E, "e", "E"},
+	{.F, "f", "F"}, {.G, "g", "G"}, {.H, "h", "H"}, {.I, "i", "I"}, {.J, "j", "J"},
+	{.K, "k", "K"}, {.L, "l", "L"}, {.M, "m", "M"}, {.N, "n", "N"}, {.O, "o", "O"},
+	{.P, "p", "P"}, {.Q, "q", "Q"}, {.R, "r", "R"}, {.S, "s", "S"}, {.T, "t", "T"},
+	{.U, "u", "U"}, {.V, "v", "V"}, {.W, "w", "W"}, {.X, "x", "X"}, {.Y, "y", "Y"},
+	{.Z, "z", "Z"},
+	{.Num_1, "1", "!"}, {.Num_2, "2", "@"}, {.Num_3, "3", "#"}, {.Num_4, "4", "$"},
+	{.Num_5, "5", "%"}, {.Num_6, "6", "^"}, {.Num_7, "7", "&"}, {.Num_8, "8", "*"},
+	{.Num_9, "9", "("}, {.Num_0, "0", ")"},
+	{.Space, " ", " "},
+	{.Minus, "-", "_"}, {.Equal, "=", "+"}, {.Left_Bracket, "[", "{"},
+	{.Right_Bracket, "]", "}"}, {.Backslash, "\\", "|"}, {.Semicolon, ";", ":"},
+	{.Apostrophe, "'", "\""}, {.Comma, ",", "<"}, {.Period, ".", ">"},
+	{.Slash, "/", "?"}, {.Grave, "`", "~"},
 }
 
 // Queues a scroll of `delta` at `pos`, where the pointer then is. +y scrolls

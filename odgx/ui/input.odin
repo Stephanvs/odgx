@@ -236,6 +236,9 @@ Click_Chain :: struct {
 
 MAX_CHORD :: 4
 
+// How long a chord waits for its next keystroke, as in GPUI.
+CHORD_TIMEOUT_MS :: 1000
+
 // How long a run of scrolls stays with the box it began on, and how far the
 // pointer may travel meanwhile. The values are Chromium's wheel latching, which
 // Rune uses too.
@@ -360,9 +363,13 @@ Routed :: struct {
 //   combinations included.
 //   keymap_match(km, pending, path contexts) -> Match_Partial: wait (deadline
 //   armed; if it runs out, take the match's on_timeout action), nil: drop, or
-//   Match_Full: its action.
+//   Match_Full: its action. A keystroke that ends a wait without matching is
+//   tried again on its own. The wait runs out in the first frame whose time
+//   reaches the deadline; its action then joins that frame's batch.
 //   Std.Focus_Next and Std.Focus_Prev are handled here: the next stop in
-//   prev.focus_order within the focused stop's scope, wrapping.
+//   prev.focus_order within the focused stop's scope, wrapping. With nothing
+//   focused, the scope is that of the topmost stop. Focus moved this way shows
+//   its focus look (Interaction.focus_visible).
 //   Any other action: target = the innermost box on the focus path that
 //   declared a handler for it in the previous frame (prev.handlers), else the
 //   root. That is
@@ -385,6 +392,14 @@ route :: proc(prev: ^Routing_Snapshot, ix: ^Interaction, km: ^Keymap, input: Fra
 	double_click_ns := (settings.double_click_ms if settings.double_click_ms > 0 else 500) * 1_000_000
 	slop := settings.drag_threshold if settings.drag_threshold > 0 else 4
 	text_target := ix.focused if accepts_text(prev, ix.focused) else 0
+	path := focus_path(prev, ix.focused)
+	contexts := path.contexts[:path.context_count]
+	if ix.pending_len > 0 && input.time_ns >= ix.pending_deadline_ns {
+		if wait, waiting := keymap_match(km, ix.pending[:ix.pending_len], contexts).(Match_Partial); waiting {
+			if a, complete := wait.on_timeout.?; complete {deliver(prev, ix, &r, a, &path)}
+		}
+		ix.pending_len = 0
+	}
 	taken = len(input.events)
 	batch: for event, i in input.events {
 		switch e in event {
@@ -430,8 +445,30 @@ route :: proc(prev: ^Routing_Snapshot, ix: ^Interaction, km: ^Keymap, input: Fra
 			ix.mods = e.mods
 			if !e.down {continue}
 			ix.modality = .Keyboard
-			if text_target != 0 && e.text != "" && !merge_text(ix, &r, e.text) {
-				taken = i
+			if text_target != 0 && e.text != "" {
+				if !merge_text(ix, &r, e.text) {
+					taken = i
+					break batch
+				}
+				ix.pending_len = 0
+				continue
+			}
+			ix.pending[ix.pending_len] = {e.key, e.mods}
+			ix.pending_len += 1
+			m := keymap_match(km, ix.pending[:ix.pending_len], contexts)
+			if m == nil && ix.pending_len > 1 {
+				ix.pending[0], ix.pending_len = ix.pending[ix.pending_len - 1], 1
+				m = keymap_match(km, ix.pending[:1], contexts)
+			}
+			switch v in m {
+			case nil:
+				ix.pending_len = 0
+			case Match_Partial:
+				ix.pending_deadline_ns = input.time_ns + CHORD_TIMEOUT_MS * 1_000_000
+			case Match_Full:
+				ix.pending_len = 0
+				deliver(prev, ix, &r, v.action, &path)
+				taken = i + 1
 				break batch
 			}
 		case Text_Event:
@@ -464,6 +501,94 @@ route :: proc(prev: ^Routing_Snapshot, ix: ^Interaction, km: ^Keymap, input: Fra
 	hover := route_hover(prev, ix)
 	r.hover, r.hover_len, r.hot = hover.hover, hover.hover_len, hover.hot
 	return
+}
+
+// The chain of Dispatch nodes from the focused box to the root, and the key
+// contexts on it, innermost first. A focused box missing from the snapshot
+// leaves only the root. A chain longer than MAX_FOCUS_PATH loses its
+// outermost nodes, and an action meant for them goes to the root.
+@(private = "file")
+MAX_FOCUS_PATH :: 64
+
+@(private = "file")
+Focus_Path :: struct {
+	nodes:         [MAX_FOCUS_PATH]u32, // into Routing_Snapshot.dispatch
+	len:           int,
+	contexts:      [MAX_FOCUS_PATH]u64,
+	context_count: int,
+}
+
+@(private = "file")
+focus_path :: proc(s: ^Routing_Snapshot, focused: Id) -> (p: Focus_Path) {
+	if len(s.dispatch) == 0 {return}
+	node := u32(0)
+	for d, i in s.dispatch {
+		if focused != 0 && d.id == focused {
+			node = u32(i)
+			break
+		}
+	}
+	for _ in 0 ..< len(s.dispatch) {
+		d := &s.dispatch[node]
+		if p.len < MAX_FOCUS_PATH {
+			p.nodes[p.len] = node
+			p.len += 1
+		}
+		if d.key_context != 0 && p.context_count < MAX_FOCUS_PATH {
+			p.contexts[p.context_count] = d.key_context
+			p.context_count += 1
+		}
+		if d.parent == node {break}
+		node = d.parent
+	}
+	return
+}
+
+// Records a matched action: the router's own focus moves, or a Routed_Action
+// for the innermost box on the focus path that declared a handler for it.
+@(private = "file")
+deliver :: proc(s: ^Routing_Snapshot, ix: ^Interaction, r: ^Routed, a: Action, path: ^Focus_Path) {
+	if a == action_of(Std.Focus_Next) || a == action_of(Std.Focus_Prev) {
+		move_focus(s, ix, +1 if a == action_of(Std.Focus_Next) else -1)
+		return
+	}
+	if len(s.dispatch) == 0 || r.action_count == MAX_ROUTED_ACTIONS {return}
+	target := s.dispatch[0].id
+	find: for node in path.nodes[:path.len] {
+		d := &s.dispatch[node]
+		for h in s.handlers {
+			if h.box == d.box && h.action == a {
+				target = d.id
+				break find
+			}
+		}
+	}
+	r.actions[r.action_count] = {a, target}
+	r.action_count += 1
+}
+
+// The next focus stop after the focused one in `step`'s direction, wrapping,
+// among the stops of the same focus scope.
+@(private = "file")
+move_focus :: proc(s: ^Routing_Snapshot, ix: ^Interaction, step: int) {
+	stops := s.focus_order[:]
+	n := len(stops)
+	if n == 0 {return}
+	at := -1
+	for stop, i in stops {
+		if stop.id == ix.focused {
+			at = i
+			break
+		}
+	}
+	scope := stops[at].scope if at >= 0 else stops[n - 1].scope
+	start := at if at >= 0 else (-1 if step > 0 else n)
+	for k in 1 ..= n {
+		stop := stops[((start + step * k) % n + n) % n]
+		if stop.scope != scope {continue}
+		ix.focused, ix.focus_visible = stop.id, true
+		return
+	}
 }
 
 // The hover stack for the pointer against the snapshot of a frame just laid
