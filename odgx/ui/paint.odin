@@ -113,7 +113,8 @@ Keycap_Decoration :: struct {} // draws the label as key caps (ui.keybinding)
 // because the List does not accept the type.
 //
 // Per box:
-//   clip    draw.push_clip(snap(draw.rect_to_target(b.clip, scale))); equal neighbors share an index
+//   clip    snap(draw.rect_to_target(b.clip, scale)), pushed with the first
+//           instance that uses it; equal neighbors share an index
 //   shadows from style.elevation: theme.metrics.raised_shadows or modal_shadows
 //   fill    bg, mixed toward hover.bg by hot_t, toward active.bg by active_t,
 //           toward focused.border by focus_t; one Rect instance with border,
@@ -159,7 +160,6 @@ paint_box :: proc(cx: ^Context, f: ^Frame, b: ^Box) -> bool {
 	// A shadow reaches past its box, so only a flat box is skipped this way.
 	visible := draw.rect_intersect(rect, clip_px)
 	if b.style.elevation == .Flat && (visible.min.x >= visible.max.x || visible.min.y >= visible.max.y) {return true}
-	clip := draw.push_clip(&f.draw, clip_px)
 	radius := b.style.radius * scale
 
 	shadows: []Shadow
@@ -172,9 +172,7 @@ paint_box :: proc(cx: ^Context, f: ^Frame, b: ^Box) -> bool {
 	}
 	for shadow in shadows {
 		r := snap(draw.rect_to_target(draw.rect_offset(b.rect, shadow.offset), scale))
-		inst := draw.shadow_instance(r, radius, shadow.blur * scale, shadow.spread * scale, shadow.color)
-		inst.clip = clip
-		draw.push(&f.draw, inst) or_return
+		emit(f, draw.shadow_instance(r, radius, shadow.blur * scale, shadow.spread * scale, shadow.color), clip_px) or_return
 	}
 
 	bg, border, text_color := b.style.bg, b.style.border, b.style.text_color
@@ -194,8 +192,7 @@ paint_box :: proc(cx: ^Context, f: ^Frame, b: ^Box) -> bool {
 	if bg.a > 0 || (border_px > 0 && border.a > 0) {
 		inst := draw.rect_instance(rect, bg, radius, border, border_px)
 		for side in b.style.sides {inst.flags += {SIDE_FLAGS[side]}}
-		inst.clip = clip
-		draw.push(&f.draw, inst) or_return
+		emit(f, inst, clip_px) or_return
 	}
 
 	#partial switch b.role {
@@ -208,9 +205,19 @@ paint_box :: proc(cx: ^Context, f: ^Frame, b: ^Box) -> bool {
 		return true
 	case .Icon:
 		if text_color == {} {text_color = th.colors.icon}
-		return paint_icon(cx, f, b, clip, text_color)
+		return paint_icon(cx, f, b, clip_px, text_color)
 	}
 	return true
+}
+
+// Pushes `inst` clipped to `clip` (target px). A clip enters the list only
+// with an instance that uses it, so a box that draws nothing changes nothing
+// in the list, and its hash stays the same.
+@(private = "file")
+emit :: proc(f: ^Frame, inst: draw.Instance, clip: draw.Rect) -> bool {
+	clipped := inst
+	clipped.clip = draw.push_clip(&f.draw, clip)
+	return draw.push(&f.draw, clipped)
 }
 
 @(private = "file", rodata)
@@ -247,10 +254,10 @@ paint_label :: proc(cx: ^Context, f: ^Frame, b: ^Box, clip_px: draw.Rect, color:
 	widest: f32
 	for line in lines {widest = max(widest, line.width)}
 	truncate := !b.style.wrap && widest > inner.x + 0.01
-	clip := draw.push_clip(&f.draw, clip_px)
+	clip := clip_px
 	// A truncated line overflows too: its ellipsis can be wider than the box.
 	if widest > inner.x + 0.01 || text_height > inner.y + 0.01 {
-		clip = draw.push_clip(&f.draw, draw.rect_intersect(clip_px, snap(draw.rect_to_target(b.rect, scale))))
+		clip = draw.rect_intersect(clip_px, snap(draw.rect_to_target(b.rect, scale)))
 	}
 
 	for line, k in lines {
@@ -292,8 +299,7 @@ paint_selection :: proc(cx: ^Context, f: ^Frame, b: ^Box, edit: Edit_Decoration,
 	if lo == hi {return true}
 	scale := cx.input.scale
 	inst := draw.rect_instance(snap({{label_x(cx, b, lo), b.rect.min.y * scale}, {label_x(cx, b, hi), b.rect.max.y * scale}}), cx.desc.theme.colors.text_selection_background)
-	inst.clip = draw.push_clip(&f.draw, clip_px)
-	return draw.push(&f.draw, inst)
+	return emit(f, inst, clip_px)
 }
 
 // A composition's underline, one physical pixel under the baseline, and the
@@ -301,20 +307,16 @@ paint_selection :: proc(cx: ^Context, f: ^Frame, b: ^Box, edit: Edit_Decoration,
 @(private = "file")
 paint_caret :: proc(cx: ^Context, f: ^Frame, b: ^Box, edit: Edit_Decoration, clip_px: draw.Rect, color: Color) -> bool {
 	scale := cx.input.scale
-	clip := draw.push_clip(&f.draw, clip_px)
 	if edit.compose[0] != edit.compose[1] {
 		thickness := max(1, math.round(scale))
 		ascent := text.line_metrics(cx.desc.text_system, b.style.font, text_px(cx, b) * scale).ascent
 		y := math.round(b.rect.min.y * scale + ascent) + thickness
-		inst := draw.rect_instance(snap({{label_x(cx, b, edit.compose[0]), y}, {label_x(cx, b, edit.compose[1]), y + thickness}}), color)
-		inst.clip = clip
-		draw.push(&f.draw, inst) or_return
+		emit(f, draw.rect_instance(snap({{label_x(cx, b, edit.compose[0]), y}, {label_x(cx, b, edit.compose[1]), y + thickness}}), color), clip_px) or_return
 	}
 	if edit.caret_visible {
 		x := math.round(label_x(cx, b, edit.caret))
 		inst := draw.rect_instance({{x, math.round(b.rect.min.y * scale)}, {x + max(1, math.round(CARET_WIDTH * scale)), math.round(b.rect.max.y * scale)}}, cx.desc.theme.colors.text_accent)
-		inst.clip = clip
-		draw.push(&f.draw, inst) or_return
+		emit(f, inst, clip_px) or_return
 	}
 	return true
 }
@@ -322,7 +324,7 @@ paint_caret :: proc(cx: ^Context, f: ^Frame, b: ^Box, edit: Edit_Decoration, cli
 // The icon's advance and its face's line box are centered in the box, so an
 // icon sits where its designer drew it inside the em square.
 @(private = "file")
-paint_icon :: proc(cx: ^Context, f: ^Frame, b: ^Box, clip: draw.Clip_Index, color: Color) -> bool {
+paint_icon :: proc(cx: ^Context, f: ^Frame, b: ^Box, clip: draw.Rect, color: Color) -> bool {
 	ts := cx.desc.text_system
 	run := text.shape_cached(ts, b.label, .Icons)
 	if run == nil || len(run.glyphs) == 0 {return true}
@@ -340,7 +342,7 @@ paint_icon :: proc(cx: ^Context, f: ^Frame, b: ^Box, clip: draw.Clip_Index, colo
 // start of the run). A glyph that is not ready is no failure: Deferred asks for
 // another frame, and Empty and Failed draw nothing.
 @(private = "file")
-glyph_instance :: proc(cx: ^Context, f: ^Frame, g: text.Glyph, pen, baseline, px: f32, color: Color, clip: draw.Clip_Index) -> bool {
+glyph_instance :: proc(cx: ^Context, f: ^Frame, g: text.Glyph, pen, baseline, px: f32, color: Color, clip: draw.Rect) -> bool {
 	if .Line_Break in g.flags {return true}
 	key, x := text.glyph_key_for(g, px, pen + g.x_em * px, .Coverage)
 	slot, status := text.glyph(cx.desc.text_system, key)
@@ -353,9 +355,7 @@ glyph_instance :: proc(cx: ^Context, f: ^Frame, g: text.Glyph, pen, baseline, px
 		return true
 	}
 	at := [2]f32{x + slot.offset.x, baseline + math.round(g.y_em * px) + slot.offset.y}
-	inst := draw.sprite_instance({at, at + slot.size}, slot.uv, slot.page, color, .Glyph)
-	inst.clip = clip
-	return draw.push(&f.draw, inst)
+	return emit(f, draw.sprite_instance({at, at + slot.size}, slot.uv, slot.page, color, .Glyph), clip)
 }
 
 // Rounds every edge to a whole target pixel. Edges, not sizes: two boxes that
