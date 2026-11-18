@@ -46,7 +46,8 @@ SHAPER_POOL_RESERVE :: 256 << 20
 // Creates the shaping state for `fonts`, which must hold every face it will
 // ever have: each stack's faces are parsed and pushed here, and shaping
 // allocates nothing from `allocator` afterwards. When memory runs out the
-// shaper has kb == nil, shapes nothing, and shaper_destroy is still safe.
+// shaper has kb == nil, shape reports .Out_Of_Memory for every string, and
+// shaper_destroy is still safe.
 shaper_create :: proc(fonts: ^Font_Set, allocator := context.allocator) -> Shaper {
 	s := Shaper {
 		fonts     = fonts,
@@ -58,9 +59,10 @@ shaper_create :: proc(fonts: ^Font_Set, allocator := context.allocator) -> Shape
 	s.kb = state
 	for font in Font {
 		if FONT_SHAPING[font] != .Open_Type || fonts.stack_len[font] == 0 {continue}
-		for face in fonts.stacks[font][:fonts.stack_len[font]] {shaper_parse_face(&s, face)}
+		parsed := true
+		for face in fonts.stacks[font][:fonts.stack_len[font]] {parsed &&= shaper_parse_face(&s, face)}
 		pool := &state.pools[font]
-		if virtual.arena_init_static(&pool.arena, SHAPER_POOL_RESERVE, 64 << 10) != nil || !shaper_place_context(&s, font) {
+		if !parsed || virtual.arena_init_static(&pool.arena, SHAPER_POOL_RESERVE, 64 << 10) != nil || !shaper_place_context(&s, font) {
 			shaper_destroy(&s)
 			return s
 		}
@@ -110,16 +112,18 @@ FONT_SHAPING := [Font]Shaping {
 // Shapes `str` with `font`'s face stack. The result owns its memory (allocator)
 // and does not reference `str`, so a stack buffer is a fine input. The glyphs
 // of a right to left paragraph come in visual order, so their clusters fall. A
-// stack with no usable face gives a run with no glyphs. The error is .Out_Of_Memory when
-// `allocator` fails or the string needs more than the shaper's pool; the run is
-// then empty.
+// stack with no usable face gives a run with no glyphs. The error is
+// .Out_Of_Memory when `allocator` fails, the string needs more than the
+// shaper's pool, or the shaper ran out of memory when it was created; the run
+// is then empty.
 shape :: proc(s: ^Shaper, str: string, font: Font, allocator := context.allocator) -> (run: Shaped_Run, err: mem.Allocator_Error) #optional_allocator_error {
 	run = Shaped_Run {
 		byte_len  = len(str),
 		allocator = allocator,
 	}
+	if s.kb == nil {return run, .Out_Of_Memory}
 	run.breaks = line_breaks(str, allocator) or_return
-	if len(str) == 0 || s.fonts.stack_len[font] == 0 || s.kb == nil {return run, nil}
+	if len(str) == 0 || s.fonts.stack_len[font] == 0 {return run, nil}
 
 	glyphs := make([dynamic]Glyph, allocator)
 	switch FONT_SHAPING[font] {
@@ -264,19 +268,46 @@ shaper_place_context :: proc(s: ^Shaper, font: Font) -> bool {
 }
 
 // Parses face `index` for this shaper unless an earlier stack did. A face kbts
-// cannot parse stays nil and its stacks skip it.
+// cannot parse stays nil and its stacks skip it. False only when memory runs
+// out, which says nothing about the face.
+//
+// kbts_FontFromMemory would hide that difference: it places the font with
+// whatever its two allocations returned, so a failed one reads as an invalid
+// font, and it leaks the second when only the first fails. The same steps are
+// taken here with each allocation checked.
 @(private = "file")
-shaper_parse_face :: proc(s: ^Shaper, index: Face_Index) {
+shaper_parse_face :: proc(s: ^Shaper, index: Face_Index) -> bool {
 	state := (^Kb_State)(s.kb)
-	if s.kb_faces[index] != nil {return}
+	if s.kb_faces[index] != nil {return true}
 	face := &s.fonts.faces[index]
-	font := kbts.FontFromMemory(face.data, c.int(face.index), kbts.AllocatorFromOdinAllocator(&state.allocator))
+	font: kbts.font
+	load: kbts.load_font_state
+	scratch_size, output_size, load_err := kbts.LoadFont(&font, &load, face.data, c.int(face.index))
+	#partial switch load_err {
+	case .NONE:
+	// The data is a kbts blob already, and the font reads it in place.
+	case .NEED_TO_CREATE_BLOB:
+		scratch, scratch_err := mem.alloc(int(scratch_size), allocator = state.allocator)
+		if scratch_err != nil {return false}
+		defer free(scratch, state.allocator)
+		output, output_err := mem.alloc(int(output_size), allocator = state.allocator)
+		if output_err != nil {return false}
+		// The font frees its blob, which starts at `output`, with this allocator.
+		font.Allocator, font.AllocatorData = kbts.AllocatorFromOdinAllocator(&state.allocator)
+		if kbts.PlaceBlob(&font, &load, scratch, output) != .NONE {
+			free(output, state.allocator)
+			return true
+		}
+	case:
+		return true
+	}
 	if !kbts.FontIsValid(&font) {
 		kbts.FreeFont(&font)
-		return
+		return true
 	}
 	state.fonts[index] = font
 	s.kb_faces[index] = &state.fonts[index]
+	return true
 }
 
 // The face kbts shaped a run with. A run no face covers reports no font; its
