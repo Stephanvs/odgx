@@ -144,11 +144,15 @@ paint_box :: proc(cx: ^Context, f: ^Frame, b: ^Box) -> bool {
 	bg, border, text_color := b.style.bg, b.style.border, b.style.text_color
 	if b.style.border_w > 0 && border == {} {border = th.colors.border}
 	if slot := b.slot; slot != nil {
-		bg = mix(bg, b.style.hover.bg, slot.hot_t)
-		bg = mix(bg, b.style.active.bg, slot.active_t)
-		border = mix(border, b.style.hover.border, slot.hot_t)
-		border = mix(border, b.style.focused.border, slot.focus_t)
-		text_color = mix(text_color, b.style.hover.text_color, slot.hot_t)
+		looks := [3]struct {
+			delta: Paint_Delta,
+			t:     f32,
+		}{{b.style.hover, slot.hot_t}, {b.style.active, slot.active_t}, {b.style.focused, slot.focus_t}}
+		for look in looks {
+			bg = mix(bg, look.delta.bg, look.t)
+			border = mix(border, look.delta.border, look.t)
+			text_color = mix(text_color, look.delta.text_color, look.t)
+		}
 	}
 	border_px := max(1, math.floor(b.style.border_w * scale)) if b.style.border_w > 0 else 0
 	if bg.a > 0 || (border_px > 0 && border.a > 0) {
