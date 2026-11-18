@@ -195,8 +195,8 @@ type_text :: proc(h: ^Harness, s: string) {
 	unimplemented()
 }
 
-// Queues one wheel notch's worth of scrolling at `pos`, where the pointer then
-// is. +y scrolls content up, as the wheel turned toward the user does.
+// Queues a scroll of `delta` at `pos`, where the pointer then is. +y scrolls
+// content up, as a wheel turned toward the user does.
 scroll :: proc(h: ^Harness, pos: ui.Logical, delta: ui.Logical) {
 	append(&h.queue, ui.Scroll_Event{pos = pos, delta = delta})
 	h.pointer = pos
