@@ -205,12 +205,13 @@ paint :: proc(cx: ^Context) {
 		first := len(f.draw.instances)
 		stopped := paint_box(cx, f, b)
 		if stopped == nil && b.canvas != 0 {stopped = paint_canvas(cx, f, b, opacity[i])}
+		// What a limit stopped is shown as far as it got, faded like the rest.
+		if opacity[i] < 1 {
+			for &inst in f.draw.instances[first:] {inst = draw.fade(inst, opacity[i])}
+		}
 		if limit, full := stopped.?; full {
 			limit_hit(cx, limit)
 			return
-		}
-		if opacity[i] < 1 {
-			for &inst in f.draw.instances[first:] {inst = draw.fade(inst, opacity[i])}
 		}
 	}
 }
