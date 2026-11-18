@@ -451,8 +451,8 @@ create_swap_chain :: proc(b: ^D3D11_Device, sb: ^D3D11_Surface, target: Hwnd_Tar
 		// The waitable starts signaled. Taken now, it next signals once the first present reached the compositor.
 		win32.WaitForSingleObject(sb.waitable, 0)
 		sb.takes_over = true
-		sb.stretch = {1, 1}
-		sb.shown.undo = {1, 1}
+		// Until the first present, a resize stretches the old surface's frame.
+		sb.stretch, sb.shown = shown_by.stretch, shown_by.shown
 	} else if presentation == .Composition {
 		sb.composition = b.composition
 		sb.composition->AddRef()
@@ -611,7 +611,8 @@ _render_impl :: proc(d: ^Device, state: ^Surface_State, list: ^draw.List) -> Sta
 	if sb.swap_chain == nil {return .Ok}
 	if sb.visual != nil {
 		undo := [2]f32{1, 1} / sb.stretch
-		if undo != sb.shown.undo {
+		// A moved surface's `shown` is the old swap chain's; its own has no matrix yet.
+		if undo != sb.shown.undo || sb.takes_over {
 			scale := dxgi.MATRIX_3X2_F {
 				_11 = undo.x,
 				_22 = undo.y,
@@ -631,17 +632,13 @@ _render_impl :: proc(d: ^Device, state: ^Surface_State, list: ^draw.List) -> Sta
 // sees that display anyway.
 TAKE_OVER_WAIT_MS :: 100
 
-// Shows a moved surface's swap chain in the window's visual, at 1:1, once its
-// first present has reached the compositor. Changing the content before then
+// Shows a moved surface's swap chain in the window's visual once its first
+// present has reached the compositor. That present carried the inverse of the
+// visual's scale, so the frame shows at 1:1. Changing the content before then
 // shows nothing for a composition pass: the FF1 prototype saw black in 7 of 80
 // moves without the wait, and none in 80 with it.
 take_over_visual :: proc(sb: ^D3D11_Surface) -> Status {
 	win32.WaitForSingleObject(sb.waitable, TAKE_OVER_WAIT_MS)
-	identity := dxgi.MATRIX_3X2_F {
-		_11 = 1,
-		_22 = 1,
-	}
-	if hr := sb.visual->SetTransform(&identity); hr < 0 {return status_of(hr)}
 	if hr := sb.visual->SetContent((^win32.IUnknown)(sb.swap_chain)); hr < 0 {return status_of(hr)}
 	if hr := sb.composition->Commit(); hr < 0 {return status_of(hr)}
 	sb.takes_over = false
