@@ -45,6 +45,33 @@ tab_and_shift_tab_walk_the_buttons_in_order_wrap_and_skip_a_disabled_one :: proc
 	testing.expect_value(t, strings.join(got[:], " ", context.temp_allocator), "One Two Three One Three Two One Three")
 }
 
+@(test)
+space_or_enter_on_a_focused_button_clicks_it_once :: proc(t: ^testing.T) {
+	h: uitest.Harness
+	uitest.init(&h, {size = {200, 200}})
+	defer uitest.destroy(&h)
+	s: Focus_App
+	uitest.run(&h, &s, focus_build)
+
+	uitest.key(&h, "space") // nothing is focused: no button to activate
+	uitest.run(&h, &s, focus_build)
+	testing.expect_value(t, s.clicks, 0)
+
+	uitest.key(&h, "tab")
+	uitest.key(&h, "space")
+	uitest.run(&h, &s, focus_build)
+	testing.expect_value(t, s.clicks, 1)
+
+	uitest.key(&h, "enter")
+	uitest.run(&h, &s, focus_build)
+	testing.expect_value(t, s.clicks, 2)
+
+	uitest.key(&h, "tab") // "Two" takes the next press
+	uitest.key(&h, "enter")
+	uitest.run(&h, &s, focus_build)
+	testing.expect_value(t, s.clicks, 2)
+}
+
 // Lines of the draw list that draw a border in One Dark's border_focused.
 focus_borders :: proc(h: ^uitest.Harness) -> int {
 	return strings.count(uitest.dump_draw(h, context.temp_allocator), "border #47679eff")

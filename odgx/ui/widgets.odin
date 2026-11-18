@@ -108,9 +108,10 @@ button :: proc(
 
 	if disabled {
 		s.pressed, s.clicked, s.double_clicked, s.right_clicked = false, false, false, false
-	} else if take_focus || s.pressed {
-		request_focus(cx, s.id, .Explicit)
+		return s
 	}
+	if declare_action(cx, action_of(Std.Activate)) {s.clicked = true}
+	if take_focus || s.pressed {request_focus(cx, s.id, .Explicit)}
 	return s
 }
 
