@@ -166,3 +166,32 @@ a_modal_callback_during_a_frame_leaves_the_window_due :: proc(t: ^testing.T) {
 	testing.expectf(t, run_err == nil, "host.run: %v", run_err)
 	testing.expect_value(t, app.frames, 3)
 }
+
+Field_App :: struct {
+	field: ui.Text_Field,
+}
+
+build_field :: proc(cx: ^ui.Context, app: ^Field_App) {
+	ui.text_field(cx, &app.field, name = "Field", take_focus = true)
+}
+
+// `quit` in the same step as `type` runs after the typed keys reach the field.
+@(test)
+a_quit_right_after_typing_keeps_what_was_typed :: proc(t: ^testing.T) {
+	sync.mutex_lock(&window_tests)
+	defer sync.mutex_unlock(&window_tests)
+	if !script_env(t, "type-quit", "wait 50\ntype abc\nquit\n") {return}
+	defer script_env_clear()
+
+	h: host.Host
+	init_err := host.init(&h, {app_name = "host test"})
+	if !testing.expectf(t, init_err == nil, "host.init: %v", init_err) {return}
+	defer host.destroy(&h)
+	app: Field_App
+	_, open_err := host.open_window(&h, {title = "type-quit", size = {240, 120}}, &app, build_field)
+	if !testing.expectf(t, open_err == nil, "host.open_window: %v", open_err) {return}
+
+	run_err := host.run(&h)
+	testing.expectf(t, run_err == nil, "host.run: %v", run_err)
+	testing.expect_value(t, ui.text_field_string(&app.field), "abc")
+}
