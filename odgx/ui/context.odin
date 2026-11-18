@@ -91,6 +91,23 @@ Limit :: enum u8 {
 }
 Limits_Hit :: distinct bit_set[Limit; u8]
 
+@(private, rodata)
+LIMIT_MESSAGES := [Limit]string {
+	.Boxes     = "TRELLIS: box limit; use uniform_list for long lists or raise Limits.max_boxes",
+	.Depth     = "TRELLIS: depth limit; raise Limits.max_depth",
+	.Slots     = "TRELLIS: state table full; raise Limits.max_slots",
+	.Instances = "TRELLIS: instance limit; raise Limits.max_instances",
+}
+
+// The policy written on Limits, in one place.
+@(private)
+limit_hit :: proc(cx: ^Context, limit: Limit) {
+	when ODIN_DEBUG {
+		panic(LIMIT_MESSAGES[limit])
+	}
+	cx.curr.over_limit += {limit}
+}
+
 OS_Settings :: struct {
 	double_click_ms: i64, // 0 = 500
 	drag_threshold:  f32, // logical px; 0 = 4

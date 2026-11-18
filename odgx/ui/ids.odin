@@ -107,10 +107,10 @@ state_destroy :: proc(t: ^State_Table) {
 
 // Finds or inserts the slot for `id` and stamps it seen. `duplicate` is true
 // when the same Id was already stamped in this frame and pass.
-// At max_slots (the table is kept at most half full): asserts in debug builds.
-// In release builds returns nil and the caller records Limit.Slots: the box
-// still draws, with no fades and no remembered rect. A duplicate keeps the
-// first builder's `loc`, so the diagnostic can name both call sites.
+// At max_slots (the table is kept at most half full) returns nil, and the
+// caller applies the policy on Limits to Limit.Slots: the box still draws, with
+// no fades and no remembered rect. A duplicate keeps the first builder's `loc`,
+// so the diagnostic can name both call sites.
 @(private)
 state_touch :: proc(t: ^State_Table, id: Id, frame: u64, pass: u8, loc: runtime.Source_Code_Location) -> (slot: ^Slot, duplicate: bool) {
 	i := u64(id) & t.mask
@@ -125,12 +125,7 @@ state_touch :: proc(t: ^State_Table, id: Id, frame: u64, pass: u8, loc: runtime.
 		if s.id == 0 {break}
 		i = (i + 1) & t.mask
 	}
-	if len(t.live) == cap(t.live) {
-		when ODIN_DEBUG {
-			panic("TRELLIS: state table full; raise Limits.max_slots")
-		}
-		return nil, false
-	}
+	if len(t.live) == cap(t.live) {return nil, false}
 	t.slots[i] = {
 		id         = id,
 		seen_frame = frame,

@@ -1,6 +1,9 @@
 package ui
 
 import "base:runtime"
+import "core:fmt"
+import "core:strings"
+import "core:unicode/utf8"
 import "trellis:text"
 
 // ---------------------------------------------------------------------------
@@ -102,27 +105,27 @@ Style :: struct {
 }
 
 px :: proc(v: f32) -> Size {
-	unimplemented()
+	return {kind = .Fixed, value = v}
 }
 
 grow :: proc(weight: f32 = 1, min: f32 = 0, max: f32 = 0) -> Size {
-	unimplemented()
+	return {kind = .Grow, value = weight, min = min, max = max}
 }
 
 pct :: proc(fraction: f32) -> Size {
-	unimplemented()
+	return {kind = .Percent, value = fraction}
 }
 
 fit :: proc(min: f32 = 0, max: f32 = 0) -> Size {
-	unimplemented()
+	return {kind = .Fit, min = min, max = max}
 }
 
 pad_all :: proc(v: f32) -> Edges {
-	unimplemented()
+	return {v, v, v, v}
 }
 
 pad_xy :: proc(x, y: f32) -> Edges {
-	unimplemented()
+	return {y, x, y, x}
 }
 
 // ---------------------------------------------------------------------------
@@ -284,25 +287,31 @@ Signal :: struct {
 // A plain box. Direction from style (zero = Row).
 @(deferred_in_out = _box_end)
 div :: proc(cx: ^Context, style := Style{}, id: Id_Source = nil, loc := #caller_location) -> bool {
-	unimplemented()
+	return open_box(cx, style, .Group, {}, id, loc) != nil
 }
 
 // A row whose children are centered on the cross axis (Zed's h_flex).
+// Start is the zero value of Align, so it cannot be asked for here; a row
+// aligned to the start is a div.
 @(deferred_in_out = _box_end)
 h_flex :: proc(cx: ^Context, style := Style{}, id: Id_Source = nil, loc := #caller_location) -> bool {
-	unimplemented()
+	row := style
+	row.dir = .Row
+	if row.align == .Start {row.align = .Center}
+	return open_box(cx, row, .Group, {}, id, loc) != nil
 }
 
 // A column (Zed's v_flex).
 @(deferred_in_out = _box_end)
 v_flex :: proc(cx: ^Context, style := Style{}, id: Id_Source = nil, loc := #caller_location) -> bool {
-	unimplemented()
+	column := style
+	column.dir = .Column
+	return open_box(cx, column, .Group, {}, id, loc) != nil
 }
 
 @(private)
 _box_end :: proc(cx: ^Context, _: Style, _: Id_Source, _: runtime.Source_Code_Location, opened: bool) {
-	// if opened { close_box(cx) }
-	unimplemented()
+	if opened {close_box(cx)}
 }
 
 // Declares what the innermost open box responds to and returns its signal.
@@ -311,35 +320,58 @@ _box_end :: proc(cx: ^Context, _: Style, _: Id_Source, _: runtime.Source_Code_Lo
 // the pointer: plain containers never swallow clicks meant for what is under
 // them.
 interact :: proc(cx: ^Context, senses := DEFAULT_SENSES) -> Signal {
-	// b := current_box(cx); register(cx, b) if it has no slot yet
-	// b.senses += senses
-	// s := signal_for(cx, b.id)     reads cx.routed and the slot
-	// if s.pressed || s.clicked || s.right_clicked || s.scroll != 0 { cx.curr.consumed_input = true }
-	unimplemented()
+	b := current_box(cx)
+	register(cx, b)
+	b.senses += senses
+	s := signal_for(cx, b.id)
+	if s.pressed || s.clicked || s.right_clicked || s.scroll != 0 || s.pinch != 0 {cx.curr.consumed_input = true}
+	return s
 }
 
 // Leaves. A label is text with no identity and no senses: it cannot be clicked
 // and does not cost a state slot. Single-line labels truncate with an ellipsis
 // unless style.wrap is set.
 label :: proc(cx: ^Context, s: string, style := Style{}, loc := #caller_location) {
-	unimplemented()
+	b := add_box(cx, style, .Label, 0, loc)
+	if b == nil {return}
+	b.label = strings.clone(s, cx.curr.allocator)
 }
 
 // One glyph of the Icons font stack. A codepoint that no face in the stack
 // covers draws nothing and keeps the icon's size, so an application without its
 // icon font lays out the same.
+//
+// The box's label holds the codepoint, encoded in UTF-8.
 icon :: proc(cx: ^Context, glyph: Icon, style := Style{}, loc := #caller_location) {
-	unimplemented()
+	b := add_box(cx, style, .Icon, 0, loc)
+	if b == nil {return}
+	bytes, n := utf8.encode_rune(rune(glyph))
+	b.label = strings.clone(string(bytes[:n]), cx.curr.allocator)
 }
 
 // Grows along the parent's main axis.
-spacer :: proc(cx: ^Context) {
-	unimplemented()
+spacer :: proc(cx: ^Context, loc := #caller_location) {
+	style: Style
+	if current_box(cx).style.dir == .Row {style.w = grow()} else {style.h = grow()}
+	add_box(cx, style, .None, 0, loc)
 }
 
 // A 1 px line across the parent's cross axis in theme.colors.border_variant.
-divider :: proc(cx: ^Context) {
-	unimplemented()
+//
+// The line is the box's border on one side, not its fill, so it stays one
+// physical pixel wide at fractional scales, where a 1 px fill would cover one or
+// two pixel rows depending on where it lands.
+divider :: proc(cx: ^Context, loc := #caller_location) {
+	style := Style {
+		border   = cx.desc.theme.colors.border_variant,
+		border_w = 1,
+	}
+	if current_box(cx).style.dir == .Row {
+		style.w, style.h, style.sides = px(1), grow(), {.Left}
+	} else {
+		style.w, style.h, style.sides = grow(), px(1), {.Top}
+	}
+	add_box(cx, style, .None, 0, loc)
 }
 
 // Opens a box under the innermost open box. Shared by every container.
@@ -347,19 +379,57 @@ divider :: proc(cx: ^Context) {
 // hash, so ids are always structural and never depend on whether some call
 // later in the block asked for state. Labels and icons get Id 0.
 @(private)
+//
+// At max_boxes or max_depth the policy on Limits applies: in release builds the
+// result is nil, the container returns false, and its `if` body, with the whole
+// subtree, is skipped.
 open_box :: proc(cx: ^Context, style: Style, role: Role, flags: Box_Flags, id: Id_Source, loc: runtime.Source_Code_Location) -> ^Box {
-	// At max_boxes or max_depth: assert in debug builds ("TRELLIS: box limit; use
-	// uniform_list for long lists or raise Limits.max_boxes"). In release builds
-	// record the limit in cx.curr.over_limit and return nil: the container then
-	// returns false, so its `if` body, and with it the whole subtree, is skipped.
-	// b.id = id_derive(parent.id, id, loc)
-	// if style.hover or style.active sets any field { b.senses += {.Hover}; register(cx, b) }
-	unimplemented()
+	if len(cx.stack) >= cx.limits.max_depth {
+		limit_hit(cx, .Depth)
+		return nil
+	}
+	b := add_box(cx, style, role, id_derive(current_box(cx).id, id, loc), loc)
+	if b == nil {return nil}
+	b.flags = flags
+	append(&cx.stack, Box_Index(len(cx.curr.boxes) - 1))
+	if paint_delta_set(style.hover) || paint_delta_set(style.active) {
+		b.senses += {.Hover}
+		register(cx, b)
+	}
+	return b
+}
+
+// Appends a box as the last child of the innermost open box, or returns nil at
+// max_boxes.
+@(private)
+add_box :: proc(cx: ^Context, style: Style, role: Role, id: Id, loc: runtime.Source_Code_Location) -> ^Box {
+	f := cx.curr
+	if len(f.boxes) > cx.limits.max_boxes {
+		limit_hit(cx, .Boxes)
+		return nil
+	}
+	parent := cx.stack[len(cx.stack) - 1]
+	index := Box_Index(len(f.boxes))
+	append(&f.boxes, Box{id = id, parent = parent, layer = f.boxes[parent].layer, role = role, style = style, loc = loc})
+	if last := f.boxes[parent].last; last != 0 {f.boxes[last].next = index} else {f.boxes[parent].first = index}
+	f.boxes[parent].last = index
+	return &f.boxes[index]
 }
 
 @(private)
 close_box :: proc(cx: ^Context) {
-	unimplemented()
+	ensure(len(cx.stack) > 1, "ui: a box was closed that was never opened")
+	pop(&cx.stack)
+}
+
+@(private)
+current_box :: proc(cx: ^Context) -> ^Box {
+	return &cx.curr.boxes[cx.stack[len(cx.stack) - 1]]
+}
+
+@(private = "file")
+paint_delta_set :: proc(d: Paint_Delta) -> bool {
+	return d.bg != nil || d.border != nil || d.text_color != nil
 }
 
 // Registers a box in the State_Table: claims its slot and checks for a
@@ -367,13 +437,68 @@ close_box :: proc(cx: ^Context) {
 // scrolling, overlays), so layout-only boxes cost no slot and cannot collide.
 // A duplicate asserts in debug builds with both call sites and the parent
 // chain, which points at the loop whose box needs an `id`.
+//
+// Release builds salt the second Id with its occurrence count, so both boxes
+// keep their own slot and only a hover fade can jump.
 @(private)
 register :: proc(cx: ^Context, b: ^Box) {
-	unimplemented()
+	if b.slot != nil {return}
+	slot, duplicate := state_touch(&cx.state, b.id, cx.frame, u8(cx.pass), b.loc)
+	if duplicate {
+		when ODIN_DEBUG {
+			panic(duplicate_message(cx, b, slot))
+		}
+		base := b.id
+		for n := 1; duplicate && n <= len(cx.state.slots); n += 1 {
+			b.id = id_derive(base, n, {})
+			slot, duplicate = state_touch(&cx.state, b.id, cx.frame, u8(cx.pass), b.loc)
+		}
+	}
+	if slot == nil {
+		limit_hit(cx, .Slots)
+		return
+	}
+	b.slot = slot
+}
+
+// Both call sites and the chain of parents, innermost first, which points at
+// the loop whose box needs an `id`.
+@(private = "file")
+duplicate_message :: proc(cx: ^Context, b: ^Box, first: ^Slot) -> string {
+	sb := strings.builder_make(context.temp_allocator)
+	fmt.sbprintf(&sb, "TRELLIS: duplicate id %x in one frame\n  first built at %v\n  again built at %v\n  inside", b.id, first.loc, b.loc)
+	for p := b.parent; p != 0; p = cx.curr.boxes[p].parent {
+		fmt.sbprintf(&sb, "\n    %v", cx.curr.boxes[p].loc)
+	}
+	fmt.sbprint(&sb, "\nGive the box built in a loop an id: ui.div(cx, style, id = i)")
+	return strings.to_string(sb)
 }
 
 // The signal of `id` from cx.routed and the slot's latest rect.
 @(private)
 signal_for :: proc(cx: ^Context, id: Id) -> Signal {
-	unimplemented()
+	r := &cx.routed
+	ix := &cx.ix
+	s := Signal {
+		id             = id,
+		pressed        = r.pressed[.Left] == id,
+		held           = ix.held[.Left] == id,
+		clicked        = r.clicked[.Left] == id,
+		double_clicked = r.clicked[.Left] == id && r.click_count == 2,
+		right_clicked  = r.clicked[.Right] == id,
+		mods           = ix.mods,
+		focused        = ix.focused == id,
+		pointer        = ix.pointer,
+	}
+	for hovered in r.hover[:r.hover_len] {
+		if hovered == id {s.hovered = true}
+	}
+	s.dragging = s.held && ix.dragging[.Left]
+	if s.dragging {s.drag_delta = r.drag_delta}
+	if r.scroll_target == id {
+		s.scroll = r.scroll
+		s.pinch = r.pinch_log2
+	}
+	if slot := state_find(&cx.state, id); slot != nil {s.rect = slot.rect}
+	return s
 }
