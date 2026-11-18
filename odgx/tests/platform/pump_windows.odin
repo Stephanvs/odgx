@@ -73,6 +73,36 @@ a_wake_before_the_pump_ends_its_wait :: proc(t: ^testing.T) {
 	testing.expectf(t, waited < time.Second, "pump returned after %v", waited)
 }
 
+// A message another thread sends is delivered by the first look at the queue,
+// even a look that finds nothing posted. Its event must end the pump.
+@(test)
+a_close_sent_from_another_thread_ends_a_pump_that_waits_forever :: proc(t: ^testing.T) {
+	f: Fixture
+	if !fixture_open(&f, t) {return}
+	defer fixture_close(&f)
+
+	sender := thread.create_and_start_with_data(rawptr(f.hwnd), proc(hwnd: rawptr) {
+		win32.SendMessageW(win32.HWND(hwnd), win32.WM_CLOSE, 0, 0)
+	})
+	// GetQueueStatus reports the sent message without delivering it.
+	for _ in 0 ..< 2000 {
+		if win32.GetQueueStatus(win32.QS_SENDMESSAGE) >> 16 != 0 {break}
+		time.sleep(time.Millisecond)
+	}
+	r: Rescue
+	rescue_start(&r, f.hwnd)
+	start := time.tick_now()
+	platform.pump(&f.p, -1, nil, &f.out)
+	waited := time.tick_since(start)
+	rescue_stop(&r)
+	thread.join(sender)
+	thread.destroy(sender)
+	testing.expectf(t, waited < time.Second, "pump returned after %v", waited)
+	events := make([dynamic]ui.Event, context.temp_allocator)
+	for out in f.out {append(&events, out.event)}
+	expect_events(t, events[:], {ui.Window_Event{kind = .Close_Requested}})
+}
+
 @(test)
 a_signaled_waitable_ends_the_wait :: proc(t: ^testing.T) {
 	f: Fixture
