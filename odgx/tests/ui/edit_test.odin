@@ -161,3 +161,23 @@ undo_and_redo_walk_the_history_of_edits :: proc(t: ^testing.T) {
 	testing.expect_value(t, undone, 7)
 	testing.expect_value(t, marked_of(&f), "abc|")
 }
+
+// Undo puts the caret and the selection back where they were just before the
+// edit it takes back, also when they moved after the edit before that one.
+@(test)
+undo_puts_the_caret_and_selection_back_where_they_were_before_the_edit :: proc(t: ^testing.T) {
+	f: ui.Text_Field
+	ui.text_field_set(&f, "ab")
+	ui.text_field_insert(&f, "c")
+	ui.text_field_edit(&f, .Move_Line_Start)
+	ui.text_field_insert(&f, "x")
+	testing.expect_value(t, marked_of(&f), "x|abc")
+	ui.text_field_edit(&f, .Undo)
+	testing.expect_value(t, marked_of(&f), "|abc")
+
+	ui.text_field_edit(&f, .Select_Line_End)
+	ui.text_field_insert(&f, "y")
+	testing.expect_value(t, marked_of(&f), "y|")
+	ui.text_field_edit(&f, .Undo)
+	testing.expect_value(t, marked_of(&f), "^abc|")
+}
