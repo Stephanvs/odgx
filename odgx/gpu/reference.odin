@@ -417,8 +417,15 @@ reference_atlases_destroy :: proc(atlases: ^Reference_Atlases, allocator := cont
 	}
 }
 
+// The steps of a filter weight between two texels. A Direct3D 11 sampler
+// truncates each weight to D3D11_SUBTEXEL_FRACTIONAL_BIT_COUNT bits, which is 8.
+@(private = "file")
+SUBTEXEL_STEPS :: 256
+
 // Bilinear filtering with clamped addressing on one page, as the backend's
-// sampler does. Mono texels read into .r.
+// sampler does, weights truncated to SUBTEXEL_STEPS. Mono texels read into .r.
+// The truncation matters for distance fields: drawn near one texel per pixel,
+// a field 1/1000 off moves an edge pixel by about 3 of 255.
 @(private = "file")
 sample :: proc(atlas: ^Reference_Atlas, page: int, uv: [2]f32) -> [4]f32 {
 	if page >= len(atlas.pages) || atlas.pages[page] == nil {return 0}
@@ -426,6 +433,7 @@ sample :: proc(atlas: ^Reference_Atlas, page: int, uv: [2]f32) -> [4]f32 {
 	t := uv * f32(atlas.page_size) - 0.5
 	base := [2]f32{math.floor(t.x), math.floor(t.y)}
 	f := t - base
+	f = {math.floor(f.x * SUBTEXEL_STEPS), math.floor(f.y * SUBTEXEL_STEPS)} / SUBTEXEL_STEPS
 	fetch :: proc(atlas: ^Reference_Atlas, texels: []u8, x, y: int) -> [4]f32 {
 		last := atlas.page_size - 1
 		at := (clamp(y, 0, last) * atlas.page_size + clamp(x, 0, last)) * atlas.texel_bytes
