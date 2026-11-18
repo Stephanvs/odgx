@@ -84,6 +84,41 @@ a_chord_that_times_out_takes_the_shorter_binding :: proc(t: ^testing.T) {
 	testing.expect_value(t, s, Chord_App{killed = 1})
 }
 
+Find_App :: struct {
+	field:  ui.Text_Field,
+	open:   bool,
+	killed: int,
+}
+
+// Open shows a field and focuses it.
+find_build :: proc(cx: ^ui.Context, s: ^Find_App) {
+	opening := ui.action(cx, Cmd.Open)
+	if opening {s.open = true}
+	if ui.action(cx, Cmd.Kill) {s.killed += 1}
+	if s.open {ui.text_field(cx, &s.field, placeholder = "Find", take_focus = opening)}
+}
+
+// The action a timed-out chord takes is built before the keys typed after it
+// are routed, so they reach the field that action opened.
+@(test)
+a_key_typed_after_a_chord_times_out_goes_where_the_timeout_action_put_focus :: proc(t: ^testing.T) {
+	k: Keys
+	keys_init(&k, {300, 100}, {{"ctrl-k", .Open, ""}, {"ctrl-k ctrl-o", .Kill, ""}})
+	defer keys_destroy(&k)
+	s: Find_App
+	uitest.run(&k.h, &s, find_build)
+	uitest.key(&k.h, "ctrl-k")
+	uitest.run(&k.h, &s, find_build)
+	testing.expect(t, !s.open, "the chord waits for its second keystroke")
+
+	uitest.advance(&k.h, 1500)
+	uitest.type_text(&k.h, "x")
+	uitest.run(&k.h, &s, find_build)
+	testing.expect(t, s.open)
+	testing.expect_value(t, ui.text_field_string(&s.field), "x")
+	testing.expect_value(t, s.killed, 0)
+}
+
 Bubble_App :: struct {
 	root, outer, inner: int,
 }
