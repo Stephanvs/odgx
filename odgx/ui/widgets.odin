@@ -309,10 +309,12 @@ text_field :: proc(
 	}
 	hint := strings.clone(placeholder, cx.curr.allocator)
 	b.name = strings.clone(name, cx.curr.allocator) if name != "" else hint
-	// Focus moves after the frame's last pass. A request for this field made
-	// in either pass already counts, so the frame that takes focus shows it.
+	// Focus moves after the frame's last pass. An explicit request made in
+	// either pass already counts, for this field and against the one that has
+	// focus, so the frame that moves focus shows one caret, in its new place.
 	if take_focus || s.pressed {request_focus(cx, s.id, .Explicit)}
-	focused := s.focused || cx.focus_requests[.Explicit] == s.id
+	explicit := cx.focus_requests[.Explicit]
+	focused := explicit == s.id if explicit != 0 else s.focused
 	// A field that lost focus drops its composition: the input method stops
 	// composing once Ime_State is no longer active.
 	if !focused {f.compose_len, f.compose_caret = 0, 0}
