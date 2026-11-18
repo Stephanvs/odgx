@@ -2,7 +2,7 @@
 build/
 
 # The task runner's own executable and debug files. `odin run tools/task`
-# deletes them after the run unless it gets -keep-executable.
+# leaves them here when the runner exits non-zero or gets -keep-executable.
 /task
 /task.exe
 /task.pdb
