@@ -29,6 +29,8 @@ Picture :: struct {
 render :: proc(t: ^testing.T, renderer: Renderer, list: ^draw.List, loc := #caller_location) -> Picture {
 	img, err := RENDER[renderer](list)
 	testing.expectf(t, err == .None, "%v failed: %v", renderer, err, loc = loc)
+	size := [2]int{img.width, img.height}
+	testing.expectf(t, size == {int(list.size_px.x), int(list.size_px.y)}, "%v drew %v pixels for a list of %v", renderer, size, list.size_px, loc = loc)
 	return {renderer, img}
 }
 

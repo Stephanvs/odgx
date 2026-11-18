@@ -26,6 +26,7 @@ rects_example_matches_its_golden :: proc(t: ^testing.T) {
 	img, err := gpu.capture_list(&list, nil)
 	testing.expect_value(t, err, gpu.Error.None)
 	defer delete(img.pixels)
+	if !testing.expect_value(t, [3]int{img.width, img.height, img.channels}, [3]int{480, 320, 4}) {return}
 	path := GOLDEN_DIR + "/rects.png"
 
 	when WRITE_GOLDENS {
@@ -40,8 +41,7 @@ rects_example_matches_its_golden :: proc(t: ^testing.T) {
 		testing.expectf(t, load_err == nil, "cannot decode %s: %v", path, load_err)
 		if load_err != nil {return}
 		defer png.destroy(golden)
-		testing.expect_value(t, [3]int{golden.width, golden.height, golden.channels}, [3]int{480, 320, 4})
-		if len(golden.pixels) != len(img.pixels) {return}
+		if !testing.expect_value(t, [3]int{golden.width, golden.height, golden.channels}, [3]int{480, 320, 4}) {return}
 
 		worst, differing := 0, 0
 		for i in 0 ..< len(img.pixels) {
