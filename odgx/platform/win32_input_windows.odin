@@ -168,14 +168,19 @@ typed_string :: proc(units: []u16, b: ^Win32) -> string {
 }
 
 // Takes the characters TranslateMessage queued for the key press being handled,
-// so the press carries them. A dead key queues WM_DEADCHAR, which types nothing.
-// WM_SYSCHAR (an Alt mnemonic) stays queued for DefWindowProc.
-typed_text :: proc(b: ^Win32, hwnd: win32.HWND) -> string {
+// so the press carries them. TranslateMessage gives them the press's own
+// lParam, and they lead the queued characters, because posted messages are
+// read before the next input. A character with another lParam came from
+// elsewhere: it stays queued and arrives as its own Text_Event. A dead key
+// queues WM_DEADCHAR, which types nothing. WM_SYSCHAR (an Alt mnemonic) stays
+// queued for DefWindowProc.
+typed_text :: proc(b: ^Win32, hwnd: win32.HWND, lparam: win32.LPARAM) -> string {
 	units: [MAX_TYPED_UNITS]u16
 	n := 0
 	msg: win32.MSG
 	for _ in 0 ..< MAX_TYPED_UNITS {
-		if !win32.PeekMessageW(&msg, hwnd, win32.WM_CHAR, win32.WM_DEADCHAR, win32.PM_REMOVE) {break}
+		if !win32.PeekMessageW(&msg, hwnd, win32.WM_CHAR, win32.WM_DEADCHAR, win32.PM_NOREMOVE) || msg.lParam != lparam {break}
+		win32.PeekMessageW(&msg, hwnd, win32.WM_CHAR, win32.WM_DEADCHAR, win32.PM_REMOVE)
 		if msg.message == win32.WM_CHAR {
 			units[n] = u16(msg.wParam)
 			n += 1
@@ -311,7 +316,7 @@ input_message :: proc(p: ^Platform, w: Window, hwnd: win32.HWND, msg: win32.UINT
 	case win32.WM_KEYDOWN, win32.WM_SYSKEYDOWN:
 		// The input method owns this press.
 		if wparam == win32.VK_PROCESSKEY {return 0, false}
-		text := typed_text(b, hwnd)
+		text := typed_text(b, hwnd, lparam)
 		if wparam == win32.VK_PACKET {
 			// Characters sent as keystrokes by an emoji picker or another program.
 			if text != "" {emit_input(b, w, ui.Text_Event{text = text})}
