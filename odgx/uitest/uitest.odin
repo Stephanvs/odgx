@@ -287,7 +287,12 @@ scroll :: proc(h: ^Harness, pos: ui.Logical, delta: ui.Logical) {
 // in their Frame_Input, and a Resized window event is queued (and a
 // Scale_Changed one when the scale changed).
 resize :: proc(h: ^Harness, size: ui.Logical, scale: f32 = 0) {
-	unimplemented()
+	h.size = size
+	send(h, ui.Window_Event{kind = .Resized})
+	if scale != 0 && scale != h.scale {
+		h.scale = scale
+		send(h, ui.Window_Event{kind = .Scale_Changed})
+	}
 }
 
 // Queues any event exactly as the platform would deliver it. For what the

@@ -1,5 +1,6 @@
 package ui_test
 
+import "core:strings"
 import "core:testing"
 import "trellis:ui"
 import "trellis:uitest"
@@ -53,4 +54,31 @@ a_press_outside_an_open_menu_closes_it_and_reaches_nothing_else :: proc(t: ^test
 	uitest.click_at(&h, {14, below.rect.min.y + 4})
 	uitest.run(&h, &s, menu_build)
 	testing.expect_value(t, s.below_clicks, 1)
+}
+
+// A menu fades in over hover_fade_ms (60 ms) from the frame it opens: its fill
+// is transparent there, then 1 - 2^(-16.7 / 60) = 17.5 percent opaque one
+// 60 Hz frame later.
+@(test)
+a_menu_fades_in_from_the_frame_it_opens :: proc(t: ^testing.T) {
+	h: uitest.Harness
+	uitest.init(&h, {size = {300, 200}})
+	defer uitest.destroy(&h)
+	s: Menu_App
+	uitest.run(&h, &s, menu_build)
+	below, _ := uitest.find(&h, {role = .Button, name = "Below"})
+	uitest.click(&h, below, .Right)
+	r := uitest.run(&h, &s, menu_build)
+	testing.expect(t, ui.popup_is_open(s.menu))
+	testing.expect(t, strings.contains(uitest.dump_draw(&h, context.temp_allocator), "#2f343e00 border"), "transparent in the frame it opens")
+	testing.expect(t, r.next.asap)
+
+	r = uitest.run(&h, &s, menu_build)
+	testing.expect(t, strings.contains(uitest.dump_draw(&h, context.temp_allocator), "#2f343e2c border"), "17 percent one frame later")
+	testing.expect(t, r.next.asap)
+
+	uitest.advance(&h, 1000)
+	r = uitest.run(&h, &s, menu_build)
+	testing.expect(t, strings.contains(uitest.dump_draw(&h, context.temp_allocator), "#2f343eff border"), "opaque once the fade ends")
+	testing.expect(t, !r.next.asap)
 }

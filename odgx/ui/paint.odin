@@ -13,7 +13,8 @@ import "trellis:text"
 //                   Click, and modality is Pointer
 //   active target = ix.held[.Left] == id
 //   focus target  = ix.focused == id && ix.focus_visible
-//   open target   = 1 while an overlay is open
+//   open target   = 1 while an overlay is open, from 0 in the frame it opens
+//                   (see opens_overlay)
 //   t += (target - t) * (1 - exp2(-cx.dt / tau)),  tau = theme.metrics.hover_fade_ms
 //   snap to the targets once no box that reads the fades (the box, and the
 //   boxes whose fade_from names it) paints differently at t than at the
@@ -75,8 +76,26 @@ animate :: proc(cx: ^Context) -> bool {
 		} else {
 			b.slot.hot_t, b.slot.active_t, b.slot.focus_t = targets[i][0], targets[i][1], targets[i][2]
 		}
+		if !opens_overlay(f, &b) {continue}
+		slot := b.slot
+		if slot.born_frame == cx.frame {
+			slot.open_t = 1 if tau <= 0 else 0
+		} else {
+			slot.open_t += (1 - slot.open_t) * step
+		}
+		// Past this, the overlay's alpha is within one 8-bit step of opaque.
+		if slot.open_t > 0.996 {slot.open_t = 1}
+		if slot.open_t < 1 {moving = true}
 	}
 	return moving
+}
+
+// The box an overlay opens with: the first box under its layer's root (a
+// menu, a modal's scrim). It and everything inside it fade in by Slot.open_t,
+// over hover_fade_ms like every other fade, from the frame it is first built.
+@(private = "file")
+opens_overlay :: proc(f: ^Frame, b: ^Box) -> bool {
+	return b.layer > 0 && b.parent != 0 && f.boxes[b.parent].parent == 0 && b.slot != nil
 }
 
 // The fill, border, and text colors of `b` with its looks mixed in at fades
@@ -152,6 +171,8 @@ Scrollbar_Decoration :: struct {
 //           another, and the text completes there), Failed skips the glyph for
 //           good and is reported in the trace. Truncate with "…" when the run
 //           overflows and wrap is off; one line per Frame.lines entry when wrapped.
+//   opacity an opening overlay's Slot.open_t scales the alpha of everything it
+//           and its subtree emit
 //   limits  draw.push returns false at max_instances: record Limit.Instances in
 //           f.over_limit and stop emitting; the frame shows what fit.
 //   decoration (caret, selection, composition underline, scrollbar, chrome
@@ -169,10 +190,21 @@ paint :: proc(cx: ^Context) {
 	scale := cx.input.scale
 	size_px := [2]i32{i32(math.round(cx.input.size.x * scale)), i32(math.round(cx.input.size.y * scale))}
 	draw.list_reset(&f.draw, size_px, cx.desc.theme.colors.background)
+	opacity := make([]f32, len(f.boxes), f.allocator)
 	for i in paint_order(f) {
-		if !paint_box(cx, f, &f.boxes[i]) {
+		b := &f.boxes[i]
+		opacity[i] = opacity[b.parent] if b.parent != 0 else 1
+		if opens_overlay(f, b) {opacity[i] *= b.slot.open_t}
+		first := len(f.draw.instances)
+		if !paint_box(cx, f, b) {
 			limit_hit(cx, .Instances)
 			return
+		}
+		if opacity[i] < 1 {
+			for &inst in f.draw.instances[first:] {
+				inst.color.a = u8(f32(inst.color.a) * opacity[i])
+				inst.color2.a = u8(f32(inst.color2.a) * opacity[i])
+			}
 		}
 	}
 }
