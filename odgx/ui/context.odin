@@ -372,7 +372,7 @@ frame :: proc(cx: ^Context, input: Frame_Input, build: Build_Proc, user: rawptr)
 	}
 
 	publish_cursor(cx)
-	if cx.focus_requests != {} {resolve_focus(cx)}
+	resolve_focus(cx)
 	publish_ime(cx)
 	animating := animate(cx)
 	paint(cx)

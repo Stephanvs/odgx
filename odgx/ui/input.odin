@@ -357,12 +357,15 @@ Routed :: struct {
 //           whichever end the content has reached, for as long as each arrives
 //           within SCROLL_LATCH_MS of the last and the pointer stays within
 //           SCROLL_LATCH_SLOP of where the run began. A press ends the run,
-//           and so does a target that is no longer in the snapshot. A
+//           and so does a target that is no longer in the snapshot or that
+//           a box with Block now covers at the pointer (a modal's scrim). A
 //           Scroll_Event carries no time, so the run is timed by the frame's.
 //   Pinch   same target as a scroll; deltas sum into pinch_log2.
 //
 // Keys: the focus path is the chain of prev.dispatch nodes from the one for
-// ix.focused up to the root (parent indices). Each keystroke joins ix.pending.
+// ix.focused up to the root (parent indices). While a modal is open, focus
+// that it does not allow (see modal_allows) counts as focus on the modal, so
+// no key reaches what is under it. Each keystroke joins ix.pending.
 //   Text preference: if the focused box accepts text and the press carries
 //   text (Key_Event.text), it is typing, not a binding. The modifiers are not
 //   consulted: the platform filled `text` only for a press that types, AltGr
@@ -400,14 +403,15 @@ Routed :: struct {
 route :: proc(prev: ^Routing_Snapshot, ix: ^Interaction, km: ^Keymap, input: Frame_Input, settings: OS_Settings) -> (r: Routed, taken: int) {
 	double_click_ns := (settings.double_click_ms if settings.double_click_ms > 0 else 500) * 1_000_000
 	slop := settings.drag_threshold if settings.drag_threshold > 0 else 4
-	text_target := ix.focused if accepts_text(prev, ix.focused) else 0
-	path := focus_path(prev, ix.focused)
+	focused := ix.focused if modal_allows(prev, ix.focused) else prev.modal
+	text_target := focused if accepts_text(prev, focused) else 0
+	path := focus_path(prev, focused)
 	contexts := path.contexts[:path.context_count]
 	events := input.events
 	if ix.pending_len > 0 && input.time_ns >= ix.pending_deadline_ns {
 		if wait, waiting := keymap_match(km, ix.pending[:ix.pending_len], contexts).(Match_Partial); waiting {
 			if a, complete := wait.on_timeout.?; complete {
-				deliver(prev, ix, &r, a, &path)
+				deliver(prev, ix, &r, a, focused, &path)
 				events = nil
 			}
 		}
@@ -480,7 +484,7 @@ route :: proc(prev: ^Routing_Snapshot, ix: ^Interaction, km: ^Keymap, input: Fra
 				ix.pending_deadline_ns = input.time_ns + CHORD_TIMEOUT_MS * 1_000_000
 			case Match_Full:
 				ix.pending_len = 0
-				deliver(prev, ix, &r, v.action, &path)
+				deliver(prev, ix, &r, v.action, focused, &path)
 				taken = i + 1
 				break batch
 			}
@@ -557,12 +561,31 @@ focus_path :: proc(s: ^Routing_Snapshot, focused: Id) -> (p: Focus_Path) {
 	return
 }
 
+// Whether the topmost open modal lets `id` have focus: it is the modal or
+// inside it, or it sits in a layer above it (a menu opened from the modal).
+// Everything else is under the modal, a sibling modal below it included, and
+// gets no key while it is open. True when no modal is open.
+@(private)
+modal_allows :: proc(s: ^Routing_Snapshot, id: Id) -> bool {
+	if s.modal == 0 {return true}
+	if id == 0 {return false}
+	for &h in s.hitboxes {
+		if h.id == id && h.layer > s.modal_layer {return true}
+	}
+	path := focus_path(s, id)
+	for node in path.nodes[:path.len] {
+		if s.dispatch[node].id == s.modal {return true}
+	}
+	return false
+}
+
 // Records a matched action: the router's own focus moves, or a Routed_Action
 // for the innermost box on the focus path that declared a handler for it.
+// `focused` is the box the path starts from.
 @(private = "file")
-deliver :: proc(s: ^Routing_Snapshot, ix: ^Interaction, r: ^Routed, a: Action, path: ^Focus_Path) {
+deliver :: proc(s: ^Routing_Snapshot, ix: ^Interaction, r: ^Routed, a: Action, focused: Id, path: ^Focus_Path) {
 	if a == action_of(Std.Focus_Next) || a == action_of(Std.Focus_Prev) {
-		move_focus(s, ix, +1 if a == action_of(Std.Focus_Next) else -1)
+		move_focus(s, ix, focused, +1 if a == action_of(Std.Focus_Next) else -1)
 		return
 	}
 	if len(s.dispatch) == 0 || r.action_count == MAX_ROUTED_ACTIONS {return}
@@ -580,22 +603,21 @@ deliver :: proc(s: ^Routing_Snapshot, ix: ^Interaction, r: ^Routed, a: Action, p
 	r.action_count += 1
 }
 
-// The next focus stop after the focused one in `step`'s direction, wrapping,
-// among the stops of the same focus scope. While a modal is open, focus below
-// it counts as no focus, and Tab goes into the modal.
+// The next focus stop after `focused` in `step`'s direction, wrapping, among
+// the stops of the same focus scope. While a modal is open, `focused` is the
+// modal itself unless the modal allows the focused box, so Tab goes into it.
 @(private = "file")
-move_focus :: proc(s: ^Routing_Snapshot, ix: ^Interaction, step: int) {
+move_focus :: proc(s: ^Routing_Snapshot, ix: ^Interaction, focused: Id, step: int) {
 	stops := s.focus_order[:]
 	n := len(stops)
 	if n == 0 {return}
 	at := -1
 	for stop, i in stops {
-		if stop.id == ix.focused {
+		if stop.id == focused {
 			at = i
 			break
 		}
 	}
-	if s.modal != 0 && at >= 0 && stops[at].layer < s.modal_layer {at = -1}
 	scope := stops[at].scope if at >= 0 else stops[n - 1].scope
 	if at < 0 && s.modal != 0 {scope = s.modal}
 	start := at if at >= 0 else (-1 if step > 0 else n)
@@ -780,7 +802,7 @@ release :: proc(s: ^Routing_Snapshot, ix: ^Interaction, r: ^Routed, e: Pointer_E
 @(private = "file")
 scroll_target :: proc(s: ^Routing_Snapshot, ix: ^Interaction, pos, delta: Logical, now_ns: i64) -> Id {
 	LATCH_NS :: SCROLL_LATCH_MS * 1_000_000
-	if latch, running := ix.scroll_latch.?; running && now_ns <= latch.deadline_ns && !far(pos, latch.origin, SCROLL_LATCH_SLOP) {
+	if latch, running := ix.scroll_latch.?; running && now_ns <= latch.deadline_ns && !far(pos, latch.origin, SCROLL_LATCH_SLOP) && !blocked_above(s, pos, latch.target) {
 		for &h in s.hitboxes {
 			if h.id != latch.target {continue}
 			ix.scroll_latch = Scroll_Latch{latch.target, latch.origin, now_ns + LATCH_NS}
@@ -809,6 +831,18 @@ scroll_target :: proc(s: ^Routing_Snapshot, ix: ^Interaction, pos, delta: Logica
 	target := roomy if roomy != 0 else first
 	ix.scroll_latch = Scroll_Latch{target, pos, now_ns + LATCH_NS} if target != 0 else nil
 	return target
+}
+
+// Whether a box that blocks the pointer at `p` (a modal's scrim, a menu) lies
+// above `id`. A latched run of scrolls ends there: it may go on while the
+// pointer leaves its box, but not through something that has opened over it.
+@(private = "file")
+blocked_above :: proc(s: ^Routing_Snapshot, p: Logical, id: Id) -> bool {
+	u := under(s, p)
+	for h in under_next(&u) {
+		if h.id == id {return false}
+	}
+	return u.blocked
 }
 
 // Appends typed text to Routed.text. The first piece is used as it is; a
@@ -875,9 +909,17 @@ request_focus :: proc(cx: ^Context, id: Id, priority: Focus_Priority) {
 	if id != 0 {cx.focus_requests[priority] = id}
 }
 
-// Autofocus targets resolve against this frame's focus order, which only
-// exists after layout and collect; that is why resolution happens here and not
-// inside the widget call.
+// Runs every frame, after the last pass, against this frame's routing
+// snapshot, which only exists after layout and collect; that is why
+// resolution happens here and not inside the widget call.
+//
+//   Autofocus  the first focus stop of the scope it names, or the scope itself
+//              (a modal with nothing to focus takes the keys itself)
+//   Restore    the box it names, or, when the topmost open modal does not
+//              allow that box, that modal's first stop or the modal
+//   Explicit   the box it names
+// Afterwards focus on a box that this frame did not build goes: nothing has
+// focus.
 //
 // Focus that a press or take_focus moved is not shown as a focus look
 // (Interaction.focus_visible); the other priorities leave that as it was.
@@ -887,25 +929,36 @@ request_focus :: proc(cx: ^Context, id: Id, priority: Focus_Priority) {
 // build, so a move by either asks for another frame to draw it.
 @(private)
 resolve_focus :: proc(cx: ^Context) {
+	s := &cx.curr.routing
+	focused := cx.ix.focused
 	for priority in ([3]Focus_Priority{.Explicit, .Autofocus, .Restore}) {
 		target := cx.focus_requests[priority]
-		if priority == .Autofocus && target != 0 {
-			scope := target
-			target = 0
-			for stop in cx.curr.routing.focus_order {
-				if stop.scope == scope {
-					target = stop.id
-					break
-				}
-			}
-		}
 		if target == 0 {continue}
-		if priority == .Explicit {
+		switch priority {
+		case .Explicit:
 			cx.ix.focus_visible = false
-		} else if target != cx.ix.focused {
-			cx.request = true
+		case .Autofocus:
+			target = first_stop(s, target)
+			if target != cx.ix.focused {cx.request = true}
+		case .Restore:
+			if !modal_allows(s, target) {target = first_stop(s, s.modal)}
+			if target != cx.ix.focused {cx.request = true}
 		}
-		cx.ix.focused = target
-		return
+		focused = target
+		break
 	}
+	built := false
+	for &d in s.dispatch {
+		if d.id == focused {built = true}
+	}
+	cx.ix.focused = focused if built else 0
+}
+
+// The first focus stop in `scope`, or the scope itself when it has none.
+@(private = "file")
+first_stop :: proc(s: ^Routing_Snapshot, scope: Id) -> Id {
+	for stop in s.focus_order {
+		if stop.scope == scope {return stop.id}
+	}
+	return scope
 }
