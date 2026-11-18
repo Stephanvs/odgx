@@ -136,29 +136,82 @@ Error :: enum u8 {
 	Too_Many_Layers,
 }
 
+// The clip and transform tables are indexed by u16 and hold at most this many entries.
+@(private)
+TABLE_LIMIT :: 65_535
+
+// Starting capacities of the tables that grow: commands (push_retained grows
+// them) and uploads (the text system appends to them).
+@(private)
+CMDS_RESERVE :: 64
+@(private)
+UPLOADS_RESERVE :: 64
+
+// Allocates every buffer the list will use: room for max_instances instances,
+// and full clip and transform tables, so a frame never grows them. Afterwards
+// the list is empty, sized 0 x 0, ready for list_reset. On an error the list
+// holds nothing and list_destroy is still safe to call.
 list_init :: proc(l: ^List, max_instances: int, allocator := context.allocator) -> mem.Allocator_Error {
-	unimplemented()
+	l^ = {max_instances = max_instances}
+	err: mem.Allocator_Error
+	l.cmds, err = make([dynamic]Cmd, 0, CMDS_RESERVE, allocator)
+	if err == nil {l.instances, err = make([dynamic]Instance, 0, max_instances, allocator)}
+	if err == nil {l.clips, err = make([dynamic]Rect, 0, TABLE_LIMIT, allocator)}
+	if err == nil {l.xforms, err = make([dynamic]Xform, 0, TABLE_LIMIT, allocator)}
+	if err == nil {l.uploads, err = make([dynamic]Texture_Upload, 0, UPLOADS_RESERVE, allocator)}
+	if err != nil {
+		list_destroy(l)
+		return err
+	}
+	list_reset(l, {}, {})
+	return nil
 }
 
+// Frees every buffer and leaves the zero List.
 list_destroy :: proc(l: ^List) {
-	unimplemented()
+	delete(l.cmds)
+	delete(l.instances)
+	delete(l.clips)
+	delete(l.xforms)
+	delete(l.uploads)
+	l^ = {}
 }
 
 // Empties the list for a new frame and keeps its capacity. Re-adds clips[0] (the
 // whole target) and xforms[0] (identity) so index 0 always means "none".
 list_reset :: proc(l: ^List, size_px: [2]i32, clear: Color) {
-	unimplemented()
+	resize(&l.cmds, 0)
+	resize(&l.instances, 0)
+	resize(&l.clips, 0)
+	resize(&l.xforms, 0)
+	resize(&l.uploads, 0)
+	append(&l.clips, Rect{max = {f32(size_px.x), f32(size_px.y)}})
+	append(&l.xforms, XFORM_IDENTITY)
+	l.clear = clear
+	l.size_px = size_px
 }
 
 // Returns the index for `r` (target pixels). Consecutive equal clips share an
 // index. The table holds at most 65,535 entries; more is a programmer error.
 push_clip :: proc(l: ^List, r: Rect) -> u16 {
-	unimplemented()
+	last := len(l.clips) - 1
+	if l.clips[last] == r {return u16(last)}
+	ensure(len(l.clips) < TABLE_LIMIT, "draw.List holds at most 65,535 clips")
+	append(&l.clips, r)
+	return u16(last + 1)
 }
 
+// Returns the index for `xf`. Consecutive equal transforms share an index, so
+// pushing XFORM_IDENTITY first returns 0. A scale that is not positive means the
+// Xform was zero-initialized, not built: a programmer error. The table holds at
+// most 65,535 entries; more is a programmer error.
 push_xform :: proc(l: ^List, xf: Xform) -> u16 {
-	// ensure(xf.scale > 0, "an Xform must be built, not zero-initialized")
-	unimplemented()
+	ensure(xf.scale > 0, "an Xform must be built, not zero-initialized")
+	last := len(l.xforms) - 1
+	if l.xforms[last] == xf {return u16(last)}
+	ensure(len(l.xforms) < TABLE_LIMIT, "draw.List holds at most 65,535 transforms")
+	append(&l.xforms, xf)
+	return u16(last + 1)
 }
 
 // Appends an instance to the open Cmd_Instances run, opening one when the last
@@ -166,14 +219,44 @@ push_xform :: proc(l: ^List, xf: Xform) -> u16 {
 // max_instances: the caller (ui paint) records the overflow and keeps going, so
 // a frame that asks for too much draws what fit instead of stopping the program.
 push :: proc(l: ^List, inst: Instance) -> bool {
-	unimplemented()
+	if len(l.instances) >= l.max_instances {return false}
+	assert(int(inst.clip) < len(l.clips) && int(inst.xform) < len(l.xforms), "the instance refers to a clip or transform this list does not hold")
+	run: ^Cmd_Instances
+	if len(l.cmds) > 0 {run, _ = &l.cmds[len(l.cmds) - 1].(Cmd_Instances)}
+	if run != nil {
+		run.count += 1
+	} else {
+		// list_init and push_retained keep this slot spare, so pushing an instance never allocates.
+		assert(len(l.cmds) < cap(l.cmds))
+		append(&l.cmds, Cmd_Instances{first = u32(len(l.instances)), count = 1})
+	}
+	append(&l.instances, inst)
+	return true
 }
 
 // Appends a retained draw, closing the open immediate run so order is kept.
+// It draws the whole layer as it is now: its count and version are recorded.
+// A stale handle is a programmer error. The command table grows here, never in
+// `push`; if it cannot grow, the draw is dropped and the frame shows the rest.
 push_retained :: proc(l: ^List, store: ^Retained_Store, layer: Retained, xform, clip: u16) {
-	// assert(layer.extent * l.xforms[xform].scale <= RETAINED_COORD_LIMIT,
-	//        "retained layer too far from the world origin for this zoom: see retained.odin")
-	unimplemented()
+	rl := retained_layer(store, layer)
+	ensure(rl != nil, "stale retained handle")
+	assert(int(clip) < len(l.clips), "push_retained: no such clip in this list")
+	assert(
+		rl.extent * l.xforms[xform].scale <= RETAINED_COORD_LIMIT,
+		"retained layer too far from the world origin for this zoom: see retained.odin",
+	)
+	if cap(l.cmds) - len(l.cmds) < 2 {
+		if reserve(&l.cmds, 2 * cap(l.cmds) + 2) != nil {return}
+	}
+	append(&l.cmds, Cmd_Retained{layer = layer, count = u32(rl.count), xform = xform, clip = clip, version = rl.version})
+}
+
+@(private)
+Hash_Header :: struct {
+	counts:  [4]u32, // cmds, instances, clips, xforms: keeps the table boundaries in the hash
+	size_px: [2]i32,
+	clear:   Color,
 }
 
 // XXH3 over cmds (with each retained layer's version), instances, clips, xforms,
@@ -188,9 +271,34 @@ push_retained :: proc(l: ^List, store: ^Retained_Store, layer: Retained, xform, 
 // change while any cached glyph maps to it (a page reset bumps its generation,
 // which invalidates every glyph on it), so equal instances sample equal texels.
 list_hash :: proc(l: ^List) -> u64 {
-	// h := xxhash.XXH3_64_with_seed(mem.slice_to_bytes(l.instances[:]), 0) ... fold the rest
-	_ = xxhash.XXH3_64_default
-	unimplemented()
+	state: xxhash.XXH3_state
+	xxhash.XXH3_init_state(&state)
+	xxhash.XXH3_64_reset(&state)
+
+	header := Hash_Header {
+		counts  = {u32(len(l.cmds)), u32(len(l.instances)), u32(len(l.clips)), u32(len(l.xforms))},
+		size_px = l.size_px,
+		clear   = l.clear,
+	}
+	xxhash.XXH3_64_update(&state, mem.ptr_to_bytes(&header))
+
+	// Each command is hashed as a Cmd_Retained, which has no padding, so the
+	// union's unused bytes never reach the hash. Live layer handles are never 0,
+	// so an immediate run cannot collide with a retained draw.
+	for cmd in l.cmds {
+		record: Cmd_Retained
+		switch c in cmd {
+		case Cmd_Instances:
+			record = {first = c.first, count = c.count}
+		case Cmd_Retained:
+			record = c
+		}
+		xxhash.XXH3_64_update(&state, mem.ptr_to_bytes(&record))
+	}
+	xxhash.XXH3_64_update(&state, mem.slice_to_bytes(l.instances[:]))
+	xxhash.XXH3_64_update(&state, mem.slice_to_bytes(l.clips[:]))
+	xxhash.XXH3_64_update(&state, mem.slice_to_bytes(l.xforms[:]))
+	return xxhash.XXH3_64_digest(&state)
 }
 
 // ---------------------------------------------------------------------------
@@ -198,21 +306,42 @@ list_hash :: proc(l: ^List) -> u64 {
 // xform expects: target pixels for immediate chrome, world units for layers.
 // ---------------------------------------------------------------------------
 
+// A rounded rectangle with one radius for every corner, and a border on all
+// four sides when border_w > 0. Clip, transform, and flags are 0: set them on
+// the result.
 rect_instance :: proc(r: Rect, fill: Color, radius: f32 = 0, border: Color = {}, border_w: f32 = 0) -> Instance {
-	unimplemented()
+	return {
+		kind = .Rect,
+		rect = {r.min.x, r.min.y, r.max.x, r.max.y},
+		data = {radius, radius, radius, radius},
+		color = fill,
+		color2 = border,
+		param = {border_w, 0},
+	}
 }
 
+// A capsule from a to b, width_px wide in target pixels at every zoom.
 line_instance :: proc(a, b: [2]f32, width_px: f32, color: Color) -> Instance {
-	unimplemented()
+	return {kind = .Line, rect = {a.x, a.y, b.x, b.y}, color = color, param = {width_px, 0}}
 }
 
+// The blurred shadow of a rounded rectangle: sigma is the Gaussian's standard
+// deviation and spread grows the box before the blur.
 shadow_instance :: proc(r: Rect, radius, sigma, spread: f32, color: Color) -> Instance {
-	unimplemented()
+	return {
+		kind = .Shadow,
+		rect = {r.min.x, r.min.y, r.max.x, r.max.y},
+		data = {radius, radius, radius, radius},
+		color = color,
+		param = {sigma, spread},
+	}
 }
 
+// An atlas sprite: uv is u0, v0, u1, v1 on atlas page `page`. kind is Glyph,
+// Glyph_Sdf, or Image; any other kind is a programmer error.
 sprite_instance :: proc(r: Rect, uv: [4]f32, page: u16, tint: Color, kind: Kind) -> Instance {
-	// assert(kind == .Glyph || kind == .Glyph_Sdf || kind == .Image)
-	unimplemented()
+	assert(kind in bit_set[Kind]{.Glyph, .Glyph_Sdf, .Image}, "sprite_instance draws Glyph, Glyph_Sdf, or Image")
+	return {kind = kind, rect = {r.min.x, r.min.y, r.max.x, r.max.y}, data = uv, color = tint, page = page}
 }
 
 // ---------------------------------------------------------------------------
@@ -220,28 +349,39 @@ sprite_instance :: proc(r: Rect, uv: [4]f32, page: u16, tint: Color, kind: Kind)
 // ---------------------------------------------------------------------------
 
 rect_size :: proc(r: Rect) -> [2]f32 {
-	unimplemented()
+	return r.max - r.min
 }
 
+// Half-open: min is inside, max is not, so rectangles that share an edge never
+// both contain a point on it.
 rect_contains :: proc(r: Rect, p: [2]f32) -> bool {
-	unimplemented()
+	return p.x >= r.min.x && p.y >= r.min.y && p.x < r.max.x && p.y < r.max.y
 }
 
 // An empty result has min >= max on some axis.
 rect_intersect :: proc(a, b: Rect) -> Rect {
-	unimplemented()
+	return {
+		min = {max(a.min.x, b.min.x), max(a.min.y, b.min.y)},
+		max = {min(a.max.x, b.max.x), min(a.max.y, b.max.y)},
+	}
 }
 
 rect_offset :: proc(r: Rect, d: [2]f32) -> Rect {
-	unimplemented()
+	return {r.min + d, r.max + d}
 }
 
 // 0xRRGGBBAA, the way theme files write colors.
 hex :: proc(rgba: u32) -> Color {
-	unimplemented()
+	return {u8(rgba >> 24), u8(rgba >> 16), u8(rgba >> 8), u8(rgba)}
 }
 
 // Component-wise interpolation in sRGB space, the space the renderer blends in.
+// t is clamped to [0, 1]; each component rounds to the nearest value.
 color_lerp :: proc(a, b: Color, t: f32) -> Color {
-	unimplemented()
+	amount := clamp(t, 0, 1)
+	out: Color
+	for i in 0 ..< 4 {
+		out[i] = u8(f32(a[i]) + (f32(b[i]) - f32(a[i])) * amount + 0.5)
+	}
+	return out
 }
