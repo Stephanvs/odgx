@@ -168,6 +168,177 @@ a_nested_list_keeps_a_run_of_scrolls_and_hands_the_next_run_outward_at_its_end :
 	testing.expect_value(t, s.outer.top_offset, 50)
 }
 
+// nested_list_build with rows that take clicks.
+nested_click_build :: proc(cx: ^ui.Context, s: ^Nested_App) {
+	if ui.uniform_list(cx, &s.outer, 50, row_height = 120, style = {w = ui.px(200), h = ui.px(240)}) {
+		for row in s.outer.visible.first ..< s.outer.visible.end {
+			if ui.list_item(cx, id = row) {
+				ui.interact(cx)
+				if row > 0 {
+					ui.label(cx, fmt.tprintf("Outer %d", row))
+				} else if ui.uniform_list(cx, &s.inner, 10, style = {w = ui.grow(), h = ui.px(96)}) {
+					for inner in s.inner.visible.first ..< s.inner.visible.end {
+						if ui.list_item(cx, id = inner) {
+							ui.interact(cx)
+							ui.label(cx, fmt.tprintf("Inner %d", inner))
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+@(test)
+a_click_on_a_row_of_an_inner_list_focuses_the_inner_list :: proc(t: ^testing.T) {
+	h: uitest.Harness
+	uitest.init(&h, {size = {300, 300}})
+	defer uitest.destroy(&h)
+	s: Nested_App
+	uitest.run(&h, &s, nested_click_build)
+	row, _ := uitest.find(&h, {role = .List_Item, contains = "Inner 1"})
+	uitest.click(&h, row)
+	uitest.run(&h, &s, nested_click_build)
+	lists := uitest.find_all(&h, {role = .List})
+	testing.expect(t, !lists[0].focused && lists[1].focused, "the inner list has focus, the outer one does not")
+
+	uitest.key(&h, "down")
+	uitest.run(&h, &s, nested_click_build)
+	testing.expect_value(t, s.inner.selected, 1)
+	testing.expect_value(t, s.outer.selected, 0)
+}
+
+Growing_List_App :: struct {
+	list: ui.List_State,
+}
+
+// A list that grows to the window's height; its rows are 24 px.
+growing_list_build :: proc(cx: ^ui.Context, s: ^Growing_List_App) {
+	if ui.uniform_list(cx, &s.list, 100, style = {w = ui.px(200), h = ui.grow()}) {
+		for row in s.list.visible.first ..< s.list.visible.end {
+			if ui.list_item(cx, id = row) {ui.label(cx, fmt.tprintf("Row %d", row))}
+		}
+	}
+}
+
+@(test)
+a_key_that_arrives_with_a_resize_reveals_the_selection_in_the_new_height :: proc(t: ^testing.T) {
+	h: uitest.Harness
+	uitest.init(&h, {size = {300, 240}})
+	defer uitest.destroy(&h)
+	s: Growing_List_App
+	uitest.run(&h, &s, growing_list_build)
+	uitest.key(&h, "tab")
+	uitest.run(&h, &s, growing_list_build)
+
+	uitest.resize(&h, {300, 96})
+	uitest.key(&h, "end")
+	r := uitest.run(&h, &s, growing_list_build)
+	testing.expect_value(t, s.list.selected, 99)
+	testing.expect_value(t, s.list.visible, ui.Row_Range{96, 100})
+	_, last, _ := row_texts(&h)
+	testing.expect_value(t, last, "Row 99")
+	testing.expect(t, !r.next.asap)
+}
+
+Sized_List_App :: struct {
+	list: ui.List_State,
+	h:    ui.Size,
+}
+
+sized_list_build :: proc(cx: ^ui.Context, s: ^Sized_List_App) {
+	if ui.uniform_list(cx, &s.list, 100, style = {w = ui.px(200), h = s.h}) {
+		for row in s.list.visible.first ..< s.list.visible.end {
+			if ui.list_item(cx, id = row) {ui.label(cx, "Row")}
+		}
+	}
+}
+
+@(test)
+a_fixed_height_list_counts_its_rows_in_the_height_its_limits_give_it :: proc(t: ^testing.T) {
+	h: uitest.Harness
+	uitest.init(&h, {size = {300, 300}})
+	defer uitest.destroy(&h)
+	s := Sized_List_App{h = {kind = .Fixed, value = 96, min = 240}}
+	uitest.run(&h, &s, sized_list_build)
+	list, _ := uitest.find(&h, {role = .List})
+	testing.expect_value(t, list.rect, ui.Rect{{0, 0}, {200, 240}})
+	testing.expect_value(t, s.list.visible, ui.Row_Range{0, 10})
+
+	s.h = {kind = .Fixed, value = 240, max = 96}
+	uitest.run(&h, &s, sized_list_build)
+	testing.expect_value(t, s.list.visible, ui.Row_Range{0, 4})
+}
+
+@(test)
+a_list_of_zero_height_builds_no_row :: proc(t: ^testing.T) {
+	h: uitest.Harness
+	uitest.init(&h, {size = {300, 300}})
+	defer uitest.destroy(&h)
+	s := Sized_List_App{h = ui.px(0)}
+	uitest.run(&h, &s, sized_list_build)
+	testing.expect_value(t, s.list.visible, ui.Row_Range{0, 0})
+	testing.expect_value(t, len(uitest.find_all(&h, {role = .List_Item})), 0)
+}
+
+// Presses at `from`, moves to `to`, and releases there.
+drag :: proc(h: ^uitest.Harness, from, to: ui.Logical) {
+	uitest.pointer_move(h, from)
+	uitest.send(h, ui.Pointer_Event{kind = .Down, pos = from, button = .Left})
+	uitest.send(h, ui.Pointer_Event{kind = .Move, pos = to})
+	uitest.send(h, ui.Pointer_Event{kind = .Up, pos = to, button = .Left})
+}
+
+// The thumb is 6 px wide at the list's right edge, from x = 192 to 198.
+@(test)
+the_thumb_of_a_list_one_row_tall_can_be_dragged :: proc(t: ^testing.T) {
+	h: uitest.Harness
+	uitest.init(&h, {size = {300, 300}})
+	defer uitest.destroy(&h)
+	s := Sized_List_App{h = ui.px(24)}
+	uitest.run(&h, &s, sized_list_build)
+	uitest.run(&h, &s, sized_list_build)
+	drag(&h, {195, 5}, {195, 193})
+	uitest.run(&h, &s, sized_list_build)
+	testing.expect_value(t, s.list.top_row, 99)
+}
+
+Clipped_List_App :: struct {
+	list: ui.List_State,
+}
+
+// A 240 px list inside a container that clips it to its top 48 px.
+clipped_list_build :: proc(cx: ^ui.Context, s: ^Clipped_List_App) {
+	if ui.div(cx, {w = ui.px(200), h = ui.px(48), clip = true}) {
+		if ui.uniform_list(cx, &s.list, 100, style = {w = ui.px(200), h = ui.px(240)}) {
+			for row in s.list.visible.first ..< s.list.visible.end {
+				if ui.list_item(cx, id = row) {ui.label(cx, "Row")}
+			}
+		}
+	}
+}
+
+// Scrolled to the end, the thumb sits at y = 215 to 240, below the container.
+@(test)
+a_thumb_outside_its_containers_clip_is_neither_drawn_nor_dragged :: proc(t: ^testing.T) {
+	h: uitest.Harness
+	uitest.init(&h, {size = {300, 300}})
+	defer uitest.destroy(&h)
+	s: Clipped_List_App
+	uitest.run(&h, &s, clipped_list_build)
+	uitest.scroll(&h, {100, 20}, {0, 10_000})
+	r := uitest.run(&h, &s, clipped_list_build)
+	testing.expect_value(t, s.list.top_row, 90)
+	for inst in r.draw.instances {
+		testing.expectf(t, r.draw.clips[inst.clip].max.y <= 48, "an instance is clipped to %v", r.draw.clips[inst.clip])
+	}
+
+	uitest.advance(&h, 600)
+	drag(&h, {195, 225}, {195, 125})
+	uitest.run(&h, &s, clipped_list_build)
+	testing.expect_value(t, s.list.top_row, 90)
+}
+
 @(test)
 list_move_clamps_and_list_reset_goes_back_to_the_top :: proc(t: ^testing.T) {
 	s := ui.List_State{top_row = 40, top_offset = 3, selected = 45}
