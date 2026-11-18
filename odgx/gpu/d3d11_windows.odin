@@ -224,7 +224,7 @@ create_tables :: proc(b: ^D3D11_Device, max_instances: int) -> Error {
 }
 
 create_atlas :: proc(b: ^D3D11_Device, d: ^Device, kind: draw.Atlas_Kind) -> Error {
-	page_size, pages := atlas_shape(d, kind)
+	page_size, pages := atlas_shape(d.desc, kind)
 	atlas := &b.atlases[kind]
 	desc := d3d11.TEXTURE2D_DESC {
 		Width      = u32(page_size),

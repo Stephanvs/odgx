@@ -318,25 +318,20 @@ Reference_Atlas :: struct {
 Reference_Atlases :: [draw.Atlas_Kind]Reference_Atlas
 
 // Rebuilds the atlas pages from list.uploads, on pages of the default Device_Desc
-// sizes, the ones capture_list draws with. An upload outside its atlas page is a
-// programmer error, as in `upload`.
+// sizes, the ones capture_list draws with. The uploads keep the rules of `upload`.
 @(private = "file")
 reference_atlases :: proc(list: ^draw.List, allocator := context.allocator) -> (atlases: Reference_Atlases, err: Error) {
-	shapes := [draw.Atlas_Kind][2]int {
-		.Mono  = {int(DEVICE_DEFAULTS.mono_page_size), DEVICE_DEFAULTS.mono_pages},
-		.Color = {int(DEVICE_DEFAULTS.color_page_size), DEVICE_DEFAULTS.color_pages},
-	}
 	for &atlas, kind in atlases {
+		page_size, pages := atlas_shape(DEVICE_DEFAULTS, kind)
 		alloc_err: mem.Allocator_Error
-		atlas.page_size, atlas.texel_bytes = shapes[kind][0], ATLAS_TEXEL_BYTES[kind]
-		atlas.pages, alloc_err = make([][]u8, shapes[kind][1], allocator)
+		atlas.page_size, atlas.texel_bytes = int(page_size), ATLAS_TEXEL_BYTES[kind]
+		atlas.pages, alloc_err = make([][]u8, pages, allocator)
 		if alloc_err != nil {return atlases, .Out_Of_Memory}
 	}
 	for u in list.uploads {
+		check_upload(DEVICE_DEFAULTS, u)
 		atlas := &atlases[u.atlas]
 		x, y, w, h := int(u.rect.x), int(u.rect.y), int(u.rect.z), int(u.rect.w)
-		assert(int(u.page) < len(atlas.pages), "gpu.reference_render: no such atlas page")
-		assert(x >= 0 && y >= 0 && w >= 0 && h >= 0 && x + w <= atlas.page_size && y + h <= atlas.page_size, "gpu.reference_render: the rectangle leaves its atlas page")
 		if w == 0 || h == 0 {continue}
 		page := &atlas.pages[u.page]
 		if page^ == nil {

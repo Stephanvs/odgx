@@ -244,17 +244,22 @@ surface_waitable :: proc(d: ^Device, s: Surface) -> rawptr {
 // An upload outside its atlas page is a programmer error. Every failure is
 // Device_Lost, because the host answers it by recreating the device.
 upload :: proc(d: ^Device, list: ^draw.List) -> Status {
-	for u in list.uploads {
-		page_size, pages := atlas_shape(d, u.atlas)
-		assert(int(u.page) < pages, "gpu.upload: no such atlas page")
-		assert(
-			u.rect.x >= 0 && u.rect.y >= 0 && u.rect.z >= 0 && u.rect.w >= 0 && u.rect.x + u.rect.z <= page_size && u.rect.y + u.rect.w <= page_size,
-			"gpu.upload: the rectangle leaves its atlas page",
-		)
-		assert(u.stride >= int(u.rect.z) * ATLAS_TEXEL_BYTES[u.atlas], "gpu.upload: stride shorter than a row")
-		assert(u.rect.w == 0 || len(u.pixels) >= u.stride * int(u.rect.w - 1) + int(u.rect.z) * ATLAS_TEXEL_BYTES[u.atlas], "gpu.upload: too few pixels")
-	}
+	for u in list.uploads {check_upload(d.desc, u)}
 	return _upload_impl(d, list)
+}
+
+// The rules every Texture_Upload keeps, on atlases of desc's shape. `upload`
+// and `reference_render` both apply them.
+@(private)
+check_upload :: proc(desc: Device_Desc, u: draw.Texture_Upload) {
+	page_size, pages := atlas_shape(desc, u.atlas)
+	assert(int(u.page) < pages, "gpu: the upload names no such atlas page")
+	assert(
+		u.rect.x >= 0 && u.rect.y >= 0 && u.rect.z >= 0 && u.rect.w >= 0 && u.rect.x + u.rect.z <= page_size && u.rect.y + u.rect.w <= page_size,
+		"gpu: the upload's rectangle leaves its atlas page",
+	)
+	assert(u.stride >= int(u.rect.z) * ATLAS_TEXEL_BYTES[u.atlas], "gpu: the upload's stride is shorter than a row")
+	assert(u.rect.w == 0 || len(u.pixels) >= u.stride * int(u.rect.w - 1) + int(u.rect.z) * ATLAS_TEXEL_BYTES[u.atlas], "gpu: the upload holds too few pixels")
 }
 
 // Brings every layer's GPU buffer up to date: uploads dirty ranges, creates
@@ -303,12 +308,12 @@ ATLAS_TEXEL_BYTES := [draw.Atlas_Kind]int {
 }
 
 @(private)
-atlas_shape :: proc(d: ^Device, kind: draw.Atlas_Kind) -> (page_size: i32, pages: int) {
+atlas_shape :: proc(desc: Device_Desc, kind: draw.Atlas_Kind) -> (page_size: i32, pages: int) {
 	switch kind {
 	case .Mono:
-		return d.desc.mono_page_size, d.desc.mono_pages
+		return desc.mono_page_size, desc.mono_pages
 	case .Color:
-		return d.desc.color_page_size, d.desc.color_pages
+		return desc.color_page_size, desc.color_pages
 	}
 	return
 }
