@@ -60,24 +60,23 @@ keymap_build :: proc(km: ^ui.Keymap) {
 
 // ---------------------------------------------------------------------------
 // Icons. The framework ships no icon set: which icons an application uses is
-// part of its own look. This example embeds an icon font from `icons.ttf` next
-// to this file and names the codepoints it uses.
+// part of its own look. This example embeds the Lucide icon font, taken from
+// the lucide-static package, as `icons.ttf` next to this file.
+// `icons.LICENSE.txt` names the package version and holds its license.
 //
-// The font is still to be chosen, so the file is not in the repository yet and
-// the codepoints are placeholders. `or_else` makes the embed optional: without
-// the file ICON_FONT is empty, the example still builds, and its icons draw
-// nothing.
+// The codepoints come from the package's `font/info.json`. The comment on each
+// constant names the Lucide icon it draws.
 // ---------------------------------------------------------------------------
 
-ICON_FONT :: #load("icons.ttf") or_else []u8{}
+ICON_FONT :: #load("icons.ttf")
 
-ICON_TREE       :: ui.Icon(0xE000)
-ICON_COMMAND    :: ui.Icon(0xE001)
-ICON_GIT_BRANCH :: ui.Icon(0xE002)
-ICON_FUNCTION   :: ui.Icon(0xE003)
-ICON_METHOD     :: ui.Icon(0xE004)
-ICON_TYPE       :: ui.Icon(0xE005)
-ICON_FIELD      :: ui.Icon(0xE006)
+ICON_TREE       :: ui.Icon(0xE2F3) // tree-deciduous
+ICON_COMMAND    :: ui.Icon(0xE09A) // command
+ICON_GIT_BRANCH :: ui.Icon(0xE0E2) // git-branch
+ICON_FUNCTION   :: ui.Icon(0xE22D) // square-function
+ICON_METHOD     :: ui.Icon(0xE061) // box
+ICON_TYPE       :: ui.Icon(0xE36A) // braces
+ICON_FIELD      :: ui.Icon(0xE473) // variable
 
 // ---------------------------------------------------------------------------
 // Application state. Everything the user would be upset to lose lives here:
