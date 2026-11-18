@@ -37,6 +37,7 @@ Script_Op :: enum u8 {
 	Quit,
 }
 
+@(private)
 Script_Args :: enum u8 {
 	None,
 	Duration,
@@ -45,7 +46,7 @@ Script_Args :: enum u8 {
 	Text,
 }
 
-@(rodata)
+@(private, rodata)
 SCRIPT_OPS := [Script_Op]struct {
 	name: string,
 	args: Script_Args,
@@ -157,7 +158,7 @@ Us_Key :: struct {
 	shifted: rune,
 }
 
-@(rodata)
+@(private, rodata)
 US_KEYS := [ui.Key]Us_Key {
 	.None          = {},
 	.A             = {"a", 'a', 'A'},
@@ -247,7 +248,7 @@ us_key_of :: proc(r: rune) -> (key: ui.Key, shift: bool, found: bool) {
 	return .None, false, false
 }
 
-@(rodata)
+@(private, rodata)
 MOD_NAMES := [ui.Mod]string {
 	.Ctrl  = "ctrl",
 	.Shift = "shift",
