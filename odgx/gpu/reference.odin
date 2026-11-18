@@ -236,7 +236,8 @@ erf_approx :: proc(x: f32) -> f32 {
 }
 
 // Raph Levien's closed form for a Gaussian-blurred rounded box, as ui.hlsl
-// writes it: the corner becomes a superellipse that grows with the blur.
+// writes it: the corner becomes a superellipse that grows with the blur, and
+// the long ends of a box much thinner than its blur are pulled in.
 @(private = "file")
 blurred_box_coverage :: proc(p: [2]f32, box, radii: [4]f32, sigma: f32) -> f32 {
 	size := [2]f32{box.z, box.w} - {box.x, box.y}
@@ -248,6 +249,10 @@ blurred_box_coverage :: proc(p: [2]f32, box, radii: [4]f32, sigma: f32) -> f32 {
 	r0 := min(math.sqrt(r * r + 1.3225 * s * s), r_max)
 	r1 := min(math.sqrt(r * r + 4 * s * s), r_max)
 	exponent := 2 * r1 / max(r0, 1e-4)
+	half_size_over_s := 0.5 * size / s
+	pull := [2]f32{math.exp(-half_size_over_s.x * half_size_over_s.x), math.exp(-half_size_over_s.y * half_size_over_s.y)}
+	delta := 1.25 * s * (pull.x - pull.y)
+	size += {min(delta, 0), -max(delta, 0)}
 	inside := [2]f32{abs(q.x), abs(q.y)} - (0.5 * size - r1)
 	outside := [2]f32{max(inside.x, 0), max(inside.y, 0)}
 	d_pos := math.pow(math.pow(outside.x, exponent) + math.pow(outside.y, exponent), 1 / exponent)

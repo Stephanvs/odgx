@@ -188,6 +188,12 @@ float blurred_box_coverage(float2 p, float4 box, float4 radii, float sigma) {
 	float r0 = min(sqrt(r * r + 1.3225 * s * s), r_max);
 	float r1 = min(sqrt(r * r + 4 * s * s), r_max);
 	float exponent = 2 * r1 / max(r0, 1e-4);
+	// A box much thinner than its blur would fade too late at its long ends, so
+	// they are pulled in.
+	float2 half_size_over_s = 0.5 * size / s;
+	float2 pull = exp(-half_size_over_s * half_size_over_s);
+	float delta = 1.25 * s * (pull.x - pull.y);
+	size += float2(min(delta, 0), -max(delta, 0));
 	float2 inside = abs(q) - (0.5 * size - r1);
 	float2 outside = max(inside, 0);
 	float d_pos = pow(pow(outside.x, exponent) + pow(outside.y, exponent), 1 / exponent);
