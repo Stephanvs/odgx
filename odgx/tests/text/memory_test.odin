@@ -149,3 +149,78 @@ an_empty_string_is_an_empty_run :: proc(t: ^testing.T) {
 	testing.expect(t, text.shape_cached(&s, "", .Ui) == run)
 	text.end_frame(&s)
 }
+
+// Passes every call to `backing`, except that allocation number `fail_at`,
+// counted from 1, fails. `count` is the number of allocations asked for.
+Nth_Failing_Allocator :: struct {
+	backing: mem.Allocator,
+	fail_at: int,
+	count:   int,
+}
+
+nth_failing_allocator :: proc(a: ^Nth_Failing_Allocator) -> mem.Allocator {
+	return {procedure = nth_failing_allocator_proc, data = a}
+}
+
+nth_failing_allocator_proc :: proc(data: rawptr, mode: mem.Allocator_Mode, size, alignment: int, old_memory: rawptr, old_size: int, loc := #caller_location) -> ([]byte, mem.Allocator_Error) {
+	a := (^Nth_Failing_Allocator)(data)
+	#partial switch mode {
+	case .Alloc, .Alloc_Non_Zeroed, .Resize, .Resize_Non_Zeroed:
+		a.count += 1
+		if a.count == a.fail_at {return nil, .Out_Of_Memory}
+	}
+	return a.backing.procedure(a.backing.data, mode, size, alignment, old_memory, old_size, loc)
+}
+
+@(test)
+every_allocation_that_fails_in_system_init_is_reported :: proc(t: ^testing.T) {
+	fs: text.Font_Set
+	load_embedded(t, &fs)
+	defer text.font_set_destroy(&fs)
+
+	// Fails allocation 1, then 2, and so on, until system_init needs fewer
+	// allocations than the one set to fail. Each time either system_init says
+	// so, or every text font shapes "Hello" in full.
+	for fail_at in 1 ..< 1000 {
+		failing := Nth_Failing_Allocator{backing = context.allocator, fail_at = fail_at}
+		s: text.System
+		err := text.system_init(&s, &fs, allocator = nth_failing_allocator(&failing))
+		if err == .None {
+			text.begin_frame(&s)
+			for font in ([]text.Font{.Ui, .Ui_Semibold, .Mono}) {
+				run := text.shape_cached(&s, "Hello", font)
+				glyphs, width := -1, f32(0)
+				if run != nil {glyphs, width = len(run.glyphs), run.width_em}
+				testing.expectf(t, glyphs == 5 && width > 0, "allocation %d of %d failed, system_init returned None, and \"Hello\" in %v shaped to %d glyphs %v em wide", fail_at, failing.count, font, glyphs, width)
+			}
+			text.end_frame(&s)
+		} else {
+			testing.expect_value(t, err, text.Error.Out_Of_Memory)
+		}
+		text.system_destroy(&s)
+		if failing.count < fail_at {return}
+	}
+	testing.expect(t, false, "system_init made 1000 allocations or more")
+}
+
+@(test)
+every_allocation_that_fails_in_shaper_create_is_reported_by_shape :: proc(t: ^testing.T) {
+	fs: text.Font_Set
+	load_embedded(t, &fs)
+	defer text.font_set_destroy(&fs)
+
+	// The same walk for a shaper of its own, as another thread makes one.
+	for fail_at in 1 ..< 1000 {
+		failing := Nth_Failing_Allocator{backing = context.allocator, fail_at = fail_at}
+		shaper := text.shaper_create(&fs, nth_failing_allocator(&failing))
+		created := failing.count
+		for font in ([]text.Font{.Ui, .Ui_Semibold, .Mono}) {
+			run, err := text.shape(&shaper, "Hello", font)
+			testing.expectf(t, err == .Out_Of_Memory || (len(run.glyphs) == 5 && run.width_em > 0), "allocation %d of %d failed in shaper_create, and \"Hello\" in %v shaped to %d glyphs %v em wide with error %v", fail_at, created, font, len(run.glyphs), run.width_em, err)
+			text.shaped_run_destroy(&run)
+		}
+		text.shaper_destroy(&shaper)
+		if created < fail_at {return}
+	}
+	testing.expect(t, false, "shaper_create made 1000 allocations or more")
+}
