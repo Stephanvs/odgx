@@ -238,6 +238,7 @@ Box :: struct {
 	canvas:      Canvas_Index,
 	deco:        Decoration, // what a built-in widget adds to its box's paint (caret, scrollbar)
 	slot:        ^Slot, // nil until the box registers; slots only move during eviction, after paint
+	fade_from:   Box_Index, // the box whose fades drive this box's looks (a button's label); 0 = its own slot
 	assumed:     Logical, // size this box was built against (the last layout); 0 = none
 	scroll:      Logical, // how far the children are shifted. Copied in at build time by the widget that scrolls, from the caller's state, because layout runs after that state was handed back
 	scroll_room: Scroll_Room, // the sides where content is still out of view. Written with `scroll`, by the same widget

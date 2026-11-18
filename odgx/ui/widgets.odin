@@ -2,6 +2,8 @@ package ui
 
 import "base:intrinsics"
 import "base:runtime"
+import "core:strings"
+import "core:unicode/utf8"
 
 // Built-in widgets. Each is written against the same procedures an application
 // uses (open a box, interact, label, action), plus a Decoration where paint
@@ -47,6 +49,11 @@ Button_Kind :: enum u8 {
 // `name` is the accessible name when the label does not say what the button
 // does, which is always the case for an icon-only button (label = ""). Empty =
 // the label. A button with neither is an Unnamed_Control finding.
+//
+// The kind supplies the colors and looks. `style` supplies layout, and any
+// color or look it sets wins over the kind's. A press or take_focus asks for
+// focus (Focus_Priority.Explicit). A disabled button reports no press and no
+// click, even when the previous frame routed one to it.
 button :: proc(
 	cx: ^Context,
 	label: string,
@@ -59,7 +66,93 @@ button :: proc(
 	id: Id_Source = nil,
 	loc := #caller_location,
 ) -> Signal {
-	unimplemented()
+	th := cx.desc.theme
+	look := button_look(&th.colors, kind, disabled)
+	st := style
+	st.dir = .Row
+	if st.h == {} {st.h = px(th.metrics.button_height)}
+	if st.pad == {} {st.pad = pad_xy(8, 0)}
+	if st.gap == 0 {st.gap = 4}
+	if st.radius == 0 {st.radius = th.metrics.radius_sm}
+	if st.align == .Start {st.align = .Center}
+	if st.cursor == .Arrow {st.cursor = .Not_Allowed if disabled else .Pointer}
+	if st.bg == {} {st.bg = look.box.bg}
+	if st.border == {} && st.border_w == 0 {st.border, st.border_w = look.box.border, look.box.border_w}
+	if !paint_delta_set(st.hover) {st.hover = look.box.hover}
+	if !paint_delta_set(st.active) {st.active = look.box.active}
+
+	b := open_box(cx, st, .Button, {.Disabled} if disabled else {}, id, loc)
+	if b == nil {return {}}
+	defer close_box(cx)
+	owner := cx.stack[len(cx.stack) - 1]
+	s := interact(cx, {.Hover} if disabled else {.Hover, .Click, .Focus})
+	text := strings.clone(label, cx.curr.allocator)
+	b.name = strings.clone(name, cx.curr.allocator) if name != "" else text
+
+	if icon != ICON_NONE {
+		bytes, n := utf8.encode_rune(rune(icon))
+		if c := add_box(cx, {text_color = look.icon, hover = {text_color = look.icon_hover}, active = {text_color = look.icon_hover}}, .Icon, 0, loc); c != nil {
+			c.label = strings.clone(string(bytes[:n]), cx.curr.allocator)
+			c.fade_from = owner
+		}
+	}
+	if text != "" {
+		if c := add_box(cx, {text_color = look.text, hover = {text_color = look.text_hover}, active = {text_color = look.text_hover}}, .Label, 0, loc); c != nil {
+			c.label = text
+			c.fade_from = owner
+		}
+	}
+
+	if disabled {
+		s.pressed, s.clicked, s.double_clicked, s.right_clicked = false, false, false, false
+	} else if take_focus || s.pressed {
+		request_focus(cx, s.id, .Explicit)
+	}
+	return s
+}
+
+// A button kind's colors, from Zed's ButtonLike styles. The foreground looks
+// are nil for every kind but Transparent, whose hover only mutes the
+// foreground.
+@(private = "file")
+Button_Look :: struct {
+	box:        Style,
+	text:       Color,
+	icon:       Color,
+	text_hover: Maybe(Color),
+	icon_hover: Maybe(Color),
+}
+
+@(private = "file")
+button_look :: proc(c: ^Theme_Colors, kind: Button_Kind, disabled: bool) -> (l: Button_Look) {
+	l.text, l.icon = c.text, c.icon
+	if disabled {
+		l.text, l.icon = c.text_disabled, c.icon_disabled
+		switch kind {
+		case .Subtle:
+			l.box.bg = c.ghost_element_disabled
+		case .Filled:
+			l.box.bg = c.element_disabled
+		case .Outlined:
+			l.box.bg, l.box.border, l.box.border_w = c.element_disabled, c.border_disabled, 1
+		case .Transparent:
+		}
+		return
+	}
+	switch kind {
+	case .Subtle:
+		l.box = {bg = c.ghost_element_background, hover = {bg = c.ghost_element_hover}, active = {bg = c.ghost_element_active}}
+	case .Filled:
+		l.box = {bg = c.element_background, hover = {bg = c.element_hover}, active = {bg = c.element_active}}
+	case .Outlined:
+		l.box = {bg = c.ghost_element_background, border = c.border_variant, border_w = 1, hover = {bg = c.ghost_element_hover, border = c.border}, active = {bg = c.ghost_element_active, border = c.border}}
+	case .Transparent:
+		l.text_hover, l.icon_hover = c.text_muted, c.icon_muted
+		// The box paints no text; the look is here so the box's fades run for
+		// the label and icon that borrow them.
+		l.box = {hover = {text_color = c.text_muted}, active = {text_color = c.text_muted}}
+	}
+	return
 }
 
 // The chord bound to `a`, drawn as key caps (Zed's KeyBinding). Nothing when

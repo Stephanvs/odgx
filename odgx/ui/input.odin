@@ -691,15 +691,36 @@ Focus_Priority :: enum u8 {
 	Explicit, // take_focus = true, or a click on a focusable box
 }
 
+// Within one priority the last request wins. An Autofocus request names the
+// focus scope (a modal) whose first stop takes focus.
 @(private)
 request_focus :: proc(cx: ^Context, id: Id, priority: Focus_Priority) {
-	unimplemented()
+	if id != 0 {cx.focus_requests[priority] = id}
 }
 
 // Autofocus targets resolve against this frame's focus order, which only
 // exists after layout and collect; that is why resolution happens here and not
 // inside the widget call.
+//
+// Focus that a press or take_focus moved is not shown as a focus look
+// (Interaction.focus_visible); the other priorities leave that as it was.
 @(private)
 resolve_focus :: proc(cx: ^Context) {
-	unimplemented()
+	for priority in ([3]Focus_Priority{.Explicit, .Autofocus, .Restore}) {
+		target := cx.focus_requests[priority]
+		if priority == .Autofocus && target != 0 {
+			scope := target
+			target = 0
+			for stop in cx.curr.routing.focus_order {
+				if stop.scope == scope {
+					target = stop.id
+					break
+				}
+			}
+		}
+		if target == 0 {continue}
+		cx.ix.focused = target
+		if priority == .Explicit {cx.ix.focus_visible = false}
+		return
+	}
 }

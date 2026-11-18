@@ -179,7 +179,7 @@ paint_box :: proc(cx: ^Context, f: ^Frame, b: ^Box) -> bool {
 
 	bg, border, text_color := b.style.bg, b.style.border, b.style.text_color
 	if b.style.border_w > 0 && border == {} {border = th.colors.border}
-	if slot := b.slot; slot != nil {
+	if slot := b.slot if b.fade_from == 0 else f.boxes[b.fade_from].slot; slot != nil {
 		looks := [3]struct {
 			delta: Paint_Delta,
 			t:     f32,
