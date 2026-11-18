@@ -459,36 +459,38 @@ handover_build :: proc(cx: ^ui.Context, s: ^Handover_App) {
 
 // Focus moved by a request from code, or given back when a modal closes,
 // draws in the frame that moves it, in one field, whichever field is built
-// first.
+// first. Fades are instant, so a frame that asks for another is one that
+// has not drawn focus yet.
 @(test)
 focus_moved_from_code_or_given_back_draws_one_caret_in_the_frame_that_moves_it :: proc(t: ^testing.T) {
-	h: uitest.Harness
-	uitest.init(&h, {size = {300, 200}})
-	defer uitest.destroy(&h)
+	f: Instant
+	instant_init(&f, {300, 200})
+	defer uitest.destroy(&f.h)
+	h := &f.h
 	s: Handover_App
-	uitest.run(&h, &s, handover_build)
-	uitest.key(&h, "tab")
-	uitest.run(&h, &s, handover_build)
-	testing.expect_value(t, focused_name(&h), "First")
+	uitest.run(h, &s, handover_build)
+	uitest.key(h, "tab")
+	uitest.run(h, &s, handover_build)
+	testing.expect_value(t, focused_name(h), "First")
 
 	s.take = true
-	r := uitest.run(&h, &s, handover_build)
+	r := uitest.run(h, &s, handover_build)
 	s.take = false
-	testing.expect_value(t, focused_name(&h), "Second")
-	testing.expect_value(t, carets(&h), 1)
+	testing.expect_value(t, focused_name(h), "Second")
+	testing.expect_value(t, carets(h), 1)
 	testing.expect(t, !r.next.asap)
 
-	first, _ := uitest.find(&h, {role = .Text_Field, name = "First"})
-	uitest.click(&h, first)
-	uitest.key(&h, "enter")
-	r = uitest.run(&h, &s, handover_build)
-	testing.expect_value(t, focused_name(&h), "Inside")
-	testing.expect_value(t, carets(&h), 1)
+	first, _ := uitest.find(h, {role = .Text_Field, name = "First"})
+	uitest.click(h, first)
+	uitest.key(h, "enter")
+	r = uitest.run(h, &s, handover_build)
+	testing.expect_value(t, focused_name(h), "Inside")
+	testing.expect_value(t, carets(h), 1)
 	testing.expect(t, !r.next.asap)
 
-	uitest.key(&h, "escape")
-	r = uitest.run(&h, &s, handover_build)
-	testing.expect_value(t, focused_name(&h), "First")
-	testing.expect_value(t, carets(&h), 1)
+	uitest.key(h, "escape")
+	r = uitest.run(h, &s, handover_build)
+	testing.expect_value(t, focused_name(h), "First")
+	testing.expect_value(t, carets(h), 1)
 	testing.expect(t, !r.next.asap)
 }
