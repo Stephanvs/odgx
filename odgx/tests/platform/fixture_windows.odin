@@ -134,9 +134,9 @@ screen_lparam :: proc(f: ^Fixture, x, y: i32) -> win32.LPARAM {
 	return point_lparam(point.x, point.y)
 }
 
-// The lParam of a key message: one repeat, the scan code, and the flags.
-key_lparam :: proc(scan: u32, extended := false, was_down := false, up := false) -> win32.LPARAM {
-	bits := 1 | scan << 16
+// The lParam of a key message: the repeat count, the scan code, and the flags.
+key_lparam :: proc(scan: u32, extended := false, was_down := false, up := false, repeats: u32 = 1) -> win32.LPARAM {
+	bits := repeats | scan << 16
 	if extended {bits |= 1 << 24}
 	if was_down || up {bits |= 1 << 30}
 	if up {bits |= 1 << 31}

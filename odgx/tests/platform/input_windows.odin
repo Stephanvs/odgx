@@ -45,6 +45,29 @@ a_held_key_repeats :: proc(t: ^testing.T) {
 	})
 }
 
+// Windows merges repeats that the program has not read yet into one message
+// with a repeat count. The first of a fresh press is not a repeat.
+@(test)
+merged_repeats_arrive_one_event_each :: proc(t: ^testing.T) {
+	f: Fixture
+	if !fixture_open(&f, t) {return}
+	defer fixture_close(&f)
+
+	post(&f, win32.WM_CHAR, 0xE9, key_lparam(0, repeats = 2))
+	post(&f, win32.WM_KEYDOWN, win32.VK_LEFT, key_lparam(SCAN_LEFT, extended = true, was_down = true, repeats = 3))
+	post(&f, win32.WM_KEYDOWN, win32.VK_SPACE, key_lparam(SCAN_SPACE, repeats = 3))
+	expect_events(t, pump_events(&f), {
+		ui.Text_Event{text = "é"},
+		ui.Text_Event{text = "é"},
+		ui.Key_Event{key = .Left, down = true, repeat = true},
+		ui.Key_Event{key = .Left, down = true, repeat = true},
+		ui.Key_Event{key = .Left, down = true, repeat = true},
+		ui.Key_Event{key = .Space, down = true, text = " "},
+		ui.Key_Event{key = .Space, down = true, repeat = true, text = " "},
+		ui.Key_Event{key = .Space, down = true, repeat = true, text = " "},
+	})
+}
+
 // Keys whose text is the same on every layout, so the test holds wherever it runs.
 @(test)
 a_key_press_that_types_is_one_event_with_its_text :: proc(t: ^testing.T) {
