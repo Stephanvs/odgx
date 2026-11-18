@@ -14,7 +14,8 @@ import "trellis:ui"
 
 // Seeing and driving a running program, switched on by environment variables:
 //   TRELLIS_TRACE=1        one line per frame on stderr: why it ran, build passes,
-//                          CPU time, and whether it presented; and the startup trace
+//                          CPU time, whether it presented, and the limits it ran
+//                          into, if any; and the startup trace
 //   TRELLIS_TRACE=startup  only where the time from process start to the first
 //                          presented frame went, and how each window presents
 //   TRELLIS_CAPTURE=<dir>  every presented frame of each window as <dir>/<window>-<frame>.png
@@ -343,8 +344,9 @@ observe_frame :: proc(h: ^Host, slot: ^Window_Slot, reasons: Frame_Reasons, r: u
 	}
 	if .Frames in h.trace {
 		present := fmt.tprintf("%.2fms", f64(done_ns - built_ns) / 1e6) if presented else "no"
+		over := fmt.tprintf(" over_limit=%v", r.over_limit) if r.over_limit != {} else ""
 		fmt.eprintfln(
-			"trellis: frame window=%d n=%d at=%.1fms why=%s passes=%d cpu=%.2fms present=%s asap=%v findings=%d",
+			"trellis: frame window=%d n=%d at=%.1fms why=%s passes=%d cpu=%.2fms present=%s asap=%v findings=%d%s",
 			index,
 			slot.cx.frame,
 			ms_since(h, start_ns),
@@ -354,6 +356,7 @@ observe_frame :: proc(h: ^Host, slot: ^Window_Slot, reasons: Frame_Reasons, r: u
 			present,
 			r.next.asap,
 			len(r.findings),
+			over,
 		)
 	}
 	if presented && o.captures_dir != "" {
