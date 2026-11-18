@@ -1,5 +1,7 @@
 // An animating window on a real host runs one frame per refresh of the display
-// it is on.
+// it is on. A display whose monitor sleeps sends no refresh, and the window
+// then runs one frame per host.REFRESH_TIMEOUT_NS. Each test asks the platform
+// which state its display is in, logs it, and checks the rule of that state.
 package host_test
 
 import "base:runtime"
@@ -9,8 +11,56 @@ import "core:sync"
 import win32 "core:sys/windows"
 import "core:testing"
 import "core:thread"
+import "trellis:gpu"
 import "trellis:host"
+import "trellis:platform"
 import "trellis:ui"
+
+// Whether the display refreshes for the host, as the platform knows it: whether
+// one of three refreshes asked for a hidden window there is answered within
+// host.REFRESH_TIMEOUT_NS. Without `area`, the window stays where Windows
+// opens it, as a host window does. Opens and closes a platform of its own, so
+// it runs before host.init.
+display_refreshes :: proc(area: win32.RECT = {}) -> (refreshes: bool) {
+	p: platform.Platform
+	if platform.init(&p, {app_name = "host test probe", hidden = true}) != .None {return false}
+	defer platform.destroy(&p)
+	w, err := platform.window_open(&p, {title = "host test probe", size = {240, 120}})
+	if err != .None {return false}
+	if area != {} {
+		hwnd := win32.HWND(platform.surface_target(&p, w).(gpu.Hwnd_Target).hwnd)
+		win32.SetWindowPos(hwnd, nil, area.left + 64, area.top + 64, 0, 0, win32.SWP_NOSIZE | win32.SWP_NOZORDER | win32.SWP_NOACTIVATE)
+	}
+	out: [dynamic]platform.Event_Out
+	defer delete(out)
+	for _ in 0 ..< 3 {
+		signal := platform.window_refresh(&p, w)
+		deadline := platform.now_ns() + host.REFRESH_TIMEOUT_NS
+		for !platform.window_refreshed(&p, w) {
+			left := deadline - platform.now_ns()
+			if left <= 0 {break}
+			clear(&out)
+			platform.pump(&p, (left + 999_999) / 1_000_000, {signal}, &out, context.temp_allocator)
+		}
+		if platform.window_refreshed(&p, w) {return true}
+	}
+	return false
+}
+
+// The shortest interval an animation keeps on a display in each state: its
+// refresh period, or the host's timeout.
+paced_interval_ns :: proc(refreshes: bool, period_ns: i64) -> i64 {
+	return period_ns if refreshes else host.REFRESH_TIMEOUT_NS
+}
+
+state_name :: proc(refreshes: bool) -> string {
+	return "the display refreshes" if refreshes else "the display sends no refresh"
+}
+
+// How much longer than host.REFRESH_TIMEOUT_NS an animation frame without a
+// refresh may come: the timeout rounds up to a whole millisecond, the timer
+// wakes 0.1 to 0.5 ms late, and the frame itself takes its time.
+UNPACED_SLACK_NS :: 5_000_000
 
 PACING_TITLE :: "trellis host pacing"
 
@@ -77,10 +127,14 @@ slowest_display :: proc() -> win32.RECT {
 	return slowest.area
 }
 
+// Without a refresh, a frame starts no sooner than the timeout after the last
+// one ended, and not much later: the median interval lies within
+// UNPACED_SLACK_NS past the timeout.
 @(test)
 an_animating_window_runs_one_frame_per_refresh_of_its_display :: proc(t: ^testing.T) {
 	sync.mutex_lock(&window_tests)
 	defer sync.mutex_unlock(&window_tests)
+	refreshes := display_refreshes()
 	if !script_env(t, "pacing", "wait 5000\nquit\n") {return}
 	defer script_env_clear()
 
@@ -104,8 +158,13 @@ an_animating_window_runs_one_frame_per_refresh_of_its_display :: proc(t: ^testin
 	}
 	slice.sort(intervals[:])
 	median := intervals[len(intervals) / 2]
-	log.infof("refresh period %.3f ms; %d animation frames: median interval %.3f ms, shortest %.3f ms, longest %.3f ms", f64(period) / 1e6, len(intervals), f64(median) / 1e6, f64(intervals[0]) / 1e6, f64(intervals[len(intervals) - 1]) / 1e6)
-	testing.expectf(t, abs(median - period) * 100 < period * 3, "the median frame interval %d ns is within 3%% of the refresh period %d ns", median, period)
+	log.infof("%s; refresh period %.3f ms; %d animation frames: median interval %.3f ms, shortest %.3f ms, longest %.3f ms", state_name(refreshes), f64(period) / 1e6, len(intervals), f64(median) / 1e6, f64(intervals[0]) / 1e6, f64(intervals[len(intervals) - 1]) / 1e6)
+	if refreshes {
+		testing.expectf(t, abs(median - period) * 100 < period * 3, "the median frame interval %d ns is within 3%% of the refresh period %d ns", median, period)
+	} else {
+		testing.expectf(t, intervals[0] >= host.REFRESH_TIMEOUT_NS, "the shortest frame interval %d ns is at least the timeout %d ns", intervals[0], host.REFRESH_TIMEOUT_NS)
+		testing.expectf(t, median <= host.REFRESH_TIMEOUT_NS + UNPACED_SLACK_NS, "the median frame interval %d ns is at most %d ns past the timeout", median, UNPACED_SLACK_NS)
+	}
 }
 
 PACED_TITLE :: "trellis host paced"
@@ -163,12 +222,14 @@ Paced_Run :: struct {
 	shortest_ns:  i64, // between two frames after the first PACED_SKIPPED
 	period_ns:    i64, // of the animating window's display
 	rung_frames:  int, // of the window whose waker the ringer rings
+	refreshes:    bool, // whether that display refreshed before the run
 }
 
 // Runs the animating window on the display with the longest refresh period for
 // the same 500 ms script, alone or beside a window whose waker rings every
 // millisecond.
 paced_run :: proc(t: ^testing.T, beside_rung: bool) -> (run: Paced_Run, ok: bool) {
+	run.refreshes = display_refreshes(slowest_display())
 	if !script_env(t, "paced-beside" if beside_rung else "paced-alone", "wait 500\nquit\n") {return}
 	defer script_env_clear()
 	h: host.Host
@@ -207,7 +268,8 @@ paced_run :: proc(t: ^testing.T, beside_rung: bool) -> (run: Paced_Run, ok: bool
 
 // A wake for another window is no refresh of the animating window's display,
 // so a window whose waker rings about every millisecond adds no animation
-// frames, and puts none between two refreshes.
+// frames, and puts none between two refreshes. Without refreshes it puts none
+// between two timeouts.
 //
 // The animation runs on the display with the longest refresh period, 60 Hz on
 // the machine this was measured on. On a busy desktop a frame can start up to
@@ -222,7 +284,8 @@ an_animation_beside_a_window_woken_every_millisecond_runs_no_more_frames_than_al
 	beside, beside_ok := paced_run(t, beside_rung = true)
 	if !beside_ok {return}
 	log.infof(
-		"refresh period %.3f ms; alone: %d animation frames, shortest interval %.3f ms; beside a window woken every millisecond (%d frames): %d animation frames, shortest interval %.3f ms",
+		"%s; refresh period %.3f ms; alone: %d animation frames, shortest interval %.3f ms; beside a window woken every millisecond (%d frames): %d animation frames, shortest interval %.3f ms",
+		state_name(beside.refreshes),
 		f64(alone.period_ns) / 1e6,
 		alone.frames,
 		f64(alone.shortest_ns) / 1e6,
@@ -230,8 +293,13 @@ an_animation_beside_a_window_woken_every_millisecond_runs_no_more_frames_than_al
 		beside.frames,
 		f64(beside.shortest_ns) / 1e6,
 	)
+	testing.expectf(t, alone.refreshes == beside.refreshes, "the display stayed in one state over both runs: %s, then %s", state_name(alone.refreshes), state_name(beside.refreshes))
 	testing.expectf(t, beside.frames <= alone.frames + PACED_FRAME_TOLERANCE, "beside the woken window the animation ran %d frames, alone %d", beside.frames, alone.frames)
-	testing.expectf(t, beside.shortest_ns * 2 >= beside.period_ns, "the shortest interval beside the woken window, %d ns, is at least half the refresh period %d ns", beside.shortest_ns, beside.period_ns)
+	if beside.refreshes {
+		testing.expectf(t, beside.shortest_ns * 2 >= beside.period_ns, "the shortest interval beside the woken window, %d ns, is at least half the refresh period %d ns", beside.shortest_ns, beside.period_ns)
+	} else {
+		testing.expectf(t, beside.shortest_ns >= host.REFRESH_TIMEOUT_NS, "the shortest interval beside the woken window, %d ns, is at least the timeout %d ns", beside.shortest_ns, host.REFRESH_TIMEOUT_NS)
+	}
 }
 
 // Measured at 60 Hz in 10 runs: 31 to 33 frames alone, and beside the woken

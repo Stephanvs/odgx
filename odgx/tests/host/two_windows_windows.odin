@@ -127,12 +127,14 @@ run_windows :: proc(t: ^testing.T, h: ^host.Host, app: ^Windows_App, steps: []Pr
 // fade runs frames of the first window only. The fade ends: over the script's
 // 1500 ms the first window runs its first two frames, one for the move, and at
 // most one per refresh for FADE_LIMIT_NS, where a fade that never ended would
-// run one per refresh to the end. The second window runs its first two frames
+// run one per refresh to the end. Where the display sends no refresh, at most
+// one per host.REFRESH_TIMEOUT_NS. The second window runs its first two frames
 // and no more.
 @(test)
 a_window_opened_by_a_frame_runs_its_own_frames_and_its_own_fade :: proc(t: ^testing.T) {
 	sync.mutex_lock(&window_tests)
 	defer sync.mutex_unlock(&window_tests)
+	refreshes := display_refreshes()
 	if !script_env(t, "fade", "wait 100\nmove 20 12\nwait 1400\nquit\n") {return}
 	defer script_env_clear()
 
@@ -145,8 +147,8 @@ a_window_opened_by_a_frame_runs_its_own_frames_and_its_own_fade :: proc(t: ^test
 	if !ok || !testing.expect(t, app.period_ns > 0, "the display's refresh period is known") {return}
 
 	testing.expect(t, app.hovered, "the move reached the first window's button")
-	most := 4 + int(FADE_LIMIT_NS / app.period_ns)
-	log.infof("the first window ran %d frames, at most %d allowed; the second %d", app.frames[0], most, app.frames[1])
+	most := 4 + int(FADE_LIMIT_NS / paced_interval_ns(refreshes, app.period_ns))
+	log.infof("%s; the first window ran %d frames, at most %d allowed; the second %d", state_name(refreshes), app.frames[0], most, app.frames[1])
 	testing.expectf(t, app.frames[0] > 3 && app.frames[0] <= most, "the first window ran %d frames: more than 3 with a fade, and at most %d with one that ends", app.frames[0], most)
 	testing.expect_value(t, app.frames[1], 2)
 }
