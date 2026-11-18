@@ -321,7 +321,9 @@ context_destroy :: proc(cx: ^Context) {
 // pass: that pass claims the build has nothing left to react to, so building
 // once more with the same quiet routing must describe the same window. The
 // extra pass is the one shown. Its window actions and focus requests are
-// discarded, and an action it emits is itself a finding.
+// discarded, and an action it emits is itself a finding. In a frame that
+// reached a limit, which Frame_Result.over_limit reports, a difference between
+// the passes is no finding: the limit may have cut them at different places.
 frame :: proc(cx: ^Context, input: Frame_Input, build: Build_Proc, user: rawptr) -> Frame_Result {
 	ensure(!cx.in_frame, "ui.frame re-entered: frames never nest")
 	assert(input.scale > 0, "ui.frame: Frame_Input.scale must be positive")
@@ -522,7 +524,9 @@ settle_check :: proc(cx: ^Context, build: Build_Proc, user: rawptr, build_alloca
 	cx.focus_requests = focus
 	acted := len(cx.actions_out) > actions
 	resize(&cx.actions_out, actions)
-	if finding, differs := first_difference(settled, f.boxes[:], recorded, f.canvases[:]); differs {
+	// A limit can cut the two passes at different places, since they share
+	// the frame arena, and over_limit reports it already.
+	if finding, differs := first_difference(settled, f.boxes[:], recorded, f.canvases[:]); differs && f.over_limit == {} {
 		append(&f.findings, finding)
 	} else if acted {
 		append(&f.findings, Unsettled{reason = .Action, id = f.boxes[1].id, loc = f.boxes[1].loc})
