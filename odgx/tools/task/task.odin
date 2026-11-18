@@ -7,12 +7,27 @@
 package task
 
 import "core:fmt"
+import "core:hash/xxhash"
 import "core:os"
 import "core:slice"
 import "core:strings"
 
 BUILD_DIR :: "build"
 EXE :: ".exe" when ODIN_OS == .Windows else ""
+
+// The Direct3D shader source, the file that records which source the checked-in
+// DXBC was compiled from, and one row per compiled entry point.
+SHADER_SOURCE :: "gpu/shaders/ui.hlsl"
+SHADER_HASH :: "gpu/shaders/ui.hash"
+
+Shader_Stage :: struct {
+	entry:   cstring,
+	profile: cstring,
+	output:  string,
+}
+
+@(rodata)
+SHADER_STAGES := [?]Shader_Stage{{"vs_main", "vs_5_0", "gpu/shaders/ui_vs.dxbc"}, {"ps_main", "ps_5_0", "gpu/shaders/ui_ps.dxbc"}}
 
 // The targets `check` type-checks. Checking does not link, so all of them work
 // from any machine.
@@ -52,6 +67,8 @@ COMMANDS := [?]Command {
 	{"check", "", "type-check every package for windows_amd64, darwin_arm64, and linux_amd64", check},
 	{"test", "[name...]", "run the packages under tests/ and examples/*_test, or only the named ones", test},
 	{"examples", "", "build every example into build/ with -debug", examples},
+	{"shaders", "", "compile gpu/shaders/ui.hlsl to DXBC and record its hash (Windows only)", shaders},
+	{"goldens", "", "rewrite the golden images under tests/gpu/golden/ from this machine", goldens},
 }
 
 main :: proc() {
@@ -89,7 +106,71 @@ check :: proc(_: []string) -> Outcome {
 		append(&command, fmt.aprintf("-target:%s", target))
 		steps[i] = {target, command[:], fmt.aprintf("%s/check-%s.txt", BUILD_DIR, target)}
 	}
-	return run_steps(steps[:], .Print_Log)
+	shaders_current := check_shader_hash()
+	outcome := run_steps(steps[:], .Print_Log)
+	return outcome if shaders_current else .Failed
+}
+
+// Fails when ui.hlsl no longer matches the hash `shaders` recorded beside the DXBC.
+check_shader_hash :: proc() -> bool {
+	recorded, read_err := os.read_entire_file(SHADER_HASH, context.allocator)
+	current, hash_ok := shader_source_hash()
+	if read_err != nil || !hash_ok || strings.trim_space(string(recorded)) != current {
+		fmt.printfln("FAIL  %-16s %s changed since its DXBC was compiled: run `-- shaders` and commit the result", "shaders", SHADER_SOURCE)
+		return false
+	}
+	fmt.printfln("pass  %-16s %s", "shaders", SHADER_HASH)
+	return true
+}
+
+// XXH3-64 of the shader source with carriage returns removed, so a checkout's
+// line endings do not change it.
+shader_source_hash :: proc() -> (hex: string, ok: bool) {
+	source, err := os.read_entire_file(SHADER_SOURCE, context.allocator)
+	if err != nil {return "", false}
+	lines, _ := strings.remove_all(string(source), "\r")
+	return fmt.aprintf("xxh3-64 %016x", xxhash.XXH3_64_default(transmute([]u8)lines)), true
+}
+
+shaders :: proc(_: []string) -> Outcome {
+	when ODIN_OS != .Windows {
+		fmt.eprintln("task: shaders calls d3dcompiler_47.dll, so it runs only on Windows")
+		return .Failed
+	} else {
+		source, read_err := os.read_entire_file(SHADER_SOURCE, context.allocator)
+		if read_err != nil {
+			fmt.eprintfln("task: cannot read %s: %v", SHADER_SOURCE, read_err)
+			return .Failed
+		}
+		for stage in SHADER_STAGES {
+			code, message, ok := compile_hlsl(source, "ui.hlsl", stage.entry, stage.profile)
+			if !ok {
+				fmt.printfln("FAIL  %-16s %s", stage.entry, SHADER_SOURCE)
+				fmt.print(message)
+				return .Failed
+			}
+			if err := os.write_entire_file(stage.output, code); err != nil {
+				fmt.eprintfln("task: cannot write %s: %v", stage.output, err)
+				return .Failed
+			}
+			fmt.printfln("pass  %-16s %s", stage.entry, stage.output)
+		}
+		hash, _ := shader_source_hash()
+		if err := os.write_entire_file(SHADER_HASH, transmute([]u8)fmt.aprintf("%s\n", hash)); err != nil {
+			fmt.eprintfln("task: cannot write %s: %v", SHADER_HASH, err)
+			return .Failed
+		}
+		fmt.printfln("pass  %-16s %s", "hash", SHADER_HASH)
+		return .Passed
+	}
+}
+
+// Runs the gpu tests with TRELLIS_WRITE_GOLDENS set, which makes each golden
+// test write its capture instead of comparing with it.
+goldens :: proc(_: []string) -> Outcome {
+	out := fmt.aprintf("-out:%s/goldens%s", BUILD_DIR, EXE)
+	command := slice.clone([]string{"odin", "test", "tests/gpu", "-collection:trellis=.", "-define:TRELLIS_WRITE_GOLDENS=true", out})
+	return run_steps({{"goldens", command, fmt.aprintf("%s/goldens.txt", BUILD_DIR)}}, .Print_Log)
 }
 
 test :: proc(names: []string) -> Outcome {
