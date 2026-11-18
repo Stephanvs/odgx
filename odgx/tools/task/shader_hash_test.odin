@@ -3,13 +3,19 @@ package task
 
 import "core:fmt"
 import "core:os"
+import "core:sync"
 import "core:testing"
+
+// Held by every test that depends on the working directory, because this one
+// changes it for the whole process while the others run on other threads.
+working_directory_lock: sync.Mutex
 
 // Copies the shader source, its record, and both blobs under build/, then runs
 // the check `check` runs from that copy: once as checked in, once with the pixel
 // shader's blob replaced by the vertex shader's.
 @(test)
 shader_check_fails_when_a_blob_differs_from_its_record :: proc(t: ^testing.T) {
+	sync.guard(&working_directory_lock)
 	root :: BUILD_DIR + "/shader-hash-test"
 	testing.expect_value(t, os.make_directory_all(root + "/gpu/shaders"), nil)
 	for path in ([]string{SHADER_SOURCE, SHADER_HASH, SHADER_STAGES[0].output, SHADER_STAGES[1].output}) {

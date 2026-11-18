@@ -3,6 +3,7 @@ package task
 import "core:fmt"
 import "core:os"
 import "core:strings"
+import "core:sync"
 import "core:testing"
 
 // A log that names two files whose missing-library panics stopped a check: a
@@ -10,6 +11,7 @@ import "core:testing"
 // vendor/miniaudio/common.odin, whose first #panic is about shared linking.
 @(test)
 the_overlay_blanks_only_missing_library_panics_in_vendor_files :: proc(t: ^testing.T) {
+	sync.guard(&working_directory_lock)
 	root :: BUILD_DIR + "/overlay-test"
 	testing.expect_value(t, os.make_directory_all(root), nil)
 	guard := root + "/guard.odin"

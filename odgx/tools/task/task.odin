@@ -171,7 +171,7 @@ grow_overlay :: proc(overlay: ^Overlay, overlay_path: string, step: Step) -> (gr
 		at := strings.index(line, ") Error: Compile time panic: ")
 		if at < 0 || !strings.contains(line[at:], MISSING_LIBRARY_PANIC) {continue}
 		source := line[:max(strings.last_index_byte(line[:at], '('), 0)]
-		if source == "" || source in overlay.replace {continue}
+		if source == "" || source in overlay.replace || !in_odin_vendor(source) {continue}
 
 		text, source_err := os.read_entire_file(source, context.allocator)
 		if source_err != nil {
@@ -180,7 +180,7 @@ grow_overlay :: proc(overlay: ^Overlay, overlay_path: string, step: Step) -> (gr
 		}
 		lines := strings.split(string(text), "\n")
 		for &source_line in lines {
-			if strings.contains(source_line, "#panic(") {source_line = ""}
+			if strings.contains(source_line, "#panic(") && strings.contains(source_line, MISSING_LIBRARY_PANIC) {source_line = ""}
 		}
 		copy_path := fmt.aprintf("%s/%s-%d-%s", OVERLAY_DIR, step.name, len(overlay.replace), os.base(source))
 		if err := os.write_entire_file(copy_path, transmute([]u8)strings.join(lines, "\n")); err != nil {
@@ -206,6 +206,17 @@ grow_overlay :: proc(overlay: ^Overlay, overlay_path: string, step: Step) -> (gr
 		return false
 	}
 	return true
+}
+
+// True when `path` lies under the vendor directory of the Odin root. Only those
+// files ship the missing-library panics the overlay may blank. Windows paths
+// compare without case, and either slash.
+in_odin_vendor :: proc(path: string) -> bool {
+	normal :: proc(path: string) -> string {
+		forward, _ := strings.replace_all(path, "\\", "/")
+		return strings.to_lower(forward) if ODIN_OS == .Windows else forward
+	}
+	return strings.has_prefix(normal(path), normal(ODIN_ROOT + "vendor/"))
 }
 
 // Fails when ui.hlsl or either DXBC no longer matches what `shaders` recorded.
