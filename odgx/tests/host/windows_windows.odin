@@ -123,3 +123,46 @@ tab_then_enter_in_a_script_clicks_the_button_of_a_hidden_window :: proc(t: ^test
 	testing.expect(t, state.seen_window, "the build found its own window")
 	testing.expect(t, !state.seen_visible, "the window stayed hidden")
 }
+
+Reentry_App :: struct {
+	h:      ^host.Host,
+	frames: int,
+}
+
+// Frame 2 runs the platform's modal callback, as a native dialog opened from a
+// build would: the OS loop calls back into the host while the frame runs.
+build_reentry :: proc(cx: ^ui.Context, app: ^Reentry_App) {
+	if !ui.settling(cx) {
+		app.frames += 1
+		if app.frames == 2 {
+			p := &app.h.platform_layer
+			p.desc.on_modal_tick(p.desc.user)
+		}
+	}
+	ui.label(cx, "reentry")
+}
+
+// The callback cannot run a frame inside a frame, so the window stays due, and
+// a third frame runs after the second. Frame 2 is the one for the window
+// events the OS sends a new window; nothing else asks for a frame.
+@(test)
+a_modal_callback_during_a_frame_leaves_the_window_due :: proc(t: ^testing.T) {
+	sync.mutex_lock(&window_tests)
+	defer sync.mutex_unlock(&window_tests)
+	if !script_env(t, "reentry", "wait 200\nquit\n") {return}
+	defer script_env_clear()
+
+	h: host.Host
+	init_err := host.init(&h, {app_name = "host test"})
+	if !testing.expectf(t, init_err == nil, "host.init: %v", init_err) {return}
+	defer host.destroy(&h)
+	app := Reentry_App {
+		h = &h,
+	}
+	_, open_err := host.open_window(&h, {title = "reentry", size = {240, 120}}, &app, build_reentry)
+	if !testing.expectf(t, open_err == nil, "host.open_window: %v", open_err) {return}
+
+	run_err := host.run(&h)
+	testing.expectf(t, run_err == nil, "host.run: %v", run_err)
+	testing.expect_value(t, app.frames, 3)
+}
