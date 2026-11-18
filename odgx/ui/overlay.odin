@@ -80,6 +80,7 @@ context_menu :: proc(cx: ^Context, p: ^Popup, style := Style{}, loc := #caller_l
 		popup_close(cx, p)
 		return false
 	}
+	id := id_derive(current_box(cx).id, nil, loc)
 	if !open_layer(cx, layer, {.Dismiss_Outside}, loc) {return false}
 
 	th := cx.desc.theme
@@ -90,7 +91,7 @@ context_menu :: proc(cx: ^Context, p: ^Popup, style := Style{}, loc := #caller_l
 	if st.border_w == 0 {st.border_w = 1}
 	if st.radius == 0 {st.radius = th.metrics.radius_lg}
 	if st.pad == {} {st.pad = pad_all(4)}
-	b := open_box(cx, st, .Menu, {.Focus_Scope}, nil, loc)
+	b := open_box_with_id(cx, st, .Menu, {.Focus_Scope}, id, loc)
 	if b == nil {
 		close_box(cx)
 		return false

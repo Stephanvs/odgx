@@ -391,17 +391,25 @@ divider :: proc(cx: ^Context, loc := #caller_location) {
 // Every container gets its Id here, from `id` or `loc` and the parent's Id: one
 // hash, so ids are always structural and never depend on whether some call
 // later in the block asked for state. Labels and icons get Id 0.
-@(private)
 //
 // At max_boxes or max_depth the policy on Limits applies: in release builds the
 // result is nil, the container returns false, and its `if` body, with the whole
 // subtree, is skipped.
+@(private)
 open_box :: proc(cx: ^Context, style: Style, role: Role, flags: Box_Flags, id: Id_Source, loc: runtime.Source_Code_Location) -> ^Box {
+	return open_box_with_id(cx, style, role, flags, id_derive(current_box(cx).id, id, loc), loc)
+}
+
+// open_box with an Id the caller derived. An overlay derives its Id from the
+// box that opens it, before it moves to its layer's root, which every overlay
+// of the layer shares.
+@(private)
+open_box_with_id :: proc(cx: ^Context, style: Style, role: Role, flags: Box_Flags, id: Id, loc: runtime.Source_Code_Location) -> ^Box {
 	if len(cx.stack) >= cx.limits.max_depth {
 		limit_hit(cx, .Depth)
 		return nil
 	}
-	b := add_box(cx, style, role, id_derive(current_box(cx).id, id, loc), loc)
+	b := add_box(cx, style, role, id, loc)
 	if b == nil {return nil}
 	b.flags = flags
 	append(&cx.stack, Box_Index(len(cx.curr.boxes) - 1))
