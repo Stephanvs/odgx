@@ -12,8 +12,16 @@
 //   gpu.retained_sync        retained layers' dirty ranges
 //   gpu.render               the list's commands -> the swap chain -> present
 //   platform.window_publish  cursor, IME caret, hit regions for the next OS question
+//
+// Files of this package:
+//   host.odin      Host, the loop, windows, wakers, window actions, device-loss recovery
+//   schedule.odin  the loop's decisions as pure procedures: which windows are due,
+//                  how long to wait, whether to present
 package host
 
+import "base:intrinsics"
+import "core:fmt"
+import "core:math"
 import "core:mem/virtual"
 import "trellis:draw"
 import "trellis:gpu"
@@ -46,6 +54,7 @@ Host :: struct {
 	keymap:         ^ui.Keymap,
 	store:          ^draw.Retained_Store,
 	owned:          Owned,
+	limits:         ui.Limits,
 	windows:        [MAX_WINDOWS]Window_Slot,
 	rung:           u64, // atomic: bit i set by a waker for window slot i
 	inbox:          [dynamic]platform.Event_Out,
@@ -60,28 +69,29 @@ Host :: struct {
 
 Window :: distinct u32 // (generation << 8) | slot index; 0 = invalid
 
-// Wakers point here. The address is stable for the host's lifetime, and the
-// generation makes a ring for a closed window harmless.
+// Wakers point here. The address is stable for the host's lifetime. A ring
+// for a window that has closed finds its slot dead and is dropped; one that
+// reaches a newer window in the same slot costs that window one frame, which
+// presents nothing because nothing changed.
 Wake_Cell :: struct {
-	host:       ^Host,
-	index:      u32,
-	generation: u32,
+	host:  ^Host,
+	index: u32,
 }
 
 Window_Slot :: struct {
-	alive:       bool,
-	generation:  u32,
-	os:          platform.Window,
-	surface:     gpu.Surface,
-	cx:          ui.Context,
-	build:       ui.Build_Proc,
-	user:        rawptr,
-	events:      [dynamic]ui.Event, // queued, oldest first
-	next:        ui.Next_Frame,
-	presented:   u64, // hash of the last frame actually presented in this window
-	needs_frame: bool, // input, resize, expose, wake, or a forced redraw
-	shown:       bool, // shown after its first presented frame
-	cell:        Wake_Cell,
+	alive:      bool,
+	generation: u32,
+	os:         platform.Window,
+	surface:    gpu.Surface,
+	cx:         ui.Context,
+	build:      ui.Build_Proc,
+	user:       rawptr,
+	events:     [dynamic]ui.Event, // queued, oldest first
+	next:       ui.Next_Frame,
+	presented:  u64, // hash of the last frame actually presented in this window
+	pending:    Frame_Reasons, // First, Window, Wake: why the window wants a frame besides its events and its last Next_Frame
+	shown:      bool, // shown after its first presented frame
+	cell:       Wake_Cell,
 }
 
 Desc :: struct {
@@ -104,97 +114,347 @@ Error :: union #shared_nil {
 }
 
 // Starts the platform, the GPU device (hardware, else software), and the text
-// system. Nothing is shown yet.
-init :: proc(h: ^Host, desc: Desc) -> Error {
-	unimplemented()
+// system. Nothing is shown yet. On an error the host holds nothing.
+init :: proc(h: ^Host, desc: Desc) -> (err: Error) {
+	h^ = {
+		limits      = desc.limits,
+		capture_dir = desc.capture_dir,
+	}
+	if e := platform.init(&h.platform_layer, {app_name = desc.app_name, on_modal_tick = modal_tick, user = h}); e != .None {
+		h.platform_layer = {}
+		return e
+	}
+	defer if err != nil {destroy(h)}
+
+	h.fonts = desc.fonts
+	if h.fonts == nil {
+		h.fonts = &h.owned.fonts
+		text.font_set_load_default(h.fonts) or_return
+		if len(desc.icon_font) > 0 {text.font_set_add_face(h.fonts, .Icons, desc.icon_font) or_return}
+	}
+	text.system_init(&h.text_system, h.fonts) or_return
+	h.theme = desc.theme
+	if h.theme == nil {
+		h.owned.theme = ui.theme_one_dark()
+		h.theme = &h.owned.theme
+	}
+	// The framework's default bindings arrive with the keymap. Until then a host
+	// without a keymap routes against an empty one.
+	h.keymap = desc.keymap if desc.keymap != nil else &h.owned.keymap
+	h.store = desc.store
+	if h.store == nil {
+		draw.retained_store_init(&h.owned.store)
+		h.store = &h.owned.store
+	}
+	h.device = gpu.device_create(device_desc(h, desc.adapter)) or_return
+	return nil
 }
 
+// The atlas shape must match the text system's, so it is read from there.
+@(private)
+device_desc :: proc(h: ^Host, adapter: gpu.Adapter) -> gpu.Device_Desc {
+	t := h.text_system.desc
+	return {
+		adapter         = adapter,
+		mono_page_size  = t.mono_page_size,
+		mono_pages      = t.mono_pages_max,
+		color_page_size = t.color_page_size,
+		color_pages     = t.color_pages_max,
+		max_instances   = clamp(h.limits.max_instances, 0, gpu.MAX_INSTANCES),
+	}
+}
+
+// Closes every window and frees everything init made. Safe after a failed init.
 destroy :: proc(h: ^Host) {
-	unimplemented()
+	for &slot in h.windows {
+		if slot.alive {close_window(h, &slot)}
+	}
+	if h.device != nil {gpu.device_destroy(h.device)}
+	if h.text_system.fonts != nil {text.system_destroy(&h.text_system)}
+	if h.fonts == &h.owned.fonts {text.font_set_destroy(&h.owned.fonts)}
+	if h.store == &h.owned.store {draw.retained_store_destroy(&h.owned.store)}
+	if h.platform_layer.backend != nil {platform.destroy(&h.platform_layer)}
+	delete(h.inbox)
+	virtual.arena_destroy(&h.event_arena)
+	h^ = {}
 }
 
 // Creates a window, renders its first frame, then shows it. `build` is called
 // with `user` typed: the one cast from ^T to rawptr happens in here, and the
 // parametric signature guarantees the two match.
 open_window :: proc(h: ^Host, desc: ui.Window_Desc, user: ^$T, build: proc(cx: ^ui.Context, user: ^T)) -> (Window, Error) {
-	// return open_window_raw(h, desc, rawptr(user), transmute(ui.Build_Proc)build)
-	unimplemented()
+	return open_window_raw(h, desc, rawptr(user), transmute(ui.Build_Proc)build)
+}
+
+@(private)
+open_window_raw :: proc(h: ^Host, desc: ui.Window_Desc, user: rawptr, build: ui.Build_Proc) -> (id: Window, err: Error) {
+	index := -1
+	for slot, i in h.windows {
+		if !slot.alive {
+			index = i
+			break
+		}
+	}
+	if index < 0 {return 0, platform.Error.Too_Many_Windows}
+	slot := &h.windows[index]
+	generation := slot.generation % 0xFF_FFFF + 1
+	slot^ = {
+		generation = generation,
+		build      = build,
+		user       = user,
+		pending    = {.First},
+		cell       = {host = h, index = u32(index)},
+	}
+
+	slot.os = platform.window_open(&h.platform_layer, desc) or_return
+	info := platform.window_info(&h.platform_layer, slot.os)
+	surface, surface_err := gpu.surface_create(h.device, platform.surface_target(&h.platform_layer, slot.os), target_size(info))
+	if surface_err != .None {
+		platform.window_close(&h.platform_layer, slot.os)
+		return 0, surface_err
+	}
+	slot.surface = surface
+	context_err := ui.context_init(
+		&slot.cx,
+		{
+			text_system = &h.text_system,
+			theme = h.theme,
+			keymap = h.keymap,
+			store = h.store,
+			os = ui.DEFAULT_OS,
+			settings = platform.os_settings(&h.platform_layer),
+			limits = h.limits,
+			checks = ODIN_DEBUG,
+		},
+	)
+	if context_err != .None {
+		gpu.surface_destroy(h.device, slot.surface)
+		platform.window_close(&h.platform_layer, slot.os)
+		return 0, context_err
+	}
+	slot.alive = true
+	run_due(h, slot, platform.now_ns())
+	return Window(generation << 8 | u32(index)), nil
+}
+
+// The swap chain's size for a client area: whole physical pixels.
+@(private)
+target_size :: proc(info: platform.Window_Info) -> [2]i32 {
+	size := draw.to_target(info.size, info.scale)
+	return {i32(math.round(size.x)), i32(math.round(size.y))}
+}
+
+@(private)
+close_window :: proc(h: ^Host, slot: ^Window_Slot) {
+	ui.context_destroy(&slot.cx)
+	gpu.surface_destroy(h.device, slot.surface)
+	platform.window_close(&h.platform_layer, slot.os)
+	delete(slot.events)
+	slot^ = {generation = slot.generation}
 }
 
 // Runs until the last window closes (nil), or until the GPU device stays lost
 // after RECOVER_ATTEMPTS tries in a row (gpu.Error.Device_Lost).
 //
-//   for !h.quit {
-//       timeout := wait_timeout(h)       0 if any window is due now; else the earliest
-//                                        Next_Frame.deadline_ns; else -1 (sleep until input)
-//       waitables := frame-latency waitables of windows with next.asap (vsync pacing)
-//       platform.pump(&h.platform_layer, timeout, waitables, &h.inbox, event allocator)
-//       tick(h)
-//   }
-//
 // An idle application sits in pump with no timeout and renders nothing.
 run :: proc(h: ^Host) -> Error {
-	unimplemented()
+	for !h.quit && any_window_alive(h) {
+		schedules: [MAX_WINDOWS]Schedule
+		for &slot, i in h.windows {schedules[i] = schedule_of(h, &slot)}
+		wait := wait_for(schedules[:], platform.now_ns())
+		waitables: [MAX_WINDOWS]rawptr
+		count := 0
+		for i in wait.paced {
+			if waitable := gpu.surface_waitable(h.device, h.windows[i].surface); waitable != nil {
+				waitables[count] = waitable
+				count += 1
+			}
+		}
+		platform.pump(&h.platform_layer, wait.timeout_ms, waitables[:count], &h.inbox, virtual.arena_allocator(&h.event_arena))
+		tick(h)
+	}
+	return h.failure
 }
 
 RECOVER_ATTEMPTS :: 3
 
+@(private)
+any_window_alive :: proc(h: ^Host) -> bool {
+	for slot in h.windows {
+		if slot.alive {return true}
+	}
+	return false
+}
+
+@(private)
+schedule_of :: proc(h: ^Host, slot: ^Window_Slot) -> Schedule {
+	if !slot.alive {return {}}
+	return {
+		drawable = !platform.window_info(&h.platform_layer, slot.os).occluded,
+		pending = slot.pending,
+		queued = len(slot.events),
+		next = slot.next,
+	}
+}
+
 // A doorbell for `w` that any thread may ring.
 waker :: proc(h: ^Host, w: Window) -> ui.Waker {
-	unimplemented()
+	slot := window_slot(h, w)
+	return {data = &slot.cell, ring = ring}
+}
+
+@(private)
+ring :: proc "contextless" (data: rawptr) {
+	cell := (^Wake_Cell)(data)
+	intrinsics.atomic_or(&cell.host.rung, u64(1) << cell.index)
+	platform.wake(&cell.host.platform_layer)
+}
+
+@(private)
+window_slot :: proc(h: ^Host, w: Window) -> ^Window_Slot {
+	index := int(w & 0xFF)
+	ensure(w != 0 && index < MAX_WINDOWS && h.windows[index].alive && h.windows[index].generation == u32(w) >> 8, "stale or invalid host.Window")
+	return &h.windows[index]
+}
+
+@(private)
+modal_tick :: proc(user: rawptr) {
+	tick((^Host)(user))
 }
 
 // One step of the loop, also called from platform's on_modal_tick while the OS
 // holds the thread in a resize or move loop.
-//
-//   if h.in_tick { mark every live window needs_frame; return }
-//       Frames never nest. A tick can arrive while one is running if something
-//       inside a frame pumps OS messages (a native dialog opened from a build
-//       procedure). That tick does no work: the windows stay due, and the outer
-//       tick's loop in `run` picks them up.
-//   move h.inbox events into each window's queue; Resized, Scale_Changed, and
-//   Exposed set needs_frame; drain h.rung (atomic exchange to 0) into needs_frame
-//   for each live window: due = needs_frame || len(events) > 0 || next.asap
-//                               || (next.deadline_ns != 0 && now >= next.deadline_ns)
-//       if due && !occluded: run_frame(h, slot)
-//   free_all(context.temp_allocator)    application temp memory lives one frame
 @(private)
 tick :: proc(h: ^Host) {
-	unimplemented()
+	if h.in_tick {
+		// Something inside a frame pumped OS messages (a native dialog opened
+		// from a build procedure). Frames never nest: the windows stay due, and
+		// the outer tick's loop in `run` picks them up.
+		for &slot in h.windows {
+			if slot.alive {slot.pending += {.Window}}
+		}
+		return
+	}
+	h.in_tick = true
+	defer h.in_tick = false
+
+	deliver_inbox(h)
+	rung := intrinsics.atomic_exchange(&h.rung, 0)
+	for &slot, i in h.windows {
+		if slot.alive && rung & (u64(1) << uint(i)) != 0 {slot.pending += {.Wake}}
+	}
+	now := platform.now_ns()
+	for &slot in h.windows {
+		if slot.alive {run_due(h, &slot, now)}
+	}
+	if !any_event_queued(h) {free_all(virtual.arena_allocator(&h.event_arena))}
+	free_all(context.temp_allocator)
 }
 
-//   info := platform.window_info; gpu.surface_resize(draw.to_target(info.size, info.scale), rounded)
-//   r := ui.frame(&slot.cx, {now, slot.events[:], info.size, info.scale, ..., slot.presented},
-//                 slot.build, slot.user)
-//   remove slot.events[:r.taken]; if events remain, the window stays due (a burst of
-//   discrete events runs back to back; only the last frame of the burst presents)
-//   gpu.upload(r.draw); gpu.retained_sync(h.store)
-//   if r.present && no events remain:
-//       status := gpu.render(slot.surface, r.draw)
-//       Ok          -> slot.presented = r.hash; h.recoveries = 0
-//       Device_Lost -> recover(h); on success every window is due again;
-//                      on failure h.failure = err, h.quit = true
-//   platform.window_publish(r.out)
-//   r.findings: each is printed to stderr once per call site and goes into the trace
-//   (the host sets ui.Context_Desc.checks in debug builds; release builds find nothing)
-//   apply r.actions: clipboard writes and reads (a read queues a Clipboard_Event and
-//   leaves the window due), window actions, Open_Window
-//   first present -> platform.window_show
-//   slot.next = r.next; slot.needs_frame = false
+// Moves each event the pump delivered into its window's queue. A close request
+// closes the window: closing is the host's decision.
 @(private)
-run_frame :: proc(h: ^Host, slot: ^Window_Slot) {
-	unimplemented()
+deliver_inbox :: proc(h: ^Host) {
+	for item in h.inbox {
+		slot := slot_of_os_window(h, item.window)
+		if slot == nil {continue}
+		if e, is_window_event := item.event.(ui.Window_Event); is_window_event {
+			switch e.kind {
+			case .Close_Requested:
+				close_window(h, slot)
+				continue
+			case .Resized, .Scale_Changed, .Exposed:
+				slot.pending += {.Window}
+			case .Focus_Gained, .Focus_Lost:
+			}
+		}
+		append(&slot.events, item.event)
+	}
+	clear(&h.inbox)
+	if !any_window_alive(h) {h.quit = true}
 }
 
-// Device loss. Recreate the device and every surface, mark the atlas and every
-// retained layer dirty, and redraw every window. The CPU copies are the source
-// of truth, so a recovery that is interrupted by another loss simply starts over.
-//
-// Bounded: each attempt waits a little longer than the last (50, 250, 1000 ms),
-// and a successful present resets the count. After RECOVER_ATTEMPTS failures in
-// a row the host stops and `run` returns the error, so a machine whose driver
-// keeps resetting does not spin.
 @(private)
-recover :: proc(h: ^Host) -> Error {
-	unimplemented()
+slot_of_os_window :: proc(h: ^Host, w: platform.Window) -> ^Window_Slot {
+	for &slot in h.windows {
+		if slot.alive && slot.os == w {return &slot}
+	}
+	return nil
+}
+
+@(private)
+any_event_queued :: proc(h: ^Host) -> bool {
+	if len(h.inbox) > 0 {return true}
+	for slot in h.windows {
+		if len(slot.events) > 0 {return true}
+	}
+	return false
+}
+
+// The longest burst one tick runs for a window. Each frame of a burst consumes
+// at least one event, so a burst ends sooner unless events keep arriving
+// (clipboard answers). What is left stays queued, and the next tick runs it.
+MAX_BURST_FRAMES :: 1024
+
+// Runs the window's frame if it is due, then the rest of its burst.
+@(private)
+run_due :: proc(h: ^Host, slot: ^Window_Slot, now_ns: i64) {
+	reasons := frame_reasons(schedule_of(h, slot), now_ns)
+	if reasons == {} {return}
+	run_frame(h, slot, reasons)
+	for burst := 1; slot.alive && len(slot.events) > 0 && burst < MAX_BURST_FRAMES; burst += 1 {
+		run_frame(h, slot, {.Input})
+	}
+}
+
+@(private)
+run_frame :: proc(h: ^Host, slot: ^Window_Slot, reasons: Frame_Reasons) {
+	info := platform.window_info(&h.platform_layer, slot.os)
+	r := ui.frame(
+		&slot.cx,
+		{
+			time_ns = platform.now_ns(),
+			events = slot.events[:],
+			size = info.size,
+			scale = info.scale,
+			active = info.active,
+			maximized = info.maximized,
+			presented_hash = slot.presented,
+		},
+		slot.build,
+		slot.user,
+	)
+	remove_range(&slot.events, 0, r.taken)
+	slot.next = r.next
+	slot.pending = {}
+
+	status := gpu.surface_resize(h.device, slot.surface, r.draw.size_px)
+	if status != .Device_Lost {status = gpu.upload(h.device, r.draw)}
+	if status != .Device_Lost {status = gpu.retained_sync(h.device, h.store)}
+	presented := false
+	if status != .Device_Lost && should_present(r.present, len(slot.events)) {
+		status = gpu.render(h.device, slot.surface, r.draw)
+		if status == .Ok {
+			slot.presented = r.hash
+			h.recoveries = 0
+			presented = true
+		}
+	}
+	if status == .Device_Lost {
+		lost_device(h)
+		return
+	}
+
+	platform.window_publish(&h.platform_layer, slot.os, r.out)
+	for finding in r.findings {fmt.eprintln("trellis: finding:", finding)}
+	if presented && !slot.shown {
+		platform.window_show(&h.platform_layer, slot.os)
+		slot.shown = true
+	}
+}
+
+@(private)
+lost_device :: proc(h: ^Host) {
+	h.failure = gpu.Error.Device_Lost
+	h.quit = true
 }
