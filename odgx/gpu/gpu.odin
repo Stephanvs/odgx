@@ -70,8 +70,13 @@ Device_Desc :: struct {
 	mono_pages:      int, // 0 = 8
 	color_page_size: i32, // 0 = 1024
 	color_pages:     int, // 0 = 2
-	max_instances:   int, // per frame, across windows; 0 = 262_144
+	max_instances:   int, // per frame, across windows; 0 = 262_144; at most MAX_INSTANCES
 }
+
+// The largest Device_Desc.max_instances: as many instances as fit in 128 MiB,
+// which is 2,097,152 of 64 bytes. 128 MiB is the largest buffer Direct3D 11
+// guarantees on every device (D3D11_REQ_RESOURCE_SIZE_IN_MEGABYTES_EXPRESSION_A_TERM).
+MAX_INSTANCES :: 128 * 1024 * 1024 / size_of(draw.Instance)
 
 // The device and everything created on it. Shared by every window of a host.
 Device :: struct {
@@ -153,7 +158,10 @@ DEVICE_DEFAULTS :: Device_Desc {
 }
 
 // Hardware first; if that fails, the software adapter. Creates the atlas arrays.
+// A max_instances outside 0 ..= MAX_INSTANCES is a programmer error and stops
+// the program, because the desc is the host's own code, not run-time input.
 device_create :: proc(desc: Device_Desc) -> (^Device, Error) {
+	ensure(desc.max_instances >= 0 && desc.max_instances <= MAX_INSTANCES, "gpu.device_create: max_instances must lie in 0 ..= gpu.MAX_INSTANCES")
 	d := new(Device)
 	if d == nil {return nil, .Out_Of_Memory}
 	d.desc = desc
@@ -260,7 +268,7 @@ capture :: proc(d: ^Device, s: Surface, allocator := context.allocator) -> (imag
 // core:image/png's save procedure.
 capture_list :: proc(list: ^draw.List, store: ^draw.Retained_Store, adapter := Adapter.Software, allocator := context.allocator) -> (image.Image, Error) {
 	if list.size_px.x <= 0 || list.size_px.y <= 0 {return {}, .Surface_Failed}
-	d, device_err := device_create({adapter = adapter, max_instances = max(len(list.instances), 1)})
+	d, device_err := device_create({adapter = adapter, max_instances = clamp(len(list.instances), 1, MAX_INSTANCES)})
 	if device_err != .None {return {}, device_err}
 	defer device_destroy(d)
 	s, surface_err := surface_create(d, Offscreen_Target{list.size_px}, list.size_px)

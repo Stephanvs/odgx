@@ -37,6 +37,8 @@ TABLE_STRIDE := [Table]int {
 // draw.List holds at most this many clips and transforms.
 TABLE_ENTRY_LIMIT :: 65_535
 
+#assert(MAX_INSTANCES * size_of(draw.Instance) <= d3d11.REQ_RESOURCE_SIZE_IN_MEGABYTES_EXPRESSION_A_TERM * 1024 * 1024)
+
 @(rodata)
 ATLAS_FORMAT := [draw.Atlas_Kind]dxgi.FORMAT {
 	.Mono  = .R8_UNORM,
@@ -199,9 +201,8 @@ create_tables :: proc(b: ^D3D11_Device, max_instances: int) -> Error {
 		.Xforms    = TABLE_ENTRY_LIMIT,
 	}
 	for &table, kind in b.tables {
-		table.capacity = capacity[kind]
 		desc := d3d11.BUFFER_DESC {
-			ByteWidth           = u32(table.capacity * TABLE_STRIDE[kind]),
+			ByteWidth           = u32(capacity[kind] * TABLE_STRIDE[kind]),
 			Usage               = .DYNAMIC,
 			BindFlags           = {.SHADER_RESOURCE},
 			CPUAccessFlags      = {.WRITE},
@@ -209,6 +210,8 @@ create_tables :: proc(b: ^D3D11_Device, max_instances: int) -> Error {
 			StructureByteStride = u32(TABLE_STRIDE[kind]),
 		}
 		if b.device->CreateBuffer(&desc, nil, &table.buffer) < 0 {return .Out_Of_Memory}
+		// From the buffer as created, so render never copies more than it holds.
+		table.capacity = int(desc.ByteWidth) / TABLE_STRIDE[kind]
 		view := d3d11.SHADER_RESOURCE_VIEW_DESC {
 			Format        = .UNKNOWN,
 			ViewDimension = .BUFFER,
