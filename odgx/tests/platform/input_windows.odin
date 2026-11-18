@@ -7,6 +7,7 @@ import "trellis:platform"
 import "trellis:ui"
 
 SCAN_C :: 0x2E
+SCAN_CONTROL :: 0x1D
 SCAN_LEFT :: 0x4B
 SCAN_NUMPAD_7 :: 0x47
 SCAN_SPACE :: 0x39
@@ -25,6 +26,38 @@ a_key_press_and_release_carry_the_modifiers_held :: proc(t: ^testing.T) {
 		ui.Key_Event{key = .C, mods = {.Ctrl, .Shift}, down = true},
 		ui.Key_Event{key = .C, mods = {.Ctrl, .Shift}},
 	})
+}
+
+// A modifier has no ui.Key, but the UI keeps the modifiers of the last event,
+// so its release must still arrive.
+@(test)
+a_modifier_release_carries_the_modifiers_still_held :: proc(t: ^testing.T) {
+	f: Fixture
+	if !fixture_open(&f, t) {return}
+	defer fixture_close(&f)
+
+	previous := hold_keys(win32.VK_CONTROL, win32.VK_LCONTROL, win32.VK_SHIFT, win32.VK_LSHIFT)
+	defer restore_keys(previous)
+	post(&f, win32.WM_KEYDOWN, 'C', key_lparam(SCAN_C))
+	expect_events(t, pump_events(&f), {ui.Key_Event{key = .C, mods = {.Ctrl, .Shift}, down = true}})
+
+	hold_keys(win32.VK_SHIFT, win32.VK_LSHIFT)
+	post(&f, win32.WM_KEYUP, win32.VK_CONTROL, key_lparam(SCAN_CONTROL, up = true))
+	expect_events(t, pump_events(&f), {ui.Key_Event{mods = {.Shift}}})
+}
+
+// The release of a key held while the window loses focus goes to the window
+// that gains it.
+@(test)
+a_window_that_loses_focus_holds_no_modifier :: proc(t: ^testing.T) {
+	f: Fixture
+	if !fixture_open(&f, t) {return}
+	defer fixture_close(&f)
+
+	previous := hold_keys(win32.VK_CONTROL, win32.VK_LCONTROL)
+	defer restore_keys(previous)
+	post(&f, win32.WM_KILLFOCUS)
+	expect_events(t, pump_events(&f), {ui.Key_Event{}, ui.Window_Event{kind = .Focus_Lost}})
 }
 
 @(test)
