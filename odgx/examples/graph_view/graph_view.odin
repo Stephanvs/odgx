@@ -13,6 +13,8 @@
 package graph_view
 
 import "core:fmt"
+import "core:math"
+import "core:mem"
 import "core:sync/chan"
 import "core:thread"
 import "trellis:draw"
@@ -28,7 +30,7 @@ COLUMNS :: 250 // stand-in layout: a grid of nodes
 NODE_SIZE :: [2]f32{180, 44}
 NODE_STRIDE :: [2]f32{220, 90}
 LABEL_SIZE :: 13 // world units, so labels scale with zoom
-LABEL_MIN_ZOOM_LOG2 :: -1.25 // smaller than this on screen is unreadable: skip labels
+LABEL_MIN_ZOOM_LOG2 :: -0.7 // labels 8 logical px tall; smaller distance-field text is too soft to read: skip labels
 MAX_LABELS :: 1_500 // and never draw more than this many in a frame
 ZOOM_PER_SCROLL_PX :: 1.0 / 400.0 // log2 zoom per pixel of scroll
 CELL :: 512.0 // spatial grid cell size, world units
@@ -61,19 +63,21 @@ Graph :: struct {
 }
 
 View :: struct {
-	graph:    Graph,
-	camera:   draw.Camera, // the zero camera is the identity: no offset, zoom 1
-	hovered:  int, // node index, -1 when none
-	selected: int,
-	inbox:    chan.Chan(Batch),
-	store:    ^draw.Retained_Store,
+	graph:     Graph,
+	camera:    draw.Camera, // the zero camera is the identity: no offset, zoom 1
+	hovered:   int, // node index, -1 when none
+	selected:  int,
+	inbox:     chan.Chan(Batch),
+	store:     ^draw.Retained_Store,
+	allocator: mem.Allocator, // the graph's, and every batch's: the loader allocates, the main thread frees
 }
 
 Loader :: struct {
-	out:   chan.Chan(Batch, .Send),
-	waker: ui.Waker, // rings the window's doorbell; carries no data
-	fonts: ^text.Font_Set, // immutable after loading, so threads may share it
-	theme: ^ui.Theme, // read-only after startup
+	out:       chan.Chan(Batch, .Send),
+	waker:     ui.Waker, // rings the window's doorbell; carries no data
+	fonts:     ^text.Font_Set, // immutable after loading, so threads may share it
+	theme:     ^ui.Theme, // read-only after startup
+	allocator: mem.Allocator, // View.allocator: thread-safe, because two threads use it
 }
 
 main :: proc() {
@@ -112,7 +116,7 @@ main :: proc() {
 		return
 	}
 
-	loader := Loader{out = chan.as_send(view.inbox), waker = host.waker(&h, window), fonts = &fonts, theme = &theme}
+	loader := loader_for(&view, &fonts, &theme, host.waker(&h, window))
 	worker := thread.create_and_start_with_poly_data(&loader, loader_main)
 
 	if err := host.run(&h); err != nil {
@@ -150,8 +154,9 @@ graph_build :: proc(cx: ^ui.Context, v: ^View) {
 		local := s.pointer - s.rect.min // pointer in canvas space, logical pixels
 
 		// 2. Pan and zoom. The camera is application state; the canvas only
-		//    reports what the pointer did.
-		if s.dragging {v.camera.offset += s.drag_delta}
+		//    reports what the pointer did. drag_delta is zero until a press
+		//    becomes a drag, and it includes the moves just before the release.
+		v.camera.offset += s.drag_delta
 		// Wheel up zooms in (scroll.y is positive for wheel down). A touchpad
 		// pinch zooms too: macOS reports it as s.pinch, Windows as Ctrl+scroll,
 		// which lands in the same sum.
@@ -178,12 +183,12 @@ graph_build :: proc(cx: ^ui.Context, v: ^View) {
 		//    MAX_LABELS per frame. They are distance-field glyphs in world space,
 		//    so a continuous zoom never rasterizes a new glyph size.
 		//    The zoom gate also bounds the walk over the grid: at the smallest
-		//    zoom that still shows labels, a 1400 x 900 canvas covers about fifty
-		//    cells, however large the graph is.
+		//    zoom that still shows labels, a 1400 x 900 canvas covers about two
+		//    dozen cells, however large the graph is.
 		if v.camera.zoom_log2 >= LABEL_MIN_ZOOM_LOG2 {
 			visible := draw.camera_visible(v.camera, draw.rect_size(s.rect))
 			drawn := 0
-			it := grid_iter(&v.graph.grid, visible)
+			it := grid_iter(&v.graph, visible)
 			for id in grid_next(&it) {
 				if drawn == MAX_LABELS {break}
 				n := &v.graph.nodes[id]
@@ -197,8 +202,11 @@ graph_build :: proc(cx: ^ui.Context, v: ^View) {
 		if v.selected >= 0 {outline(cx, &v.graph.nodes[v.selected], th.colors.text_accent, xf)}
 
 		// Children of a canvas are ordinary boxes, laid out and painted above it.
-		if ui.h_flex(cx, {pad = ui.pad_all(8), gap = 12}) {
-			ui.label(cx, fmt.tprintf("%d nodes  %d edges", len(v.graph.nodes), v.graph.edge_count), {text_size = th.metrics.text_sm, text_color = th.colors.text_muted})
+		// The fill keeps the counts readable over whatever node lies beneath.
+		if ui.h_flex(cx, {pad = ui.pad_all(8), gap = 12, bg = th.colors.editor_background}) {
+			// ui.label copies the text into the frame arena, so a stack buffer will do.
+			counts: [64]u8
+			ui.label(cx, fmt.bprintf(counts[:], "%d nodes  %d edges", len(v.graph.nodes), v.graph.edge_count), {text_size = th.metrics.text_sm, text_color = th.colors.text_muted})
 			if len(v.graph.nodes) < NODE_COUNT {
 				ui.label(cx, "indexing…", {text_size = th.metrics.text_sm, text_color = th.colors.text_accent})
 			}
@@ -220,23 +228,23 @@ graph_merge :: proc(v: ^View, b: Batch) {
 	draw.retained_write(v.store, g.edge_layer, g.edge_count, b.edge_instances)
 	for n in b.nodes {
 		append(&g.nodes, n)
-		grid_insert(&g.grid, n.pos, n.size, u32(len(g.nodes) - 1))
+		grid_insert(&g.grid, n.pos, n.size, u32(len(g.nodes) - 1), v.allocator)
 	}
 	g.edge_count += len(b.edge_instances)
 	// The nodes, and the labels they own, now belong to the graph. Only the
 	// batch's arrays are freed here.
-	delete(b.nodes)
-	delete(b.node_instances)
-	delete(b.edge_instances)
+	delete(b.nodes, v.allocator)
+	delete(b.node_instances, v.allocator)
+	delete(b.edge_instances, v.allocator)
 }
 
 // Frees a batch the graph never took: its labels are still the batch's to free.
 // Safe on any thread, because a shaped run frees with the allocator it was made with.
-batch_discard :: proc(b: ^Batch) {
+batch_discard :: proc(b: ^Batch, allocator: mem.Allocator) {
 	for &n in b.nodes {text.shaped_run_destroy(&n.label)}
-	delete(b.nodes)
-	delete(b.node_instances)
-	delete(b.edge_instances)
+	delete(b.nodes, allocator)
+	delete(b.node_instances, allocator)
+	delete(b.edge_instances, allocator)
 }
 
 // ---------------------------------------------------------------------------
@@ -244,14 +252,19 @@ batch_discard :: proc(b: ^Batch) {
 // positions, shapes labels, and builds GPU instances, all off the main thread.
 // ---------------------------------------------------------------------------
 
+// The loader of `v`'s graph. Start loader_main with it once the window is open.
+loader_for :: proc(v: ^View, fonts: ^text.Font_Set, theme: ^ui.Theme, waker: ui.Waker) -> Loader {
+	return {out = chan.as_send(v.inbox), waker = waker, fonts = fonts, theme = theme, allocator = v.allocator}
+}
+
 loader_main :: proc(l: ^Loader) {
-	shaper := text.shaper_create(l.fonts) // shaping state is per thread; font bytes are shared
+	shaper := text.shaper_create(l.fonts, l.allocator) // shaping state is per thread; font bytes are shared
 	defer text.shaper_destroy(&shaper)
 
 	for first := 0; first < NODE_COUNT; first += BATCH_NODES {
 		b := make_batch(l, &shaper, u32(first), min(BATCH_NODES, NODE_COUNT - first))
 		if !chan.send(l.out, b) {
-			batch_discard(&b)
+			batch_discard(&b, l.allocator)
 			return // the window closed
 		}
 		ui.wake(l.waker) // a doorbell, not a mailbox: the batch travels in the channel
@@ -261,9 +274,9 @@ loader_main :: proc(l: ^Loader) {
 make_batch :: proc(l: ^Loader, shaper: ^text.Shaper, first: u32, count: int) -> Batch {
 	colors := &l.theme.colors
 	b := Batch{first = first}
-	b.nodes = make([]Node, count)
-	b.node_instances = make([]draw.Instance, count)
-	b.edge_instances = make([]draw.Instance, count * EDGES_PER_NODE)
+	b.nodes = make([]Node, count, l.allocator)
+	b.node_instances = make([]draw.Instance, count, l.allocator)
+	b.edge_instances = make([]draw.Instance, count * EDGES_PER_NODE, l.allocator)
 
 	name_buf: [32]u8
 	for i in 0 ..< count {
@@ -271,13 +284,14 @@ make_batch :: proc(l: ^Loader, shaper: ^text.Shaper, first: u32, count: int) -> 
 		n := &b.nodes[i]
 		n.pos = [2]f32{f32(id % COLUMNS), f32(id / COLUMNS)} * NODE_STRIDE
 		n.size = NODE_SIZE
-		n.label = text.shape(shaper, fmt.bprintf(name_buf[:], "symbol_%d", id), .Mono)
+		n.label = text.shape(shaper, fmt.bprintf(name_buf[:], "symbol_%d", id), .Mono, l.allocator)
 		b.node_instances[i] = draw.rect_instance({n.pos, n.pos + n.size}, colors.element_background, radius = 6, border = colors.border, border_w = 1)
 
-		// Each node links to up to three earlier nodes (a stand-in for calls).
+		// Each node links to up to three earlier nodes in the three rows above
+		// it (a stand-in for calls, which mostly stay near their caller).
 		for e in 0 ..< EDGES_PER_NODE {
 			target := id
-			if id > 0 {target = (id * 7 + u32(e) * 131) % id}
+			if id > 0 {target = id - 1 - scramble(id * EDGES_PER_NODE + u32(e)) % min(id, 3 * COLUMNS)}
 			from := n.pos + NODE_SIZE * 0.5
 			to := [2]f32{f32(target % COLUMNS), f32(target / COLUMNS)} * NODE_STRIDE + NODE_SIZE * 0.5
 			b.edge_instances[i * EDGES_PER_NODE + e] = draw.line_instance(from, to, width_px = 1, color = colors.border_variant)
@@ -286,21 +300,42 @@ make_batch :: proc(l: ^Loader, shaper: ^text.Shaper, first: u32, count: int) -> 
 	return b
 }
 
+// A fixed, well-mixed permutation of u32 (Chris Wellons' lowbias32), so the
+// stand-in edges look scattered and come out the same on every run.
+scramble :: proc(v: u32) -> u32 {
+	x := v
+	x ~= x >> 16
+	x *= 0x7feb352d
+	x ~= x >> 15
+	x *= 0x846ca68b
+	x ~= x >> 16
+	return x
+}
+
 // ---------------------------------------------------------------------------
 // Setup, and the spatial grid. Plain application code.
 // ---------------------------------------------------------------------------
 
-view_init :: proc(v: ^View, store: ^draw.Retained_Store) -> bool {
+// The allocator must be thread-safe: the loader thread allocates each batch
+// from it, and the main thread frees it.
+view_init :: proc(v: ^View, store: ^draw.Retained_Store, allocator := context.allocator) -> bool {
 	v.store = store
+	v.allocator = allocator
 	v.hovered, v.selected = -1, -1
 	err: draw.Error
 	v.graph.node_layer, err = draw.retained_create(store, NODE_COUNT)
 	if err != .None {return false}
 	v.graph.edge_layer, err = draw.retained_create(store, NODE_COUNT * EDGES_PER_NODE)
 	if err != .None {return false}
-	inbox, cerr := chan.create(chan.Chan(Batch), 8, context.allocator)
+	inbox, cerr := chan.create(chan.Chan(Batch), 8, allocator)
 	if cerr != .None {return false}
 	v.inbox = inbox
+	// Room for the whole graph up front: a frame's ^Node, and the label it
+	// hands the canvas, stays where it is while batches merge.
+	nodes, nerr := make([dynamic]Node, 0, NODE_COUNT, allocator)
+	if nerr != nil {return false}
+	v.graph.nodes = nodes
+	v.graph.grid.cells = make(map[[2]i32][dynamic]u32, allocator)
 	return true
 }
 
@@ -308,7 +343,7 @@ view_destroy :: proc(v: ^View) {
 	for {
 		b, ok := chan.try_recv(v.inbox)
 		if !ok {break}
-		batch_discard(&b)
+		batch_discard(&b, v.allocator)
 	}
 	chan.destroy(v.inbox)
 	draw.retained_destroy(v.store, v.graph.node_layer)
@@ -319,16 +354,18 @@ view_destroy :: proc(v: ^View) {
 	delete(v.graph.nodes)
 }
 
+// Floor, not truncation, so cell 0 does not stretch across both sides of 0.
 cell_of :: proc(p: [2]f32) -> [2]i32 {
-	return {i32(p.x / CELL), i32(p.y / CELL)}
+	return {i32(math.floor(p.x / CELL)), i32(math.floor(p.y / CELL))}
 }
 
-grid_insert :: proc(g: ^Grid, pos, size: [2]f32, id: u32) {
+grid_insert :: proc(g: ^Grid, pos, size: [2]f32, id: u32, allocator: mem.Allocator) {
 	lo, hi := cell_of(pos), cell_of(pos + size)
 	for y in lo.y ..= hi.y {
 		for x in lo.x ..= hi.x {
 			key := [2]i32{x, y}
-			cell := g.cells[key] // zero value when the cell is new
+			cell, found := g.cells[key]
+			if !found {cell = make([dynamic]u32, 0, 16, allocator)}
 			append(&cell, id)
 			g.cells[key] = cell
 		}
@@ -347,21 +384,20 @@ grid_pick :: proc(graph: ^Graph, p: [2]f32) -> (id: int, ok: bool) {
 	return -1, false
 }
 
+// Walks the cells that overlap a world rectangle. A node that spans several of
+// them is reported once, from the first of its cells inside the walk, so the
+// walk needs no memory of what it has visited.
 Grid_Iter :: struct {
-	grid:    ^Grid,
-	lo, hi:  [2]i32,
-	at:      [2]i32,
-	cell:    []u32,
-	index:   int,
-	visited: map[u32]struct{}, // nodes spanning two cells are visited once
+	graph:  ^Graph,
+	lo, hi: [2]i32,
+	at:     [2]i32,
+	cell:   []u32,
+	index:  int,
 }
 
-grid_iter :: proc(g: ^Grid, world: draw.Rect) -> Grid_Iter {
+grid_iter :: proc(graph: ^Graph, world: draw.Rect) -> Grid_Iter {
 	lo, hi := cell_of(world.min), cell_of(world.max)
-	it := Grid_Iter{grid = g, lo = lo, hi = hi, at = lo}
-	it.visited.allocator = context.temp_allocator
-	it.cell = grid_cell(g, lo)
-	return it
+	return {graph = graph, lo = lo, hi = hi, at = lo, cell = grid_cell(&graph.grid, lo)}
 }
 
 // The node ids in one cell; empty when nothing was inserted there.
@@ -375,8 +411,10 @@ grid_next :: proc(it: ^Grid_Iter) -> (id: u32, ok: bool) {
 		for it.index < len(it.cell) {
 			n := it.cell[it.index]
 			it.index += 1
-			if n in it.visited {continue}
-			it.visited[n] = {}
+			node := &it.graph.nodes[n]
+			first := cell_of(node.pos)
+			first_in_walk := [2]i32{max(first.x, it.lo.x), max(first.y, it.lo.y)}
+			if first_in_walk != it.at {continue}
 			return n, true
 		}
 		it.at.x += 1
@@ -385,7 +423,7 @@ grid_next :: proc(it: ^Grid_Iter) -> (id: u32, ok: bool) {
 			it.at.y += 1
 			if it.at.y > it.hi.y {return 0, false}
 		}
-		it.cell = grid_cell(it.grid, it.at)
+		it.cell = grid_cell(&it.graph.grid, it.at)
 		it.index = 0
 	}
 }
