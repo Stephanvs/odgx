@@ -813,7 +813,10 @@ uniform_list :: proc(
 	state.selected = clamp(state.selected, 0, max(count - 1, 0))
 
 	pos := list_position(state, rh) + f64(s.scroll.y)
-	if state.reveal && viewport > 0 {
+	// The first pass reveals in the height of the last layout. When this
+	// frame's layout changes it, the pass after reveals again in the new one.
+	revealed := b.slot != nil && b.slot.revealed_frame == cx.frame
+	if (state.reveal || revealed) && viewport > 0 {
 		top := f64(state.selected) * f64(rh)
 		if top < pos {
 			pos = top
@@ -821,6 +824,7 @@ uniform_list :: proc(
 			pos = top + f64(rh) - f64(viewport)
 		}
 		state.reveal = false
+		if b.slot != nil {b.slot.revealed_frame = cx.frame}
 	}
 	list_scroll_to(state, pos, rh, extent - f64(viewport))
 

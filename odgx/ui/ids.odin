@@ -65,6 +65,7 @@ Slot :: struct {
 	hover_since_ns: i64, // tooltip delay; 0 = not hovered, -1 = pressed while hovered
 	scroll_x:       f32, // a tab bar's sideways scroll, logical px
 	blink_epoch_ns: i64, // caret blink phase origin; reset by every edit
+	revealed_frame: u64, // a list revealed its selection in this frame, so its later passes reveal it again in the height layout gave
 	rect:           Rect, // latest laid-out rect, window space
 	content:        Logical, // latest content extent, for scroll clamping
 	loc:            runtime.Source_Code_Location, // who built it this frame: duplicate diagnostics
