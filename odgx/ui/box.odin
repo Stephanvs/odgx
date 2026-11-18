@@ -263,7 +263,7 @@ Signal :: struct {
 	double_clicked: bool,
 	right_clicked:  bool,
 	dragging:       bool, // held and moved past the drag threshold; then no click
-	drag_delta:     Logical, // pointer movement this frame while dragging
+	drag_delta:     Logical, // pointer movement this frame while dragging, the moves just before the release included
 	scroll:         Logical, // scroll routed here this frame
 	pinch:          f32, // pinch routed here this frame, as a log2 zoom delta; 0 = none
 	mods:           Mods, // modifier keys held now: Ctrl+scroll is a zoom on Windows touchpads
@@ -508,7 +508,9 @@ signal_for :: proc(cx: ^Context, id: Id) -> Signal {
 		if hovered == id {s.hovered = true}
 	}
 	s.dragging = s.held && ix.dragging[.Left]
-	if s.dragging {s.drag_delta = r.drag_delta}
+	// The moves just before a release arrive in the release's frame, after the
+	// drag has ended.
+	if s.held || r.released[.Left] == id {s.drag_delta = r.drag_delta}
 	if r.scroll_target == id {
 		s.scroll = r.scroll
 		s.pinch = r.pinch_log2
