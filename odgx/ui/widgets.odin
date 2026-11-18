@@ -825,7 +825,9 @@ uniform_list :: proc(
 	}
 	list_scroll_to(state, pos, rh, extent - f64(viewport))
 
-	rows := 1
+	// A growing list's first pass has no height yet and builds no row; the
+	// layout that gives it one moves its slot's rect, which rebuilds it.
+	rows := 0
 	if viewport > 0 {
 		covered := viewport + state.top_offset
 		rows = int(covered / rh)
