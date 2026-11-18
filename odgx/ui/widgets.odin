@@ -96,13 +96,13 @@ button :: proc(
 
 	if icon != ICON_NONE {
 		bytes, n := utf8.encode_rune(rune(icon))
-		if c := add_box(cx, {text_color = look.icon, hover = {text_color = look.icon_hover}, active = {text_color = look.icon_hover}}, .Icon, 0, loc); c != nil {
+		if c := add_box(cx, foreground(style, look.icon, look.icon_hover), .Icon, 0, loc); c != nil {
 			c.label = strings.clone(string(bytes[:n]), cx.curr.allocator)
 			c.fade_from = owner
 		}
 	}
 	if caption != "" {
-		if c := add_box(cx, {text_color = look.text, hover = {text_color = look.text_hover}, active = {text_color = look.text_hover}}, .Label, 0, loc); c != nil {
+		if c := add_box(cx, foreground(style, look.text, look.text_hover), .Label, 0, loc); c != nil {
 			c.label = caption
 			c.fade_from = owner
 		}
@@ -115,6 +115,20 @@ button :: proc(
 	if declare_action(cx, action_of(Std.Activate)) {s.clicked = true}
 	if take_focus || s.pressed {request_focus(cx, s.id, .Explicit)}
 	return s
+}
+
+// The style of a button's label or icon: the kind's colors, and the text
+// colors of the button's style where it sets them.
+@(private = "file")
+foreground :: proc(style: Style, color: Color, hover: Maybe(Color)) -> Style {
+	fg := Style {
+		text_color = style.text_color if style.text_color != {} else color,
+		hover      = {text_color = hover},
+		active     = {text_color = hover},
+	}
+	if c, set := style.hover.text_color.?; set {fg.hover.text_color = c}
+	if c, set := style.active.text_color.?; set {fg.active.text_color = c}
+	return fg
 }
 
 // `c` with no alpha: a border that is there for a look to fade it in.
