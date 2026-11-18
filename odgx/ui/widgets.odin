@@ -293,6 +293,9 @@ text_field :: proc(
 	b.name = strings.clone(placeholder, cx.curr.allocator)
 	focused := s.focused || take_focus || s.pressed
 	if take_focus || s.pressed {request_focus(cx, s.id, .Explicit)}
+	// A field that lost focus drops its composition: the input method stops
+	// composing once Ime_State is no longer active.
+	if !focused {f.compose_len, f.compose_caret = 0, 0}
 	before := field_look(f)
 
 	r := &cx.routed

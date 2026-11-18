@@ -271,10 +271,15 @@ an_input_method_composes_at_the_caret_and_commits :: proc(t: ^testing.T) {
 	testing.expect_value(t, s.changed, 2)
 	testing.expect_value(t, r.out.ime, ui.Ime_State{active = true, caret = {{char_x(4), 15.5}, {char_x(4) + 2, 28.5}}, selection_utf16 = {5, 5}})
 
-	// No field has focus: the input method has nothing to talk to.
+	// Focus leaves during a composition: the composition goes, the text stays,
+	// and the input method has nothing to talk to.
+	uitest.send(&h, ui.Ime_Event{kind = .Compose, text = "か", caret = 3})
 	uitest.key(&h, "tab")
 	r = uitest.run(&h, &s, field_build)
 	testing.expect_value(t, r.out.ime, ui.Ime_State{})
+	field, _ = uitest.find(&h, {role = .Text_Field})
+	testing.expect_value(t, field.text, "é𝄞日本")
+	testing.expect_value(t, s.field.compose_len, 0)
 }
 
 @(test)
