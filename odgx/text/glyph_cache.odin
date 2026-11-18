@@ -5,8 +5,16 @@ import "core:math"
 import "core:mem"
 
 // Entries in the glyph table, a power of two. A window shows a few thousand
-// distinct keys (glyphs by sizes by four phases), so probes stay short. When
-// live entries fill the table, glyph answers as it does for a full atlas.
+// distinct keys (glyphs by sizes by four phases), so probes stay short.
+//
+// Eviction. The table holds at most three quarters of its entries, so every
+// probe ends at an unused one. A new glyph that finds it at that limit first
+// evicts the older half of the entries, by the frame that last used each one;
+// an entry whose page was reset counts as the oldest. An entry that the current
+// frame used is never evicted during that frame. A frame that uses more glyphs
+// than the table holds gets Failed for the rest, as for a full atlas, and the
+// next frame evicts the older half again. An evicted glyph's pixels stay on
+// their page until atlas pressure resets it.
 @(private)
 GLYPH_CACHE_CAPACITY :: 1 << 15
 
@@ -18,6 +26,7 @@ glyph_cache_init :: proc(cache: ^Glyph_Cache, capacity: int, allocator: mem.Allo
 	if err == nil {cache.slots, err = make([]Atlas_Slot, capacity, allocator)}
 	if err == nil {cache.gens, err = make([]u32, capacity, allocator)}
 	if err == nil {cache.used, err = make([]bool, capacity, allocator)}
+	if err == nil {cache.frames, err = make([]u64, capacity, allocator)}
 	return .None if err == nil else .Out_Of_Memory
 }
 
@@ -27,6 +36,7 @@ glyph_cache_destroy :: proc(cache: ^Glyph_Cache, allocator: mem.Allocator) {
 	delete(cache.slots, allocator)
 	delete(cache.gens, allocator)
 	delete(cache.used, allocator)
+	delete(cache.frames, allocator)
 	cache^ = {}
 }
 
@@ -43,8 +53,7 @@ Probe :: struct {
 glyph_cache_probe :: proc(s: ^System, key: Glyph_Key) -> Probe {
 	cache := &s.glyphs
 	mask := len(cache.keys) - 1
-	packed := [2]u64{u64(key.id) << 32 | u64(key.face) << 16 | u64(key.size_q4), u64(key.subpx) | u64(key.mode) << 8}
-	i := int(xxhash.XXH3_64_default(mem.slice_to_bytes(packed[:]))) & mask
+	i := glyph_cache_home(key, mask)
 	free := -1
 	for _ in 0 ..< len(cache.keys) {
 		if !cache.used[i] {return {-1, free if free >= 0 else i}}
@@ -54,6 +63,13 @@ glyph_cache_probe :: proc(s: ^System, key: Glyph_Key) -> Probe {
 		i = (i + 1) & mask
 	}
 	return {-1, free}
+}
+
+// The entry where the probe for `key` starts.
+@(private = "file")
+glyph_cache_home :: proc(key: Glyph_Key, mask: int) -> int {
+	packed := [2]u64{u64(key.id) << 32 | u64(key.face) << 16 | u64(key.size_q4), u64(key.subpx) | u64(key.mode) << 8}
+	return int(xxhash.XXH3_64_default(mem.slice_to_bytes(packed[:]))) & mask
 }
 
 // An entry is live while its page has not been reset since it was written.
@@ -67,12 +83,80 @@ glyph_cache_live :: proc(s: ^System, i: int) -> bool {
 }
 
 @(private = "file")
-glyph_cache_put :: proc(cache: ^Glyph_Cache, i: int, key: Glyph_Key, slot: Atlas_Slot, generation: u32) {
+glyph_cache_put :: proc(cache: ^Glyph_Cache, i: int, key: Glyph_Key, slot: Atlas_Slot, generation: u32, frame: u64) {
 	if !cache.used[i] {cache.count += 1}
 	cache.used[i] = true
 	cache.keys[i] = key
 	cache.slots[i] = slot
 	cache.gens[i] = generation
+	cache.frames[i] = frame
+}
+
+@(private = "file")
+glyph_cache_limit :: proc(cache: ^Glyph_Cache) -> int {
+	return len(cache.keys) - len(cache.keys) / 4
+}
+
+// Evicts the older half of the table by last use, but nothing the current
+// frame used. Returns false when nothing could go: then the current frame
+// alone has filled the table.
+@(private = "file")
+glyph_cache_evict :: proc(s: ^System) -> bool {
+	cache := &s.glyphs
+	// The earliest frame such that the entries used before it, and the stale
+	// ones, make up half the table; the current frame when they never do.
+	before, after := u64(0), s.frame
+	for before < after {
+		middle := before + (after - before) / 2
+		if glyph_cache_count_older(s, middle) >= cache.count / 2 {after = middle} else {before = middle + 1}
+	}
+	evicted := false
+	for i := 0; i < len(cache.keys); {
+		if cache.used[i] && glyph_cache_older(s, i, before) {
+			glyph_cache_delete(cache, i)
+			evicted = true
+		} else {
+			i += 1
+		}
+	}
+	return evicted
+}
+
+@(private = "file")
+glyph_cache_older :: proc(s: ^System, i: int, frame: u64) -> bool {
+	return s.glyphs.frames[i] < frame || !glyph_cache_live(s, i)
+}
+
+@(private = "file")
+glyph_cache_count_older :: proc(s: ^System, frame: u64) -> (count: int) {
+	for used, i in s.glyphs.used {
+		if used && glyph_cache_older(s, i, frame) {count += 1}
+	}
+	return count
+}
+
+// Deletes entry i without leaving a gap that would cut a probe short: each
+// later entry of the chain whose home is not between the gap and itself moves
+// back into the gap (Knuth's algorithm R for linear probing). An entry that
+// moves to a slot not yet visited by glyph_cache_evict is visited there.
+@(private = "file")
+glyph_cache_delete :: proc(cache: ^Glyph_Cache, i: int) {
+	mask := len(cache.keys) - 1
+	gap, j := i, i
+	for _ in 0 ..< len(cache.keys) {
+		j = (j + 1) & mask
+		if !cache.used[j] {break}
+		home := glyph_cache_home(cache.keys[j], mask)
+		stays := (gap < home && home <= j) if gap < j else (gap < home || home <= j)
+		if stays {continue}
+		cache.keys[gap] = cache.keys[j]
+		cache.slots[gap] = cache.slots[j]
+		cache.gens[gap] = cache.gens[j]
+		cache.frames[gap] = cache.frames[j]
+		gap = j
+	}
+	cache.used[gap] = false
+	cache.count -= 1
 }
 
 // Quantizes a glyph placement into a cache key and the pen x to draw at.
@@ -113,13 +197,20 @@ glyph :: proc(s: ^System, key: Glyph_Key) -> (Atlas_Slot, Glyph_Status) {
 	if probe.hit >= 0 {
 		slot := s.glyphs.slots[probe.hit]
 		atlas.pages[slot.page].last_used = s.frame
+		s.glyphs.frames[probe.hit] = s.frame
 		return slot, .Ready
 	}
 	// Answered before the budget and never cached: an empty glyph costs no
 	// rasterization, and asking again is as cheap as a lookup.
 	if raster_empty(&s.raster, key) {return {}, .Empty}
 	if s.raster_spent >= s.desc.raster_budget {return {}, .Deferred}
-	if probe.free < 0 {return {}, atlas_full(atlas, s.frame)}
+	if !s.glyphs.used[probe.free] && s.glyphs.count >= glyph_cache_limit(&s.glyphs) {
+		if s.glyphs.full_frame == s.frame || !glyph_cache_evict(s) {
+			s.glyphs.full_frame = s.frame
+			return {}, .Failed
+		}
+		probe = glyph_cache_probe(s, key)
+	}
 
 	s.raster_spent += 1
 	bitmap, status := rasterize(&s.raster, key, s.desc.sdf_ref_px, atlas.page_size - 2)
@@ -141,7 +232,7 @@ glyph :: proc(s: ^System, key: Glyph_Key) -> (Atlas_Slot, Glyph_Status) {
 		slot.size /= f32(s.desc.sdf_ref_px)
 		slot.offset /= f32(s.desc.sdf_ref_px)
 	}
-	glyph_cache_put(&s.glyphs, probe.free, key, slot, atlas.pages[page].generation)
+	glyph_cache_put(&s.glyphs, probe.free, key, slot, atlas.pages[page].generation, s.frame)
 	return slot, .Ready
 }
 

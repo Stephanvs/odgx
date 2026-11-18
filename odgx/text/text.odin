@@ -182,9 +182,10 @@ Glyph_Status :: enum u8 {
 	// will be evicted before the next one. The frame asks for another frame.
 	Deferred,
 	// Cannot be drawn: every atlas page is already in use by this very frame, so
-	// one frame's text needs more than the whole atlas, or the glyph's bitmap is
-	// larger than an atlas page. Not retried, so a window never spins on it; the
-	// frame trace names the limit to raise.
+	// one frame's text needs more than the whole atlas, or this frame's glyphs
+	// fill the glyph table, or the glyph's bitmap is larger than an atlas page.
+	// Not retried, so a window never spins on it; the frame trace names the
+	// limit to raise.
 	Failed,
 }
 
@@ -241,12 +242,15 @@ Shape_Key :: struct {
 
 // Fixed-capacity open-addressing table. An entry is valid only while its
 // page's generation matches, so a page reset invalidates its glyphs lazily.
+// When it fills, it evicts by last use (glyph_cache.odin).
 Glyph_Cache :: struct {
-	keys:    []Glyph_Key,
-	slots:   []Atlas_Slot,
-	gens:    []u32,
-	used:    []bool,
-	count:   int,
+	keys:       []Glyph_Key,
+	slots:      []Atlas_Slot,
+	gens:       []u32,
+	used:       []bool,
+	frames:     []u64, // the frame that last used each entry
+	count:      int,
+	full_frame: u64, // a frame whose own glyphs fill the table: it evicts nothing more
 }
 
 // The rasterizer port. A tagged union, dispatched with a switch: no vtables.
