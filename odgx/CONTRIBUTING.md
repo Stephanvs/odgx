@@ -49,18 +49,31 @@ odin run tools/task -collection:trellis=. -- compare a.png b.png
 
 - `check` type-checks every package directory for Windows, macOS, and Linux, and fails when a compiled shader no longer matches its source. Run it before every commit.
 - `test` runs the test packages you name, or all of them when you name none. A test package is a directory under `tests/`, an `examples/*_test` directory, or `tools/task` itself. With `-debug` it builds them with `-debug`, which turns on the asserts that a default build leaves out.
-- `examples` builds every example into `build/`.
+- `examples` builds every example into `build/` with `-debug`.
 - `compare` prints the largest difference per channel between two PNGs and fails above a tolerance of 2.
 - `shaders` recompiles `gpu/shaders/ui.hlsl`, and `goldens` regenerates the golden images. Run them only when you mean to change those files.
 - `odin run` and `odin test` write their executable to the current directory. When you call them yourself, pass `-out:` with a path under `build/`.
+- The device-loss tests need a define. Without it they log that they skipped, and pass. Run them with:
+
+```
+odin test tests/host -collection:trellis=. -define:TRELLIS_SIMULATE_DEVICE_LOSS=true -out:build/test-host-loss.exe
+odin test tests/gpu -collection:trellis=. -define:TRELLIS_SIMULATE_DEVICE_LOSS=true -out:build/test-gpu-loss.exe
+```
+
 ## Test behavior
 
 - Put the tests of a package in `tests/<package>/`. A test calls the package the way an application does and compares the result with a literal expected value.
 - Add no procedure to a package only so that a test can call it.
-- A change to rendering needs a picture as evidence: a golden PNG under `tests/gpu/golden/<backend>/`, or a capture under `build/captures/`.
+- A change to rendering needs a picture as evidence: a golden PNG under `tests/gpu/golden/<backend>/` or `tests/text_render/golden/<backend>/`, or a capture under `build/captures/`.
 - A build that compiles proves nothing about behavior. Run the program or the test, and report what it printed or drew.
 - A test that opens a window keeps it hidden and sends input only to that window, with `SendMessageW` or `PostMessageW`. No test injects input into the session, activates a window, or reads or writes the system clipboard. A person may be working on the same desktop.
-- To drive a whole program, set `TRELLIS_SCRIPT` to a script file. The host then injects the events itself. `TRELLIS_TRACE=1` prints one line per frame, and `TRELLIS_CAPTURE=<dir>` writes each presented frame as a PNG.
+- To drive a whole program, set `TRELLIS_SCRIPT` to a script file. The host then injects the events itself. `host/script.odin` lists the commands. A scripted run on a desktop that a person may be using also sets `TRELLIS_HIDDEN=1`. These variables switch on what the host does for a run:
+  - `TRELLIS_SCRIPT=<file>`: events the host injects into the first open window. The window is shown without taking focus.
+  - `TRELLIS_HIDDEN=1`: windows are never shown, but run and draw as usual.
+  - `TRELLIS_TRACE=1`: one line per frame on stderr with why it ran, its build passes, its CPU time, and whether it presented, and then the startup trace.
+  - `TRELLIS_TRACE=startup`: only where the time from process start to the first presented frame went, and how each window presents.
+  - `TRELLIS_CAPTURE=<dir>`: every presented frame of each window, as `<dir>/<window>-<frame>.png`.
+  - `TRELLIS_RECORD=<file>`: the real input the host receives, in the script format.
 
 ## Commit
 
