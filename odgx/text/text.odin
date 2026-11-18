@@ -140,25 +140,6 @@ Line_Metrics :: struct {
 	line_height: f32,
 }
 
-// Greedy wrap at break opportunities. A single word wider than max_width gets
-// its own line and overflows; the caller clips or truncates it.
-wrap :: proc(run: ^Shaped_Run, size_px, max_width: f32, lines: ^[dynamic]Line) {
-	unimplemented()
-}
-
-measure :: proc(run: ^Shaped_Run, size_px: f32) -> [2]f32 {
-	unimplemented()
-}
-
-caret_x :: proc(run: ^Shaped_Run, size_px: f32, byte_offset: int) -> f32 {
-	unimplemented()
-}
-
-// The nearest cluster boundary to x, as a byte offset.
-hit_byte :: proc(run: ^Shaped_Run, size_px: f32, x: f32) -> int {
-	unimplemented()
-}
-
 // ---------------------------------------------------------------------------
 // The main-thread system: shape cache, glyph cache, atlas, rasterizer.
 // ---------------------------------------------------------------------------
