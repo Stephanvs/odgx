@@ -397,10 +397,12 @@ route :: proc(prev: ^Routing_Snapshot, ix: ^Interaction, km: ^Keymap, input: Fra
 			move(ix, &r, e.pos, slop)
 			#partial switch e.kind {
 			case .Down:
+				ix.modality = .Pointer
 				press(prev, ix, &r, e, double_click_ns, slop)
 				taken = i + 1
 				break batch
 			case .Up:
+				ix.modality = .Pointer
 				release(prev, ix, &r, e)
 				taken = i + 1
 				break batch
@@ -527,8 +529,11 @@ capture :: proc(s: ^Routing_Snapshot, stack: Stack, ix: ^Interaction) -> Stack {
 	return st
 }
 
+// Only a move to another position ends keyboard modality: platforms also send
+// moves where the pointer already is.
 @(private = "file")
 move :: proc(ix: ^Interaction, r: ^Routed, pos: Logical, slop: f32) {
+	if pos != ix.pointer || !ix.pointer_inside {ix.modality = .Pointer}
 	for b in Mouse_Button {
 		if ix.held[b] == 0 || .Drag not_in ix.held_senses[b] {continue}
 		if ix.dragging[b] {
@@ -538,7 +543,7 @@ move :: proc(ix: ^Interaction, r: ^Routed, pos: Logical, slop: f32) {
 			if b == .Left {r.drag_delta += pos - ix.press_pos[b]}
 		}
 	}
-	ix.pointer, ix.pointer_inside, ix.modality = pos, true, .Pointer
+	ix.pointer, ix.pointer_inside = pos, true
 }
 
 @(private = "file")
