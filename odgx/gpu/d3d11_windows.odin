@@ -97,9 +97,6 @@ D3D11_Surface :: struct {
 	swap_chain: ^dxgi.ISwapChain2, // nil for an offscreen target
 	target:     ^d3d11.ITexture2D, // what render draws into: the back buffer or the offscreen texture
 	view:       ^d3d11.IRenderTargetView,
-	// Swap chains only. Presenting discards the back buffer, so render copies
-	// each frame here for capture to read.
-	last_frame: ^d3d11.ITexture2D,
 	// Composition only: the window's target and the visual that shows the swap chain.
 	window:     ^IDCompositionTarget,
 	visual:     ^IDCompositionVisual,
@@ -348,7 +345,7 @@ _surface_resize_impl :: proc(d: ^Device, state: ^Surface_State, size_px: [2]i32)
 	b.ctx->Flush()
 	hr := sb.swap_chain->ResizeBuffers(0, u32(size_px.x), u32(size_px.y), .UNKNOWN, SWAP_CHAIN_FLAGS)
 	if hr < 0 {return status_of(hr)}
-	return .Ok if create_back_buffer_views(b, sb, size_px) == .None else .Device_Lost
+	return .Ok if create_back_buffer_views(b, sb) == .None else .Device_Lost
 }
 
 // Scales the visual so that the frame on screen fills `size_px`, and commits
@@ -385,6 +382,8 @@ create_offscreen_target :: proc(b: ^D3D11_Device, sb: ^D3D11_Surface, size_px: [
 // frame-latency waitable, and a maximum latency of one frame. For .Composition
 // it is made for composition, with premultiplied alpha, and a visual of the
 // window's composition target shows it; for .Window it is bound to the window.
+// Flip-sequential, not flip-discard: only a sequential swap chain lets the
+// presented buffer be read, so capture reads it there and render copies nothing.
 create_swap_chain :: proc(b: ^D3D11_Device, sb: ^D3D11_Surface, target: Hwnd_Target, size_px: [2]i32, presentation: Presentation) -> Error {
 	hwnd := dxgi.HWND(target.hwnd)
 	desc := dxgi.SWAP_CHAIN_DESC1 {
@@ -395,7 +394,7 @@ create_swap_chain :: proc(b: ^D3D11_Device, sb: ^D3D11_Surface, target: Hwnd_Tar
 		BufferUsage = {.RENDER_TARGET_OUTPUT},
 		BufferCount = 2,
 		Scaling     = .STRETCH,
-		SwapEffect  = .FLIP_DISCARD,
+		SwapEffect  = .FLIP_SEQUENTIAL,
 		AlphaMode   = SWAP_CHAIN_ALPHA[presentation],
 		Flags       = SWAP_CHAIN_FLAGS,
 	}
@@ -428,29 +427,18 @@ create_swap_chain :: proc(b: ^D3D11_Device, sb: ^D3D11_Surface, target: Hwnd_Tar
 	} else {
 		b.factory->MakeWindowAssociation(hwnd, {.NO_ALT_ENTER})
 	}
-	return create_back_buffer_views(b, sb, size_px)
+	return create_back_buffer_views(b, sb)
 }
 
-create_back_buffer_views :: proc(b: ^D3D11_Device, sb: ^D3D11_Surface, size_px: [2]i32) -> Error {
+create_back_buffer_views :: proc(b: ^D3D11_Device, sb: ^D3D11_Surface) -> Error {
 	if hr := sb.swap_chain->GetBuffer(0, d3d11.ITexture2D_UUID, (^rawptr)(&sb.target)); hr < 0 {return error_of(hr, .Surface_Failed)}
 	if hr := b.device->CreateRenderTargetView(sb.target, nil, &sb.view); hr < 0 {return error_of(hr, .Surface_Failed)}
-	desc := d3d11.TEXTURE2D_DESC {
-		Width      = u32(size_px.x),
-		Height     = u32(size_px.y),
-		MipLevels  = 1,
-		ArraySize  = 1,
-		Format     = TARGET_FORMAT,
-		SampleDesc = {Count = 1},
-		Usage      = .DEFAULT,
-	}
-	if hr := b.device->CreateTexture2D(&desc, nil, &sb.last_frame); hr < 0 {return error_of(hr, .Surface_Failed)}
 	return .None
 }
 
 release_frame_views :: proc(sb: ^D3D11_Surface) {
 	release(&sb.view)
 	release(&sb.target)
-	release(&sb.last_frame)
 }
 
 _upload_impl :: proc(d: ^Device, list: ^draw.List) -> Status {
@@ -580,7 +568,6 @@ _render_impl :: proc(d: ^Device, state: ^Surface_State, list: ^draw.List) -> Sta
 	}
 
 	if sb.swap_chain == nil {return .Ok}
-	ctx->CopyResource(sb.last_frame, sb.target)
 	if sb.visual != nil {
 		undo := [2]f32{1, 1} / sb.stretch
 		if undo != sb.shown.undo {
@@ -613,7 +600,13 @@ write_buffer :: proc(b: ^D3D11_Device, buffer: ^d3d11.IBuffer, bytes: []u8) -> S
 _capture_impl :: proc(d: ^Device, state: ^Surface_State, allocator := context.allocator) -> (image.Image, Error) {
 	b := (^D3D11_Device)(d.backend)
 	sb := (^D3D11_Surface)(state.backend)
-	source := sb.last_frame if sb.last_frame != nil else sb.target
+	source := sb.target
+	if sb.swap_chain != nil {
+		// A present rotates the swap chain's buffers: buffer 0 is the next
+		// frame's, and the frame on screen is buffer 1, which may be read.
+		if hr := sb.swap_chain->GetBuffer(1, d3d11.ITexture2D_UUID, (^rawptr)(&source)); hr < 0 {return {}, error_of(hr, .Device_Failed)}
+	}
+	defer if source != sb.target {source->Release()}
 	desc: d3d11.TEXTURE2D_DESC
 	source->GetDesc(&desc)
 	desc.Usage = .STAGING

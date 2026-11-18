@@ -51,12 +51,12 @@
 //   gpu.odin             this API and its contract checks
 //   reference.odin       the shader contract above in plain Odin: draws a list on the CPU, as the
 //                        one result every backend's capture is compared with
-//   d3d11_windows.odin   device at feature level 11_0 (hardware, else WARP); DXGI flip-model swap
-//                        chains with FRAME_LATENCY_WAITABLE_OBJECT and maximum latency 1;
+//   d3d11_windows.odin   device at feature level 11_0 (hardware, else WARP); DXGI flip-sequential
+//                        swap chains with FRAME_LATENCY_WAITABLE_OBJECT and maximum latency 1;
 //                        Present(1, 0); atlas arrays; dynamic instance and table buffers
 //                        (WRITE_DISCARD); one buffer per retained layer; a failed call turned
 //                        into an Error or a Status by the rules on those types; offscreen
-//                        render targets for capture
+//                        render targets; capture reads the presented buffer of a swap chain
 //   dcomp_windows.odin   DirectComposition bindings (IDCompositionDevice, Target, Visual), for
 //                        the composition swap chains of d3d11_windows.odin: premultiplied alpha,
 //                        and a stretch of the last frame during a resize, so no edge goes stale
@@ -422,8 +422,11 @@ render :: proc(d: ^Device, s: Surface, list: ^draw.List) -> Status {
 	return _render_impl(d, state, list)
 }
 
-// Reads back the surface's last rendered frame as RGBA8. Its own failure value,
-// for a failure that is neither a lost device nor exhausted memory, is Device_Failed.
+// Reads back the surface's last rendered frame as RGBA8. For a window surface
+// that is the frame it presents, read where the compositor reads it, so render
+// keeps no copy of its frames and only a capture pays for one. Its own failure
+// value, for a failure that is neither a lost device nor exhausted memory, is
+// Device_Failed.
 capture :: proc(d: ^Device, s: Surface, allocator := context.allocator) -> (image.Image, Error) {
 	return _capture_impl(d, surface_state(d, s), allocator)
 }
