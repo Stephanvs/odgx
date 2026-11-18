@@ -441,3 +441,54 @@ a_press_on_another_field_draws_one_caret_in_the_field_that_takes_focus :: proc(t
 	query, _ = uitest.find(&h, {role = .Text_Field, name = "Query"})
 	testing.expect(t, query.focused)
 }
+
+Handover_App :: struct {
+	first, second, inside: ui.Text_Field,
+	dialog:                ui.Popup,
+	take:                  bool,
+}
+
+// Enter in the first field opens a modal with a field of its own.
+handover_build :: proc(cx: ^ui.Context, s: ^Handover_App) {
+	if ui.v_flex(cx, {pad = ui.pad_all(10), gap = 8}) {
+		if ui.text_field(cx, &s.first, placeholder = "First").submitted {ui.popup_open(cx, &s.dialog)}
+		ui.text_field(cx, &s.second, placeholder = "Second", take_focus = s.take)
+	}
+	if ui.modal(cx, &s.dialog) {ui.text_field(cx, &s.inside, placeholder = "Inside")}
+}
+
+// Focus moved by a request from code, or given back when a modal closes,
+// draws in the frame that moves it, in one field, whichever field is built
+// first.
+@(test)
+focus_moved_from_code_or_given_back_draws_one_caret_in_the_frame_that_moves_it :: proc(t: ^testing.T) {
+	h: uitest.Harness
+	uitest.init(&h, {size = {300, 200}})
+	defer uitest.destroy(&h)
+	s: Handover_App
+	uitest.run(&h, &s, handover_build)
+	uitest.key(&h, "tab")
+	uitest.run(&h, &s, handover_build)
+	testing.expect_value(t, focused_name(&h), "First")
+
+	s.take = true
+	r := uitest.run(&h, &s, handover_build)
+	s.take = false
+	testing.expect_value(t, focused_name(&h), "Second")
+	testing.expect_value(t, carets(&h), 1)
+	testing.expect(t, !r.next.asap)
+
+	first, _ := uitest.find(&h, {role = .Text_Field, name = "First"})
+	uitest.click(&h, first)
+	uitest.key(&h, "enter")
+	r = uitest.run(&h, &s, handover_build)
+	testing.expect_value(t, focused_name(&h), "Inside")
+	testing.expect_value(t, carets(&h), 1)
+	testing.expect(t, !r.next.asap)
+
+	uitest.key(&h, "escape")
+	r = uitest.run(&h, &s, handover_build)
+	testing.expect_value(t, focused_name(&h), "First")
+	testing.expect_value(t, carets(&h), 1)
+	testing.expect(t, !r.next.asap)
+}
