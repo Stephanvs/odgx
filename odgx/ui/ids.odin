@@ -55,6 +55,7 @@ Slot_Index :: distinct u32 // 0 = none
 // evicted and recreated, the user sees at most a fade restart.
 Slot :: struct {
 	id:             Id,
+	born_frame:     u64, // the frame that created this slot: its fades start settled there
 	seen_frame:     u64,
 	seen_pass:      u8,
 	hot_t:          f32, // hover fade, 0..1
@@ -128,6 +129,7 @@ state_touch :: proc(t: ^State_Table, id: Id, frame: u64, pass: u8, loc: runtime.
 	if len(t.live) == cap(t.live) {return nil, false}
 	t.slots[i] = {
 		id         = id,
+		born_frame = frame,
 		seen_frame = frame,
 		seen_pass  = pass,
 		loc        = loc,

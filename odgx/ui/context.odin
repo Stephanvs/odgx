@@ -370,9 +370,7 @@ frame :: proc(cx: ^Context, input: Frame_Input, build: Build_Proc, user: rawptr)
 
 	publish_cursor(cx)
 	if cx.focus_requests != {} {resolve_focus(cx)}
-	// The fades (animate) arrive with routed hover and press; until then no
-	// fade has a target to move toward.
-	animating := false
+	animating := animate(cx)
 	paint(cx)
 	text.flush_uploads(ts, &f.draw)
 	text.end_frame(ts)

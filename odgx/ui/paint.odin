@@ -21,9 +21,45 @@ import "trellis:text"
 // requests frames; RAD marks every new box as animating. Returns true while
 // any value is still moving. A blinking caret is a timer (Next_Frame.deadline_ns),
 // not an animation, and stops after theme.metrics.caret_blink_timeout_ms of no input.
+//
+// A fade whose look the style does not set has target 0, so a box that only
+// reads its signal (a canvas, a custom widget) never asks for frames.
 @(private)
 animate :: proc(cx: ^Context) -> bool {
-	unimplemented()
+	ix := &cx.ix
+	r := &cx.routed
+	tau := cx.desc.theme.metrics.hover_fade_ms
+	step := f32(1) if tau <= 0 else 1 - math.pow(f32(2), -cx.dt * 1000 / tau)
+	moving := false
+	for &b in cx.curr.boxes[1:] {
+		slot := b.slot
+		if slot == nil {continue}
+		hovered := false
+		if ix.modality == .Pointer && b.senses & {.Hover, .Click} != {} {
+			for id in r.hover[:r.hover_len] {
+				if id == b.id {hovered = true}
+			}
+		}
+		fades := [3]struct {
+			t:      ^f32,
+			target: bool,
+		} {
+			{&slot.hot_t, hovered && paint_delta_set(b.style.hover)},
+			{&slot.active_t, ix.held[.Left] == b.id && paint_delta_set(b.style.active)},
+			{&slot.focus_t, ix.focused == b.id && ix.focus_visible && paint_delta_set(b.style.focused)},
+		}
+		for fade in fades {
+			target := f32(1) if fade.target else 0
+			t := fade.t
+			if slot.born_frame == cx.frame {
+				t^ = target
+				continue
+			}
+			t^ += (target - t^) * step
+			if abs(target - t^) < 0.01 {t^ = target} else {moving = true}
+		}
+	}
+	return moving
 }
 
 // What a built-in widget asks paint to draw beyond its box's style. A tagged

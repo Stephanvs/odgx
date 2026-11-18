@@ -440,7 +440,7 @@ current_box :: proc(cx: ^Context) -> ^Box {
 	return &cx.curr.boxes[cx.stack[len(cx.stack) - 1]]
 }
 
-@(private = "file")
+@(private)
 paint_delta_set :: proc(d: Paint_Delta) -> bool {
 	return d.bg != nil || d.border != nil || d.text_color != nil
 }
