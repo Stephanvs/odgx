@@ -199,7 +199,7 @@ Frame_Result :: struct {
 	draw:    ^draw.List, // valid until this Context's next frame
 	hash:    u64, // of everything in `draw`; equal hashes draw equal pixels
 	present: bool, // hash != input.presented_hash: showing this frame would change the screen
-	taken:   int, // events consumed; the caller drops input.events[:taken]
+	taken:   int, // events consumed; the caller drops input.events[:taken]. 0 when a chord's timeout action was the whole batch, and the next frame takes them
 	next:    Next_Frame,
 	out:     ^Window_Out, // window state to publish; applying it twice changes nothing
 	actions: []Window_Action, // one-shot requests, in order

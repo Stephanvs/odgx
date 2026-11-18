@@ -368,7 +368,10 @@ Routed :: struct {
 //   armed; if it runs out, take the match's on_timeout action), nil: drop, or
 //   Match_Full: its action. A keystroke that ends a wait without matching is
 //   tried again on its own. The wait runs out in the first frame whose time
-//   reaches the deadline; its action then joins that frame's batch.
+//   reaches the deadline. Its action is then that frame's whole batch, which
+//   takes no event, so the events queued after it are routed against the
+//   frame the action builds: a key typed after a timeout reaches the field
+//   the action focused.
 //   Std.Focus_Next and Std.Focus_Prev are handled here: the next stop in
 //   prev.focus_order within the focused stop's scope, wrapping. With nothing
 //   focused, the scope is that of the topmost stop. Focus moved this way shows
@@ -397,14 +400,18 @@ route :: proc(prev: ^Routing_Snapshot, ix: ^Interaction, km: ^Keymap, input: Fra
 	text_target := ix.focused if accepts_text(prev, ix.focused) else 0
 	path := focus_path(prev, ix.focused)
 	contexts := path.contexts[:path.context_count]
+	events := input.events
 	if ix.pending_len > 0 && input.time_ns >= ix.pending_deadline_ns {
 		if wait, waiting := keymap_match(km, ix.pending[:ix.pending_len], contexts).(Match_Partial); waiting {
-			if a, complete := wait.on_timeout.?; complete {deliver(prev, ix, &r, a, &path)}
+			if a, complete := wait.on_timeout.?; complete {
+				deliver(prev, ix, &r, a, &path)
+				events = nil
+			}
 		}
 		ix.pending_len = 0
 	}
-	taken = len(input.events)
-	batch: for event, i in input.events {
+	taken = len(events)
+	batch: for event, i in events {
 		switch e in event {
 		case Pointer_Event:
 			ix.mods = e.mods

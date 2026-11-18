@@ -118,6 +118,9 @@ destroy :: proc(h: ^Harness) {
 // assertion after it unreliable, so the test stops there instead of going on.
 run :: proc(h: ^Harness, user: ^$T, build: proc(cx: ^ui.Context, user: ^T)) -> ui.Frame_Result {
 	frame_ns := i64(f64(h.desc.frame_ms) * 1e6)
+	// A frame takes no event when a chord's timeout action is its whole batch,
+	// and the next one takes them. Two such frames in a row would never end.
+	idle := 0
 	for {
 		input := ui.Frame_Input {
 			time_ns        = h.time_ns,
@@ -130,7 +133,8 @@ run :: proc(h: ^Harness, user: ^$T, build: proc(cx: ^ui.Context, user: ^T)) -> u
 		r := ui.frame(&h.cx, input, transmute(ui.Build_Proc)build, rawptr(user))
 		h.last = r
 		if len(r.findings) > 0 {fmt.panicf("uitest: %s", finding_text(r.findings[0]))}
-		ensure(r.taken > 0 || len(h.queue) == 0, "uitest: a frame consumed none of the queued events")
+		idle = idle + 1 if r.taken == 0 && len(h.queue) > 0 else 0
+		ensure(idle < 2, "uitest: two frames in a row consumed none of the queued events")
 		remove_range(&h.queue, 0, r.taken)
 		if r.present {h.presented_hash = r.hash}
 		for action in r.actions {
