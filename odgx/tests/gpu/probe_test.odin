@@ -1,0 +1,192 @@
+// Run from trellis/:  odin run tools/task -collection:trellis=. -- test gpu
+//
+// Analytic probes: each test renders a small scene with gpu.capture_list on the
+// software adapter and compares chosen pixels with colors worked out by hand from
+// the scene. Pixel (x, y) has its center at (x + 0.5, y + 0.5).
+package gpu_test
+
+import "core:image"
+import "core:testing"
+import "trellis:draw"
+import "trellis:gpu"
+
+SIZE :: [2]i32{64, 64}
+
+WHITE :: draw.Color{255, 255, 255, 255}
+BLACK :: draw.Color{0, 0, 0, 255}
+RED :: draw.Color{255, 0, 0, 255}
+BLUE :: draw.Color{0, 0, 255, 255}
+
+// A list for one scene of SIZE, cleared to `clear`.
+@(private = "file")
+scene :: proc(clear: draw.Color) -> draw.List {
+	list: draw.List
+	draw.list_init(&list, 16)
+	draw.list_reset(&list, SIZE, clear)
+	return list
+}
+
+@(private = "file")
+render :: proc(t: ^testing.T, list: ^draw.List) -> image.Image {
+	img, err := gpu.capture_list(list, nil)
+	testing.expect_value(t, err, gpu.Error.None)
+	draw.list_destroy(list)
+	return img
+}
+
+@(private = "file")
+pixel :: proc(img: image.Image, x, y: int) -> [4]u8 {
+	i := (y * img.width + x) * 4
+	return {img.pixels[i], img.pixels[i + 1], img.pixels[i + 2], img.pixels[i + 3]}
+}
+
+// Passes when every channel is within `tolerance` of the expected value: blend
+// units round differently between adapters.
+@(private = "file")
+expect_pixel :: proc(t: ^testing.T, img: image.Image, x, y: int, expected: [4]u8, tolerance := 1, loc := #caller_location) {
+	got := pixel(img, x, y)
+	close := true
+	for c in 0 ..< 4 {close &&= abs(int(got[c]) - int(expected[c])) <= tolerance}
+	testing.expectf(t, close, "pixel (%d, %d) is %v, expected %v", x, y, got, expected, loc = loc)
+}
+
+@(test)
+rect_fills_its_interior_and_leaves_the_clear_color_outside :: proc(t: ^testing.T) {
+	list := scene(draw.hex(0x102030FF))
+	draw.push(&list, draw.rect_instance({{8, 8}, {40, 24}}, draw.hex(0xC04020FF)))
+	img := render(t, &list)
+	defer delete(img.pixels)
+
+	expect_pixel(t, img, 20, 16, {0xC0, 0x40, 0x20, 0xFF})
+	expect_pixel(t, img, 8, 8, {0xC0, 0x40, 0x20, 0xFF})
+	expect_pixel(t, img, 39, 23, {0xC0, 0x40, 0x20, 0xFF})
+	expect_pixel(t, img, 7, 16, {0x10, 0x20, 0x30, 0xFF})
+	expect_pixel(t, img, 40, 16, {0x10, 0x20, 0x30, 0xFF})
+	expect_pixel(t, img, 20, 24, {0x10, 0x20, 0x30, 0xFF})
+	expect_pixel(t, img, 2, 60, {0x10, 0x20, 0x30, 0xFF})
+}
+
+@(test)
+border_without_side_flags_runs_along_all_four_sides :: proc(t: ^testing.T) {
+	list := scene(BLUE)
+	draw.push(&list, draw.rect_instance({{8, 8}, {40, 40}}, WHITE, border = BLACK, border_w = 2))
+	img := render(t, &list)
+	defer delete(img.pixels)
+
+	for p in ([][2]int{{8, 20}, {9, 20}, {20, 8}, {20, 9}, {38, 20}, {39, 20}, {20, 38}, {20, 39}}) {
+		expect_pixel(t, img, p.x, p.y, {0, 0, 0, 255})
+	}
+	for p in ([][2]int{{10, 20}, {20, 10}, {37, 20}, {20, 37}, {24, 24}}) {
+		expect_pixel(t, img, p.x, p.y, {255, 255, 255, 255})
+	}
+	expect_pixel(t, img, 7, 20, {0, 0, 255, 255})
+}
+
+@(test)
+border_flags_choose_the_sides :: proc(t: ^testing.T) {
+	list := scene(BLUE)
+	inst := draw.rect_instance({{8, 8}, {40, 40}}, WHITE, border = BLACK, border_w = 2)
+	inst.flags = {.Border_Left, .Border_Bottom}
+	draw.push(&list, inst)
+	img := render(t, &list)
+	defer delete(img.pixels)
+
+	expect_pixel(t, img, 9, 20, {0, 0, 0, 255})
+	expect_pixel(t, img, 20, 38, {0, 0, 0, 255})
+	expect_pixel(t, img, 20, 9, {255, 255, 255, 255})
+	expect_pixel(t, img, 38, 20, {255, 255, 255, 255})
+	expect_pixel(t, img, 20, 20, {255, 255, 255, 255})
+}
+
+@(test)
+rounded_corners_leave_their_outside_pixels_clear :: proc(t: ^testing.T) {
+	list := scene(BLUE)
+	inst := draw.rect_instance({{8, 8}, {40, 40}}, RED)
+	inst.data = {8, 0, 8, 0} // top left and bottom right rounded, the other two square
+	draw.push(&list, inst)
+	img := render(t, &list)
+	defer delete(img.pixels)
+
+	// The corner pixel of a radius-8 corner lies 2.6 px outside the arc.
+	expect_pixel(t, img, 8, 8, {0, 0, 255, 255})
+	expect_pixel(t, img, 39, 39, {0, 0, 255, 255})
+	expect_pixel(t, img, 39, 8, {255, 0, 0, 255})
+	expect_pixel(t, img, 8, 39, {255, 0, 0, 255})
+	// The straight edge between two corners is fully covered.
+	expect_pixel(t, img, 8, 24, {255, 0, 0, 255})
+	expect_pixel(t, img, 24, 8, {255, 0, 0, 255})
+}
+
+@(test)
+shadow_falls_off_monotonically_and_symmetrically :: proc(t: ^testing.T) {
+	list := scene(WHITE)
+	draw.push(&list, draw.shadow_instance({{16, 16}, {48, 48}}, radius = 0, sigma = 2, spread = 0, color = BLACK))
+	img := render(t, &list)
+	defer delete(img.pixels)
+
+	// Mid-edge, the blur is one-dimensional: alpha = 0.5 * (1 - erf(d / (2 * sqrt(2))))
+	// at distance d outside the edge, so d = 0.5 gives 0.401 and d = -0.5 gives 0.599.
+	expect_pixel(t, img, 32, 32, {0, 0, 0, 255})
+	expect_pixel(t, img, 15, 32, {153, 153, 153, 255})
+	expect_pixel(t, img, 16, 32, {102, 102, 102, 255})
+	expect_pixel(t, img, 48, 32, {153, 153, 153, 255})
+	expect_pixel(t, img, 47, 32, {102, 102, 102, 255})
+	expect_pixel(t, img, 2, 32, {255, 255, 255, 255})
+
+	for k in 0 ..< 32 {
+		right, left := pixel(img, 32 + k, 32), pixel(img, 31 - k, 32)
+		below, above := pixel(img, 32, 32 + k), pixel(img, 32, 31 - k)
+		testing.expectf(t, abs(int(right.r) - int(left.r)) <= 1, "row not symmetric at offset %d: %v and %v", k, left, right)
+		testing.expectf(t, abs(int(below.r) - int(above.r)) <= 1, "column not symmetric at offset %d: %v and %v", k, above, below)
+		testing.expectf(t, abs(int(right.r) - int(below.r)) <= 1, "row and column differ at offset %d: %v and %v", k, right, below)
+		if k > 0 {
+			testing.expectf(t, right.r >= pixel(img, 31 + k, 32).r, "shadow darkens outward at x = %d", 32 + k)
+		}
+	}
+}
+
+@(test)
+clip_cuts_a_rectangle :: proc(t: ^testing.T) {
+	list := scene(BLUE)
+	inst := draw.rect_instance({{8, 8}, {40, 40}}, RED)
+	inst.clip = draw.push_clip(&list, {{0, 0}, {24, 64}})
+	draw.push(&list, inst)
+	img := render(t, &list)
+	defer delete(img.pixels)
+
+	expect_pixel(t, img, 8, 20, {255, 0, 0, 255})
+	expect_pixel(t, img, 23, 20, {255, 0, 0, 255})
+	expect_pixel(t, img, 24, 20, {0, 0, 255, 255})
+	expect_pixel(t, img, 39, 20, {0, 0, 255, 255})
+}
+
+@(test)
+transform_scales_and_moves_an_instance :: proc(t: ^testing.T) {
+	list := scene(BLUE)
+	inst := draw.rect_instance({{0, 0}, {8, 4}}, RED)
+	inst.xform = draw.push_xform(&list, {scale = 2, offset = {10, 6}}) // the rect lands on (10, 6) to (26, 14)
+	draw.push(&list, inst)
+	img := render(t, &list)
+	defer delete(img.pixels)
+
+	expect_pixel(t, img, 10, 6, {255, 0, 0, 255})
+	expect_pixel(t, img, 25, 13, {255, 0, 0, 255})
+	expect_pixel(t, img, 9, 10, {0, 0, 255, 255})
+	expect_pixel(t, img, 26, 10, {0, 0, 255, 255})
+	expect_pixel(t, img, 18, 5, {0, 0, 255, 255})
+	expect_pixel(t, img, 18, 14, {0, 0, 255, 255})
+}
+
+@(test)
+half_transparent_overlay_blends_in_srgb_space :: proc(t: ^testing.T) {
+	list := scene(BLUE)
+	draw.push(&list, draw.rect_instance({{0, 0}, {32, 64}}, draw.hex(0xFF000080)))
+	draw.push(&list, draw.rect_instance({{32, 0}, {64, 64}}, WHITE))
+	draw.push(&list, draw.rect_instance({{32, 0}, {64, 64}}, draw.hex(0x00000080)))
+	img := render(t, &list)
+	defer delete(img.pixels)
+
+	// Premultiplied source over: out = src * 128/255 + dst * 127/255, per channel.
+	expect_pixel(t, img, 16, 32, {128, 0, 127, 255})
+	expect_pixel(t, img, 48, 32, {127, 127, 127, 255})
+}
