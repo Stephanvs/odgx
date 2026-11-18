@@ -73,7 +73,7 @@ odin test tests/gpu -collection:trellis=. -define:TRELLIS_SIMULATE_DEVICE_LOSS=t
   - `TRELLIS_SCRIPT=<file>`: events the host injects into the first open window. The window is shown without taking focus.
   - `TRELLIS_HIDDEN=1`: windows are never shown, but run and draw as usual.
   - `TRELLIS_TRACE=1`: one line per frame on stderr with why it ran, its build passes, its CPU time, whether it presented, and the limits it ran into, if any, and then the startup trace.
-  - `TRELLIS_TRACE=startup`: only where the time from process start to the first presented frame went, and how each window presents.
+  - `TRELLIS_TRACE=startup`: only where the time from process start to the first presented frame went, which device drew that frame, when the windows moved to the hardware device, and how each window presents.
   - `TRELLIS_CAPTURE=<dir>`: every presented frame of each window, as `<dir>/<window>-<frame>.png`. Writing them slows every presented frame, so a run that measures time sets no `TRELLIS_CAPTURE`.
   - `TRELLIS_RECORD=<file>`: the real input the host receives, in the script format.
 
