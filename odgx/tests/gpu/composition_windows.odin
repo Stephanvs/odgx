@@ -196,7 +196,7 @@ a_capture_before_a_frame_at_the_current_size_reads_no_pixels :: proc(t: ^testing
 
 	created, created_err := gpu.capture(d, s)
 	delete(created.pixels)
-	testing.expectf(t, created_err != .None, "a capture of a new surface returned %v", created_err)
+	testing.expect_value(t, created_err, gpu.Error.No_Frame)
 
 	draw.list_reset(&list, size, draw.hex(0xFF0000FF))
 	testing.expect_value(t, gpu.render(d, s, &list), gpu.Status.Ok)
@@ -207,10 +207,8 @@ a_capture_before_a_frame_at_the_current_size_reads_no_pixels :: proc(t: ^testing
 	resized_size := [2]i32{48, 24}
 	testing.expect_value(t, gpu.surface_resize(d, s, resized_size), gpu.Status.Ok)
 	resized, resized_err := gpu.capture(d, s)
-	defer delete(resized.pixels)
-	first := [4]u8{}
-	if len(resized.pixels) >= 4 {first = {resized.pixels[0], resized.pixels[1], resized.pixels[2], resized.pixels[3]}}
-	testing.expectf(t, resized_err != .None, "a capture right after a resize returned %v and a %dx%d image whose first pixel is %v", resized_err, resized.width, resized.height, first)
+	delete(resized.pixels)
+	testing.expect_value(t, resized_err, gpu.Error.No_Frame)
 
 	draw.list_reset(&list, resized_size, draw.hex(0x00FF00FF))
 	testing.expect_value(t, gpu.render(d, s, &list), gpu.Status.Ok)

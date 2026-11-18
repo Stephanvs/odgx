@@ -121,6 +121,7 @@ Surface_State :: struct {
 	target:       Target,
 	size_px:      [2]i32,
 	presentation: Presentation,
+	rendered:     bool, // render drew a frame at size_px: capture has one to read
 	backend:      rawptr, // swap chain, CAMetalLayer, GL drawable
 }
 
@@ -179,7 +180,7 @@ Status :: enum u8 {
 // Why creating or reading something failed. A lost device (DXGI_ERROR_DEVICE_REMOVED
 // or DXGI_ERROR_DEVICE_RESET on Direct3D) is Device_Lost and exhausted memory is
 // Out_Of_Memory, in every procedure. Any other failure is the procedure's own
-// value: No_Adapter, Device_Failed, Shader_Failed, or Surface_Failed.
+// value: No_Adapter, Device_Failed, Shader_Failed, Surface_Failed, or No_Frame.
 Error :: enum u8 {
 	None,
 	No_Adapter,
@@ -188,6 +189,7 @@ Error :: enum u8 {
 	Shader_Failed,
 	Out_Of_Memory,
 	Device_Lost, // the device was lost and could not be recreated: the host gives up
+	No_Frame, // capture: the surface has rendered no frame since it was created or resized
 }
 
 // Direct3D 11 has no call that removes a device, so a host's recovery is tested
@@ -334,7 +336,7 @@ surface_resize :: proc(d: ^Device, s: Surface, size_px: [2]i32) -> Status {
 	if size_px.x <= 0 || size_px.y <= 0 {return .Occluded}
 	if size_px == state.size_px {return .Ok}
 	status := _surface_resize_impl(d, state, size_px)
-	if status == .Ok {state.size_px = size_px}
+	if status == .Ok {state.size_px, state.rendered = size_px, false}
 	return status
 }
 
@@ -421,16 +423,22 @@ sync_layers :: proc(d: ^Device, store: draw.Retained_Store) -> Status {
 render :: proc(d: ^Device, s: Surface, list: ^draw.List) -> Status {
 	state := surface_state(d, s)
 	when SIMULATE_DEVICE_LOSS {if simulated_loss() {return .Device_Lost}}
-	return _render_impl(d, state, list)
+	status := _render_impl(d, state, list)
+	if status == .Ok {state.rendered = true}
+	return status
 }
 
 // Reads back the surface's last rendered frame as RGBA8. For a window surface
 // that is the frame it presents, read where the compositor reads it, so render
-// keeps no copy of its frames and only a capture pays for one. Its own failure
-// value, for a failure that is neither a lost device nor exhausted memory, is
-// Device_Failed.
+// keeps no copy of its frames and only a capture pays for one. A surface that
+// has rendered no frame since it was created or resized has none to read: a
+// resize replaces its buffers, and the frame it stretches on screen is not one
+// of them. That is No_Frame. Its own failure value, for any other failure that
+// is neither a lost device nor exhausted memory, is Device_Failed.
 capture :: proc(d: ^Device, s: Surface, allocator := context.allocator) -> (image.Image, Error) {
-	return _capture_impl(d, surface_state(d, s), allocator)
+	state := surface_state(d, s)
+	if !state.rendered {return {}, .No_Frame}
+	return _capture_impl(d, state, allocator)
 }
 
 // For tests and agents: renders a self-contained list (every atlas page in its
