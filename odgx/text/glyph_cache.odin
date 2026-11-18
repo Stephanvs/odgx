@@ -4,8 +4,9 @@ import "core:hash/xxhash"
 import "core:math"
 import "core:mem"
 
-// Entries in the glyph table. A power of two, about four times the glyphs a
-// full default atlas holds at 14 px, so probes stay short.
+// Entries in the glyph table, a power of two. A window shows a few thousand
+// distinct keys (glyphs by sizes by four phases), so probes stay short. When
+// live entries fill the table, glyph answers as it does for a full atlas.
 @(private)
 GLYPH_CACHE_CAPACITY :: 1 << 15
 

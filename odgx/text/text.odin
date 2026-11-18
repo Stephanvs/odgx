@@ -3,7 +3,8 @@
 //   Shaping      vendor:kb_text_shape on every OS: OpenType GSUB/GPOS, bidi,
 //                line-break opportunities, and fallback through each logical
 //                font's stack of faces. One shaper everywhere means identical
-//                layout on every OS and in headless tests.
+//                layout on every OS and in headless tests. The Icons stack maps
+//                each codepoint to one glyph through the cmap instead.
 //   Rasterizing  behind the Rasterizer port. stb_truetype everywhere: coverage
 //                masks with quarter-pixel horizontal phases, and signed distance
 //                fields for world-space text. DirectWrite (Windows) and Core Text
@@ -24,7 +25,7 @@
 //   system_fonts_windows.odin   fallback face paths per OS, memory-mapped read-only
 //   system_fonts_darwin.odin
 //   system_fonts_linux.odin
-//   shape.odin                  Shaper over kb_text_shape, break opportunities, shape cache
+//   shape.odin                  Shaper over kb_text_shape and the icon cmap, break opportunities, shape cache
 //   lines.odin                  wrap, measure, caret and hit positions (pure)
 //   glyph_cache.odin            Glyph_Key table, per-frame raster budget
 //   atlas.odin                  pages, skyline packer, eviction, uploads
