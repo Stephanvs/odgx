@@ -243,7 +243,7 @@ Text_Field :: struct {
 	len:           int,
 	caret:         int, // byte offset, always on a UTF-8 boundary
 	anchor:        int, // selection = [min(caret, anchor), max(caret, anchor))
-	compose:       [64]u8, // IME composition, drawn at the caret, not yet in `bytes`
+	compose:       [64]u8, // IME composition, drawn in place of the selection, not yet in `bytes`
 	compose_len:   int,
 	compose_caret: int,
 	scroll_x:      f32, // keeps the caret visible in a narrow field
@@ -350,17 +350,18 @@ text_field :: proc(
 		if s.double_clicked {f.anchor, f.caret = word_around(plain, at)}
 	}
 
-	// What the label shows: the text with the composition at the caret, or
-	// the placeholder.
+	// What the label shows: the text with the composition in place of the
+	// selection, or the placeholder.
 	shown := strings.clone(plain, cx.curr.allocator)
 	edit := Edit_Decoration {
 		caret  = f.caret,
 		anchor = f.anchor if focused else f.caret,
 	}
 	if f.compose_len > 0 {
-		shown = strings.concatenate({plain[:f.caret], string(f.compose[:f.compose_len]), plain[f.caret:]}, cx.curr.allocator)
-		edit.compose = {f.caret, f.caret + f.compose_len}
-		edit.caret = f.caret + f.compose_caret
+		lo, hi := field_selection(f)
+		shown = strings.concatenate({plain[:lo], string(f.compose[:f.compose_len]), plain[hi:]}, cx.curr.allocator)
+		edit.compose = {lo, lo + f.compose_len}
+		edit.caret = lo + f.compose_caret
 		edit.anchor = edit.caret
 	}
 	if shown == "" {
@@ -450,15 +451,15 @@ field_copy :: proc(cx: ^Context, f: ^Text_Field) -> bool {
 	return true
 }
 
-// Applies an input method's event. A composition replaces the selection when
-// it begins; a commit inserts its text. Returns whether the text changed.
+// Applies an input method's event. A composition shows in place of the
+// selection and changes no text; a commit replaces the selection with its
+// text, and a cancel leaves the text as it was. Returns whether the text
+// changed.
 @(private = "file")
 field_compose :: proc(f: ^Text_Field, e: Ime_Event) -> bool {
 	changed := false
 	switch e.kind {
 	case .Compose:
-		lo, hi := field_selection(f)
-		if f.compose_len == 0 && lo != hi {changed = field_replace(f, lo, hi, nil)}
 		f.compose_len = copy_line(f.compose[:], e.text)
 		caret := clamp(e.caret, 0, f.compose_len)
 		for caret > 0 && caret < f.compose_len && f.compose[caret] & 0xc0 == 0x80 {caret -= 1}

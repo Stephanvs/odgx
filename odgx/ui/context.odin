@@ -643,9 +643,9 @@ MAX_HIT_REGIONS :: 64
 // The conversion happens once, in publish_window_out, and the field names say
 // which unit they hold.
 //
-// The field's text here is what it shows: its text with the composition at
-// the caret. While composing, the selection is the caret inside the
-// composition.
+// The field's text here is what it shows: its text with the composition in
+// place of the selection. While composing, the selection is the caret inside
+// the composition.
 Ime_State :: struct {
 	active:          bool, // a text field has focus
 	caret:           Rect, // window space: where the candidate window goes
