@@ -82,6 +82,24 @@ an_animating_window_waits_for_its_displays_refresh_and_not_for_a_timer :: proc(t
 	testing.expect_value(t, host.wait_for([]host.Schedule{fading, timer_soon}, 1_000 * MS + MS / 2), host.Wait{timeout_ms = 5, paced = {0}})
 }
 
+// The animating window's last frame finished at 1000 ms. Another window's timer
+// wakes the loop at 1002 ms, before the animating window's display refreshed:
+// the timer's window is due, and the animating window is not.
+@(test)
+another_windows_timer_does_not_make_an_animating_window_due_before_its_refresh :: proc(t: ^testing.T) {
+	fading := host.Schedule {
+		drawable    = true,
+		next        = {asap = true},
+		finished_ns = 1_000 * MS,
+	}
+	timer := host.Schedule {
+		drawable = true,
+		next     = {deadline_ns = 1_002 * MS},
+	}
+	testing.expect_value(t, host.frame_reasons(timer, 1_002 * MS), host.Frame_Reasons{.Timer})
+	testing.expect_value(t, host.frame_reasons(fading, 1_002 * MS), host.Frame_Reasons{})
+}
+
 @(test)
 a_window_that_cannot_be_seen_is_never_due_and_never_wakes_the_loop :: proc(t: ^testing.T) {
 	minimized := host.Schedule {
