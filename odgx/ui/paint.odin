@@ -6,12 +6,16 @@ import "trellis:text"
 
 // Animation and paint run once per frame, after the final build pass.
 
-// Steps every registered box's fades toward their targets with real elapsed
-// time (cx.dt), not 1/refresh rate. A fade whose target changes in a frame
-// starts there with a step of zero, from where it is: the time since the last
-// frame can be an idle period from before the change. Only a fade that was
-// already running takes the elapsed time, however long, so a fade that a long
-// gap interrupts still finishes. With hover_fade_ms = 0 every look is instant.
+// Steps every registered box's fades with real elapsed time (cx.dt), not
+// 1/refresh rate. In each frame a fade first moves toward the target it had
+// in the previous frame, by the time since that frame, however long: that
+// time passed under that target. If its target is different in this frame,
+// it then starts toward the new one from where it now is, with no further
+// step in this frame. So a fade that a long gap interrupts finishes, a fade
+// that starts after an idle period starts at its beginning, a press released
+// one frame later paints part of its active look, and a hover that turns on
+// and off in successive frames still moves. With hover_fade_ms = 0 every look
+// is instant.
 //
 //   hot target    = the box is in the post-layout hover stack, has Hover or
 //                   Click, and modality is Pointer
@@ -19,7 +23,7 @@ import "trellis:text"
 //   focus target  = ix.focused == id && ix.focus_visible
 //   open target   = 1 while an overlay is open, from 0 in the frame it opens
 //                   (see opens_overlay)
-//   t += (target - t) * (1 - exp2(-cx.dt / tau)),  tau = theme.metrics.hover_fade_ms
+//   t += (previous target - t) * (1 - exp2(-cx.dt / tau)),  tau = theme.metrics.hover_fade_ms
 //   snap to the targets once no box that reads the fades (the box, and the
 //   boxes whose fade_from names it) paints differently at t than at the
 //   targets: the fade has made its last visible change
@@ -58,14 +62,10 @@ animate :: proc(cx: ^Context) -> bool {
 			1 if ix.focused == b.id && ix.focus_visible && paint_delta_set(b.style.focused) else 0,
 		}
 		for t, k in ([3]^f32{&slot.hot_t, &slot.active_t, &slot.focus_t}) {
-			switch {
-			case slot.born_frame == cx.frame:
+			if slot.born_frame == cx.frame || tau <= 0 {
 				t^ = targets[i][k]
-			case tau > 0 && targets[i][k] != slot.fade_targets[k]:
-			// The time since the last frame may be an idle period from before
-			// this target existed: the fade starts here, where it is.
-			case:
-				t^ += (targets[i][k] - t^) * step
+			} else {
+				t^ += (slot.fade_targets[k] - t^) * step
 			}
 		}
 		slot.fade_targets = targets[i]
