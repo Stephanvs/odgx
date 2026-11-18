@@ -71,6 +71,7 @@
 package gpu
 
 import "core:image"
+import "core:sync"
 import "core:thread"
 import "core:time"
 import "trellis:draw"
@@ -265,6 +266,9 @@ Device_Creation :: struct {
 	thread: ^thread.Thread, // nil when no thread could start: device_create already ran
 	device: ^Device,
 	err:    Error,
+	// Atomic. Set by the creating thread once `device` and `err` are there,
+	// before notify: the thread itself may still be running.
+	ready:  bool,
 	notify: proc "contextless" (data: rawptr), // called on the creating thread once the device or its error is there; nil = none
 	data:   rawptr,
 }
@@ -272,23 +276,25 @@ Device_Creation :: struct {
 // Starts device_create(desc) on a new thread and returns at once. The device
 // may be used on any one thread at a time, so it can be created on one and
 // rendered with on another. When the device or its error is there, the thread
-// calls `notify(data)`, which must be safe to call from any thread. Pass the
-// result to device_create_finish once.
+// calls `notify(data)`, which must be safe to call from any thread; by then
+// device_create_ready is true. Pass the result to device_create_finish once.
 device_create_start :: proc(desc: Device_Desc, notify: proc "contextless" (data: rawptr) = nil, data: rawptr = nil) -> ^Device_Creation {
 	creation := new(Device_Creation)
 	if creation == nil {return nil}
 	creation^ = {desc = desc, notify = notify, data = data}
 	creation.thread = thread.create_and_start_with_poly_data(creation, proc(c: ^Device_Creation) {
 		c.device, c.err = create(c.desc)
+		sync.atomic_store(&c.ready, true)
 		if c.notify != nil {c.notify(c.data)}
 	}, context)
 	if creation.thread == nil {creation.device, creation.err = create(desc)}
 	return creation
 }
 
-// Whether device_create_finish would return at once.
+// Whether the device or its error is there, so that device_create_finish
+// returns after no more than the end of the creating thread.
 device_create_ready :: proc(creation: ^Device_Creation) -> bool {
-	return creation == nil || creation.thread == nil || thread.is_done(creation.thread)
+	return creation == nil || creation.thread == nil || sync.atomic_load(&creation.ready)
 }
 
 // Waits for the creation device_create_start began, frees it, and returns what
