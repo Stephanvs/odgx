@@ -69,6 +69,7 @@
 package gpu
 
 import "core:image"
+import "core:thread"
 import "core:time"
 import "trellis:draw"
 
@@ -215,6 +216,43 @@ device_create :: proc(desc: Device_Desc) -> (^Device, Error) {
 		return nil, err
 	}
 	return d, .None
+}
+
+// A device being created on a thread of its own. On the development machine
+// the hardware driver takes about 200 ms to create a device, many times what
+// opening a window takes, so a host opens its windows meanwhile.
+Device_Creation :: struct {
+	desc:   Device_Desc,
+	thread: ^thread.Thread, // nil when no thread could start: device_create already ran
+	device: ^Device,
+	err:    Error,
+}
+
+// Starts device_create(desc) on a new thread and returns at once. The device
+// may be used on any one thread at a time, so it can be created on one and
+// rendered with on another. Pass the result to device_create_finish once.
+device_create_start :: proc(desc: Device_Desc) -> ^Device_Creation {
+	creation := new(Device_Creation)
+	if creation == nil {return nil}
+	creation.desc = desc
+	creation.thread = thread.create_and_start_with_poly_data(creation, proc(c: ^Device_Creation) {
+		c.device, c.err = device_create(c.desc)
+	}, context)
+	if creation.thread == nil {creation.device, creation.err = device_create(desc)}
+	return creation
+}
+
+// Waits for the creation device_create_start began, frees it, and returns what
+// device_create returned.
+device_create_finish :: proc(creation: ^Device_Creation) -> (^Device, Error) {
+	if creation == nil {return nil, .Out_Of_Memory}
+	if creation.thread != nil {
+		thread.join(creation.thread)
+		thread.destroy(creation.thread)
+	}
+	device, err := creation.device, creation.err
+	free(creation)
+	return device, err
 }
 
 // Destroys every surface still alive and every layer buffer, then the device.

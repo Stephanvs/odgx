@@ -32,15 +32,18 @@ Options :: struct {
 	trace_startup: bool,
 }
 
-// The parts of startup that --trace-startup reports, in the order they run.
+// The parts of startup that --trace-startup reports, in the order they start.
+// The device's steps run on a thread of their own while the main thread opens
+// the window, so the parts add up to more than the total.
 Startup_Part :: enum {
 	Before_Main,
-	Platform_Init,
-	Window_Open,
 	Device,
 	Pipeline,
 	Buffers,
 	Atlases,
+	Platform_Init,
+	Window_Open,
+	Device_Wait,
 	Surface_Create,
 	First_Frame,
 }
@@ -48,12 +51,13 @@ Startup_Part :: enum {
 @(rodata)
 STARTUP_LABELS := [Startup_Part]string {
 	.Before_Main    = "process start to main",
+	.Device         = "  gpu device and context",
+	.Pipeline       = "  gpu shaders and pipeline",
+	.Buffers        = "  gpu instance and table buffers",
+	.Atlases        = "  gpu atlas arrays",
 	.Platform_Init  = "platform.init",
 	.Window_Open    = "platform.window_open",
-	.Device         = "gpu device and context",
-	.Pipeline       = "gpu shaders and pipeline",
-	.Buffers        = "gpu instance and table buffers",
-	.Atlases        = "gpu atlas arrays",
+	.Device_Wait    = "waiting for the gpu device",
 	.Surface_Create = "gpu.surface_create",
 	.First_Frame    = "first render and present",
 }
@@ -124,21 +128,26 @@ run :: proc(options: Options) -> string {
 	}
 	trace.lap = trace.start
 	startup_lap(&trace, .Before_Main)
+	// The device is created while the window opens: the driver takes far longer.
+	creation := gpu.device_create_start({adapter = options.adapter})
 	p: platform.Platform
-	if err := platform.init(&p, {app_name = "rects"}); err != .None {return fmt.tprint("platform.init:", err)}
-	defer platform.destroy(&p)
+	platform_err := platform.init(&p, {app_name = "rects"})
+	defer if platform_err == .None {platform.destroy(&p)}
 	startup_lap(&trace, .Platform_Init)
-	window, window_err := platform.window_open(&p, {title = "Trellis rects", size = SCENE_SIZE, chrome = .System})
-	if window_err != .None {return fmt.tprint("platform.window_open:", window_err)}
+	window: platform.Window
+	window_err := platform_err
+	if platform_err == .None {window, window_err = platform.window_open(&p, {title = "Trellis rects", size = SCENE_SIZE, chrome = .System})}
 	startup_lap(&trace, .Window_Open)
-
-	device, device_err := gpu.device_create({adapter = options.adapter})
+	device, device_err := gpu.device_create_finish(creation)
+	defer if device_err == .None {gpu.device_destroy(device)}
+	startup_lap(&trace, .Device_Wait)
+	if platform_err != .None {return fmt.tprint("platform.init:", platform_err)}
+	if window_err != .None {return fmt.tprint("platform.window_open:", window_err)}
 	if device_err != .None {return fmt.tprint("gpu.device_create:", device_err)}
-	defer gpu.device_destroy(device)
 	for step in gpu.Device_Step {
 		trace.parts[Startup_Part(int(Startup_Part.Device) + int(step))] = i64(device.created_in[step] / time.Nanosecond)
 	}
-	trace.lap = platform.now_ns()
+
 	surface, surface_err := gpu.surface_create(device, platform.surface_target(&p, window), physical_size(&p, window))
 	if surface_err != .None {return fmt.tprint("gpu.surface_create:", surface_err)}
 	startup_lap(&trace, .Surface_Create)
