@@ -82,6 +82,8 @@ D3D11_Device :: struct {
 	constants:     ^d3d11.IBuffer,
 	tables:        [Table]Structured_Buffer,
 	atlases:       [draw.Atlas_Kind]Atlas,
+	// Created with the first window surface, so an offscreen device never loads it.
+	composition:   ^IDCompositionDevice,
 }
 
 // One retained layer's instances: a default-usage structured buffer, rewritten
@@ -99,6 +101,16 @@ D3D11_Surface :: struct {
 	// Swap chains only. Presenting discards the back buffer, so render copies
 	// each frame here for capture to read.
 	last_frame: ^d3d11.ITexture2D,
+	// Composition only: the window's target and the visual that shows the swap chain.
+	window:     ^IDCompositionTarget,
+	visual:     ^IDCompositionVisual,
+}
+
+@(rodata)
+SWAP_CHAIN_ALPHA := [Presentation]dxgi.ALPHA_MODE {
+	.Offscreen   = .UNSPECIFIED,
+	.Window      = .IGNORE,
+	.Composition = .PREMULTIPLIED,
 }
 
 _device_create_impl :: proc(d: ^Device) -> Error {
@@ -132,6 +144,7 @@ _device_destroy_impl :: proc(d: ^Device) {
 		release(&table.view)
 		release(&table.buffer)
 	}
+	release(&b.composition)
 	release(&b.constants)
 	release(&b.sampler)
 	release(&b.rasterizer)
@@ -271,9 +284,17 @@ _surface_create_impl :: proc(d: ^Device, state: ^Surface_State) -> Error {
 	err := Error.None
 	switch t in state.target {
 	case Offscreen_Target:
+		state.presentation = .Offscreen
 		err = create_offscreen_target(b, sb, state.size_px)
 	case Hwnd_Target:
-		err = create_swap_chain(b, sb, t, state.size_px)
+		state.presentation = .Composition
+		err = create_swap_chain(b, sb, t, state.size_px, .Composition)
+		// Where composition cannot be set up, the window gets a swap chain of its own.
+		if err == .Surface_Failed {
+			release_surface(b, sb)
+			state.presentation = .Window
+			err = create_swap_chain(b, sb, t, state.size_px, .Window)
+		}
 	case Metal_Layer_Target, Gl_Target:
 		err = .Surface_Failed
 	}
@@ -285,12 +306,20 @@ _surface_destroy_impl :: proc(d: ^Device, state: ^Surface_State) {
 	b := (^D3D11_Device)(d.backend)
 	sb := (^D3D11_Surface)(state.backend)
 	if sb == nil {return}
+	release_surface(b, sb)
+	free(sb)
+	state.backend = nil
+}
+
+// Releases everything the surface holds and leaves it zeroed.
+release_surface :: proc(b: ^D3D11_Device, sb: ^D3D11_Surface) {
 	b.ctx->OMSetRenderTargets(0, nil, nil)
 	release_frame_views(sb)
 	if sb.waitable != nil {win32.CloseHandle(sb.waitable)}
+	release(&sb.visual)
+	release(&sb.window)
 	release(&sb.swap_chain)
-	free(sb)
-	state.backend = nil
+	sb^ = {}
 }
 
 _surface_resize_impl :: proc(d: ^Device, state: ^Surface_State, size_px: [2]i32) -> Status {
@@ -329,8 +358,10 @@ create_offscreen_target :: proc(b: ^D3D11_Device, sb: ^D3D11_Surface, size_px: [
 }
 
 // A flip-model swap chain: two B8G8R8A8_UNORM buffers with no sRGB view, a
-// frame-latency waitable, and a maximum latency of one frame.
-create_swap_chain :: proc(b: ^D3D11_Device, sb: ^D3D11_Surface, target: Hwnd_Target, size_px: [2]i32) -> Error {
+// frame-latency waitable, and a maximum latency of one frame. For .Composition
+// it is made for composition, with premultiplied alpha, and a visual of the
+// window's composition target shows it; for .Window it is bound to the window.
+create_swap_chain :: proc(b: ^D3D11_Device, sb: ^D3D11_Surface, target: Hwnd_Target, size_px: [2]i32, presentation: Presentation) -> Error {
 	hwnd := dxgi.HWND(target.hwnd)
 	desc := dxgi.SWAP_CHAIN_DESC1 {
 		Width       = u32(size_px.x),
@@ -341,16 +372,37 @@ create_swap_chain :: proc(b: ^D3D11_Device, sb: ^D3D11_Surface, target: Hwnd_Tar
 		BufferCount = 2,
 		Scaling     = .STRETCH,
 		SwapEffect  = .FLIP_DISCARD,
-		AlphaMode   = .IGNORE,
+		AlphaMode   = SWAP_CHAIN_ALPHA[presentation],
 		Flags       = SWAP_CHAIN_FLAGS,
 	}
 	swap_chain: ^dxgi.ISwapChain1
-	if hr := b.factory->CreateSwapChainForHwnd((^dxgi.IUnknown)(b.device), hwnd, &desc, nil, nil, &swap_chain); hr < 0 {return error_of(hr, .Surface_Failed)}
+	hr: win32.HRESULT
+	if presentation == .Composition {
+		if b.composition == nil {
+			dxgi_device: ^dxgi.IDevice
+			if hr = b.device->QueryInterface(dxgi.IDevice_UUID, (^rawptr)(&dxgi_device)); hr < 0 {return error_of(hr, .Surface_Failed)}
+			defer dxgi_device->Release()
+			if hr = DCompositionCreateDevice(dxgi_device, IDCompositionDevice_UUID, (^rawptr)(&b.composition)); hr < 0 {return error_of(hr, .Surface_Failed)}
+		}
+		hr = b.factory->CreateSwapChainForComposition((^dxgi.IUnknown)(b.device), &desc, nil, &swap_chain)
+	} else {
+		hr = b.factory->CreateSwapChainForHwnd((^dxgi.IUnknown)(b.device), hwnd, &desc, nil, nil, &swap_chain)
+	}
+	if hr < 0 {return error_of(hr, .Surface_Failed)}
 	defer swap_chain->Release()
-	if hr := swap_chain->QueryInterface(dxgi.ISwapChain2_UUID, (^rawptr)(&sb.swap_chain)); hr < 0 {return error_of(hr, .Surface_Failed)}
-	if hr := sb.swap_chain->SetMaximumFrameLatency(1); hr < 0 {return error_of(hr, .Surface_Failed)}
+	if hr = swap_chain->QueryInterface(dxgi.ISwapChain2_UUID, (^rawptr)(&sb.swap_chain)); hr < 0 {return error_of(hr, .Surface_Failed)}
+	if hr = sb.swap_chain->SetMaximumFrameLatency(1); hr < 0 {return error_of(hr, .Surface_Failed)}
 	sb.waitable = sb.swap_chain->GetFrameLatencyWaitableObject()
-	b.factory->MakeWindowAssociation(hwnd, {.NO_ALT_ENTER})
+	if presentation == .Composition {
+		// Topmost: above anything GDI draws into the window.
+		if hr = b.composition->CreateTargetForHwnd(hwnd, true, &sb.window); hr < 0 {return error_of(hr, .Surface_Failed)}
+		if hr = b.composition->CreateVisual(&sb.visual); hr < 0 {return error_of(hr, .Surface_Failed)}
+		if hr = sb.visual->SetContent((^win32.IUnknown)(sb.swap_chain)); hr < 0 {return error_of(hr, .Surface_Failed)}
+		if hr = sb.window->SetRoot(sb.visual); hr < 0 {return error_of(hr, .Surface_Failed)}
+		if hr = b.composition->Commit(); hr < 0 {return error_of(hr, .Surface_Failed)}
+	} else {
+		b.factory->MakeWindowAssociation(hwnd, {.NO_ALT_ENTER})
+	}
 	return create_back_buffer_views(b, sb, size_px)
 }
 

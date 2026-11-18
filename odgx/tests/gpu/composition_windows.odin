@@ -1,0 +1,112 @@
+package gpu_test
+
+import win32 "core:sys/windows"
+import "core:testing"
+import "trellis:draw"
+import "trellis:gpu"
+
+foreign import user32 "system:User32.lib"
+
+@(default_calling_convention = "system")
+foreign user32 {
+	PrintWindow :: proc(hwnd: win32.HWND, hdc: win32.HDC, flags: win32.UINT) -> win32.BOOL ---
+}
+
+// Asks the compositor for what it shows of the window, DirectComposition included.
+PW_RENDERFULLCONTENT :: 0x2
+
+FILL :: 0x3574F0FF
+EDGE :: 0xE5A50AFF
+// How wide the frame's right and bottom edges are drawn in EDGE.
+EDGE_WIDTH :: 8
+
+// A window with no frame, so its client area is the whole window. It is not
+// activated and stays off the taskbar. Shown, so the compositor draws it.
+open_test_window :: proc(size: [2]i32, shown: bool) -> win32.HWND {
+	win32.SetThreadDpiAwarenessContext(win32.DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)
+	instance := win32.HINSTANCE(win32.GetModuleHandleW(nil))
+	class := win32.WNDCLASSEXW {
+		cbSize        = size_of(win32.WNDCLASSEXW),
+		lpfnWndProc   = win32.DefWindowProcW,
+		hInstance     = instance,
+		lpszClassName = win32.L("TrellisGpuTest"),
+	}
+	// A second test finds the class registered already.
+	win32.RegisterClassExW(&class)
+	style := win32.WS_POPUP | (win32.WS_VISIBLE if shown else 0)
+	exstyle := win32.WS_EX_NOACTIVATE | win32.WS_EX_TOOLWINDOW
+	return win32.CreateWindowExW(exstyle, win32.L("TrellisGpuTest"), win32.L("gpu_test"), style, 64, 64, size.x, size.y, nil, nil, instance, nil)
+}
+
+// The test frame: FILL with EDGE along the right and bottom edges, so a stretch
+// moves the edges and anything the compositor fills in shows as neither.
+edged_frame :: proc(list: ^draw.List, size: [2]i32) {
+	draw.list_reset(list, size, draw.hex(FILL))
+	w, h := f32(size.x), f32(size.y)
+	draw.push(list, draw.rect_instance({{w - EDGE_WIDTH, 0}, {w, h}}, draw.hex(EDGE)))
+	draw.push(list, draw.rect_instance({{0, h - EDGE_WIDTH}, {w, h}}, draw.hex(EDGE)))
+}
+
+// What the compositor shows of the window, as BGRA rows of `size`.
+print_window :: proc(hwnd: win32.HWND, size: [2]i32, allocator := context.temp_allocator) -> []u32 {
+	info := win32.BITMAPINFO {
+		bmiHeader = {
+			biSize = size_of(win32.BITMAPINFOHEADER),
+			biWidth = size.x,
+			biHeight = -size.y, // top-down
+			biPlanes = 1,
+			biBitCount = 32,
+			biCompression = win32.BI_RGB,
+		},
+	}
+	dc := win32.CreateCompatibleDC(nil)
+	defer win32.DeleteDC(dc)
+	bits: rawptr
+	bitmap := win32.CreateDIBSection(dc, &info, win32.DIB_RGB_COLORS, &bits, nil, 0)
+	if bitmap == nil {return nil}
+	defer win32.DeleteObject(win32.HGDIOBJ(bitmap))
+	previous := win32.SelectObject(dc, win32.HGDIOBJ(bitmap))
+	defer win32.SelectObject(dc, previous)
+	if !PrintWindow(hwnd, dc, PW_RENDERFULLCONTENT) {return nil}
+	pixels := make([]u32, int(size.x * size.y), allocator)
+	copy(pixels, ([^]u32)(bits)[:len(pixels)])
+	return pixels
+}
+
+// The pixel at (x, y) as 0xRRGGBB.
+rgb_at :: proc(pixels: []u32, size: [2]i32, x, y: i32) -> u32 {
+	return pixels[y * size.x + x] & 0xFFFFFF
+}
+
+near :: proc(rgb: u32, want: u32, tolerance: i32 = 8) -> bool {
+	for shift in ([3]u32{0, 8, 16}) {
+		a, b := i32((rgb >> shift) & 0xFF), i32((want >> 8 >> shift) & 0xFF)
+		if abs(a - b) > tolerance {return false}
+	}
+	return true
+}
+
+@(test)
+a_window_surface_is_composed :: proc(t: ^testing.T) {
+	size := [2]i32{96, 64}
+	hwnd := open_test_window(size, shown = false)
+	if !testing.expect(t, hwnd != nil, "the test window opened") {return}
+	defer win32.DestroyWindow(hwnd)
+	d, device_err := gpu.device_create({})
+	if !testing.expect_value(t, device_err, gpu.Error.None) {return}
+	defer gpu.device_destroy(d)
+	s, surface_err := gpu.surface_create(d, gpu.Hwnd_Target{rawptr(hwnd)}, size)
+	if !testing.expect_value(t, surface_err, gpu.Error.None) {return}
+	testing.expect_value(t, gpu.surface_presentation(d, s), gpu.Presentation.Composition)
+
+	list: draw.List
+	draw.list_init(&list, 4)
+	defer draw.list_destroy(&list)
+	edged_frame(&list, size)
+	testing.expect_value(t, gpu.render(d, s, &list), gpu.Status.Ok)
+	img, capture_err := gpu.capture(d, s)
+	if !testing.expect_value(t, capture_err, gpu.Error.None) {return}
+	defer delete(img.pixels)
+	testing.expect_value(t, [2]int{img.width, img.height}, [2]int{96, 64})
+	testing.expect_value(t, [4]u8{img.pixels[0], img.pixels[1], img.pixels[2], img.pixels[3]}, [4]u8{0x35, 0x74, 0xF0, 0xFF})
+}

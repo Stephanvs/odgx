@@ -57,9 +57,9 @@
 //                        (WRITE_DISCARD); one buffer per retained layer; a failed call turned
 //                        into an Error or a Status by the rules on those types; offscreen
 //                        render targets for capture
-//   dcomp_windows.odin   DirectComposition bindings (IDCompositionDevice, Target, Visual):
-//                        composition swap chains with stretch scaling and premultiplied alpha,
-//                        for resize without stale edges
+//   dcomp_windows.odin   DirectComposition bindings (IDCompositionDevice, Target, Visual), for
+//                        the composition swap chains of d3d11_windows.odin: premultiplied alpha,
+//                        and a stretch of the last frame during a resize, so no edge goes stale
 //   shaders/ui.hlsl      compiled offline into shaders/ui_vs.dxbc and ui_ps.dxbc and embedded
 //                        with #load: no compiler runs at startup
 //   metal_darwin.odin    MTLDevice and queue, CAMetalLayer drawables, shared-storage buffers
@@ -114,10 +114,21 @@ MAX_SURFACES :: 8
 Surface :: distinct u32 // 0 = invalid
 
 Surface_State :: struct {
-	alive:   bool,
-	target:  Target,
-	size_px: [2]i32,
-	backend: rawptr, // swap chain, CAMetalLayer, GL drawable
+	alive:        bool,
+	target:       Target,
+	size_px:      [2]i32,
+	presentation: Presentation,
+	backend:      rawptr, // swap chain, CAMetalLayer, GL drawable
+}
+
+// How a surface reaches the screen.
+Presentation :: enum u8 {
+	Offscreen, // a texture that only capture reads
+	Window, // a swap chain bound to the window: a resize shows what the compositor fills in until the next frame
+	// A swap chain that the compositor shows through a visual of its own
+	// (DirectComposition on Windows). After a resize the last frame is
+	// stretched to the new size until the next frame arrives.
+	Composition,
 }
 
 // The GPU side of one retained layer: a cache of the store's CPU copy.
@@ -232,6 +243,12 @@ surface_create :: proc(d: ^Device, target: Target, size_px: [2]i32) -> (Surface,
 		return Surface(i + 1), .None
 	}
 	return 0, .Surface_Failed
+}
+
+// How the surface reaches the screen. A window surface is .Composition where the
+// OS offers it and .Window where it does not, so a host can report the fallback.
+surface_presentation :: proc(d: ^Device, s: Surface) -> Presentation {
+	return surface_state(d, s).presentation
 }
 
 surface_destroy :: proc(d: ^Device, s: Surface) {

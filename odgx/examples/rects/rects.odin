@@ -153,6 +153,7 @@ run :: proc(options: Options) -> string {
 	startup_lap(&trace, .First_Frame)
 	if options.trace_startup {
 		print_startup(trace)
+		fmt.printfln("startup  presentation %v", gpu.surface_presentation(device, surface))
 		return ""
 	}
 	platform.window_show(&p, window, activate = options.capture == "")
