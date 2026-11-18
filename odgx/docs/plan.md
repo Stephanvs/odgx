@@ -224,7 +224,6 @@ Windows first. Each milestone ends in something a person or an agent can run and
   - M7: the first present took 206 to 237 ms in five runs of an optimized `hello` on the development machine, against 150 ms. Creating the hardware Direct3D 11 device took 177 to 193 ms of that.
   - M8: in two runs of an optimized `graph_view`, the first frame that merges the loader's batches took 7.47 and 7.58 ms of CPU, against 4 ms. Every other frame of those runs took at most 1.81 ms.
 - Checks that only a person can make, not made yet:
-  - M7: one run of the host and platform tests while the monitors are awake. Since pacing last changed, these tests have run only while every monitor slept, so they have checked only the rule for a display that sends no refresh. The rule for a display that refreshes was checked with a stand-in for its refresh wait.
   - M5: a Japanese input method shows its composition underlined and its candidate window at the caret; `@` types on a German layout while a `ctrl-alt-q` binding exists; `ctrl-z` undoes on a Russian layout. Tests reach the input-method code only through synthetic window messages.
   - M5 and M6: copy and paste through the system clipboard. No test reads or writes it. `tests/platform/clipboard` is a program a person runs to check it.
   - M6: resting the pointer on the maximize button shows the Windows 11 snap layouts. A test checks only that the button answers `HTMAXBUTTON`.
