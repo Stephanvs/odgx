@@ -42,9 +42,10 @@ Fixture :: struct {
 }
 
 // Opens one small window that is never shown and never activated, moves it to
-// TEST_DPI the way Windows does on a monitor change, and drains the events
-// that opening produced. False when that failed; the failure is reported.
-fixture_open :: proc(f: ^Fixture, t: ^testing.T, chrome := ui.Chrome.System, desc := platform.Desc{app_name = "platform_test"}) -> bool {
+// TEST_DPI the way Windows does on a monitor change unless `at_test_dpi` is
+// false, and drains the events that opening produced. False when that failed;
+// the failure is reported.
+fixture_open :: proc(f: ^Fixture, t: ^testing.T, chrome := ui.Chrome.System, desc := platform.Desc{app_name = "platform_test"}, at_test_dpi := true) -> bool {
 	sync.mutex_lock(&one_platform_at_a_time)
 	if err := platform.init(&f.p, desc); err != .None {
 		sync.mutex_unlock(&one_platform_at_a_time)
@@ -61,8 +62,10 @@ fixture_open :: proc(f: ^Fixture, t: ^testing.T, chrome := ui.Chrome.System, des
 	f.keys = hold_keys()
 	f.w = w
 	f.hwnd = win32.HWND(platform.surface_target(&f.p, w).(gpu.Hwnd_Target).hwnd)
-	suggested := window_rect_for_client(f.hwnd, TEST_SIZE_PX)
-	win32.SendMessageW(f.hwnd, win32.WM_DPICHANGED, win32.WPARAM(TEST_DPI | TEST_DPI << 16), win32.LPARAM(uintptr(&suggested)))
+	if at_test_dpi {
+		suggested := window_rect_for_client(f.hwnd, TEST_SIZE_PX)
+		win32.SendMessageW(f.hwnd, win32.WM_DPICHANGED, win32.WPARAM(TEST_DPI | TEST_DPI << 16), win32.LPARAM(uintptr(&suggested)))
+	}
 	drain(f)
 	return true
 }
