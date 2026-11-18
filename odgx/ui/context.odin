@@ -532,7 +532,8 @@ settle_check :: proc(cx: ^Context, build: Build_Proc, user: rawptr, build_alloca
 // The first box, in pre-order, that two builds of the same state describe
 // differently. A canvas box is described by its recording too: its items and
 // its transforms. A retained draw is its layer and its transform; the layer's
-// contents are not compared. A text run is compared by its address.
+// contents are not compared. A text run is compared by its glyphs, so a run
+// shaped again in each pass into the frame arena is the same run.
 @(private = "file")
 first_difference :: proc(a, b: []Box, a_canvases, b_canvases: []Canvas_Rec) -> (Unsettled, bool) {
 	for i in 1 ..< min(len(a), len(b)) {
@@ -544,7 +545,7 @@ first_difference :: proc(a, b: []Box, a_canvases, b_canvases: []Canvas_Rec) -> (
 			return {reason = .Content, id = y.id, loc = y.loc}, true
 		}
 		recorded, again := a_canvases[x.canvas], b_canvases[y.canvas]
-		if !slice.equal(recorded.items[:], again.items[:]) || !slice.equal(recorded.xforms[:], again.xforms[:]) {
+		if !same_items(recorded.items[:], again.items[:]) || !slice.equal(recorded.xforms[:], again.xforms[:]) {
 			return {reason = .Content, id = y.id, loc = y.loc}, true
 		}
 	}
@@ -553,6 +554,23 @@ first_difference :: proc(a, b: []Box, a_canvases, b_canvases: []Canvas_Rec) -> (
 		return {reason = .Structure, id = extra.id, loc = extra.loc}, true
 	}
 	return {}, false
+}
+
+@(private = "file")
+same_items :: proc(a, b: []Canvas_Item) -> bool {
+	if len(a) != len(b) {return false}
+	for x, i in a {
+		x_text, x_is := x.(Canvas_Text)
+		y_text, y_is := b[i].(Canvas_Text)
+		if !x_is || !y_is {
+			if x != b[i] {return false}
+			continue
+		}
+		if x_text.run != y_text.run && (x_text.run == nil || y_text.run == nil || !slice.equal(x_text.run.glyphs, y_text.run.glyphs)) {return false}
+		x_text.run, y_text.run = nil, nil
+		if x_text != y_text {return false}
+	}
+	return true
 }
 
 // Asks for another frame at the next vsync even if nothing else happens. For

@@ -66,6 +66,7 @@ a_canvas_whose_transform_moves_in_the_check_is_an_unsettled_finding :: proc(t: ^
 
 Reshaping_App :: struct {
 	shaper: text.Shaper,
+	warm:   bool, // from now on, the extra pass of the settle check shapes other text
 }
 
 // Shapes its text again in every pass, into the frame arena: the run only has
@@ -74,12 +75,13 @@ shapes_in_every_pass :: proc(cx: ^ui.Context, user: rawptr) {
 	s := (^Reshaping_App)(user)
 	if ui.canvas(cx, CANVAS_STYLE) {
 		run := new(text.Shaped_Run, cx.curr.allocator)
-		run^ = text.shape(&s.shaper, "same text", .Mono, cx.curr.allocator)
+		run^ = text.shape(&s.shaper, "other text" if s.warm && ui.settling(cx) else "same text", .Mono, cx.curr.allocator)
 		ui.draw_text_run(cx, run, {5, 25}, 14, WHITE)
 	}
 }
 
 // Two runs at different addresses with the same glyphs are the same text.
+// Runs with other glyphs are not.
 @(test)
 text_shaped_again_in_each_pass_with_the_same_glyphs_is_no_unsettled_finding :: proc(t: ^testing.T) {
 	d: Direct
@@ -91,6 +93,11 @@ text_shaped_again_in_each_pass_with_the_same_glyphs_is_no_unsettled_finding :: p
 		r := ui.frame(&d.cx, {time_ns = i64(frame) * 16_000_000, size = {200, 100}, scale = 1}, shapes_in_every_pass, &s)
 		testing.expectf(t, len(r.findings) == 0, "frame %d: %v", frame, r.findings)
 	}
+
+	s.warm = true
+	r := ui.frame(&d.cx, {time_ns = 48_000_000, size = {200, 100}, scale = 1}, shapes_in_every_pass, &s)
+	testing.expect_value(t, len(r.findings), 1)
+	if len(r.findings) == 1 {testing.expect_value(t, r.findings[0].(ui.Unsettled).reason, ui.Unsettled_Reason.Content)}
 }
 
 Steady_App :: struct {
