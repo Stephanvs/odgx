@@ -25,7 +25,10 @@
 //            Shadow    Levien's closed-form blurred rounded box
 //            Glyph     R8 coverage times tint alpha, with the DirectWrite-style
 //                      contrast and gamma curve (as in Windows Terminal and Zed)
-//            Glyph_Sdf smoothstep around the edge, width from fwidth: crisp at any scale
+//            Glyph_Sdf smoothstep around the edge, width from fwidth: crisp at any scale.
+//                      The field is 128 on the outline and changes by 128 every
+//                      param.x texels (text.SDF_RANGE_TEXELS); fwidth(uv) turns
+//                      that distance into target pixels, and the edge spans one pixel
 //            Image     RGBA sample times tint
 //            Line      capsule distance; discards outside clips[clip] (not axis-aligned)
 //   output   premultiplied alpha; blend ONE, INV_SRC_ALPHA; target B8G8R8A8_UNORM with no

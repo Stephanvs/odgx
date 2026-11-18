@@ -88,7 +88,6 @@ Target_Pixels :: struct {
 @(private = "file")
 draw_instance :: proc(target: Target_Pixels, list: ^draw.List, atlases: ^Reference_Atlases, inst: draw.Instance) {
 	shade := SHADERS[inst.kind]
-	if shade == nil {return}
 	v := vertex(list, inst)
 	x0, x1 := covered_pixels(v.quad.x, v.quad.z, target.width)
 	y0, y1 := covered_pixels(v.quad.y, v.quad.w, target.height)
@@ -107,7 +106,7 @@ Varyings :: struct {
 	bounds: [4]f32, // x0, y0, x1, y1. Line: the ends.
 	radii:  [4]f32, // top left, top right, bottom right, bottom left
 	border: [4]f32, // top, right, bottom, left widths
-	param:  f32, // Rect: edge softness. Shadow: sigma. Line: half width.
+	param:  f32, // Rect: edge softness. Shadow: sigma. Line: half width. Glyph_Sdf: texel range.
 	uv:     [4]f32, // u0, v0, u1, v1 at the corners of bounds
 	color:  [4]f32, // premultiplied fill or tint
 	color2: [4]f32, // premultiplied border color
@@ -117,13 +116,13 @@ Varyings :: struct {
 @(private = "file")
 Shader :: #type proc(v: ^Varyings, atlases: ^Reference_Atlases, p: [2]f32) -> [4]f32
 
-// What each kind draws. nil draws nothing, as the Direct3D backend's default case.
+// What each kind draws.
 @(private = "file", rodata)
 SHADERS := [draw.Kind]Shader {
 	.Rect      = shade_rect,
 	.Shadow    = shade_shadow,
 	.Glyph     = shade_glyph,
-	.Glyph_Sdf = nil,
+	.Glyph_Sdf = shade_glyph_sdf,
 	.Image     = shade_image,
 	.Line      = shade_line,
 }
@@ -167,7 +166,9 @@ vertex :: proc(list: ^draw.List, inst: draw.Instance) -> Varyings {
 		grow = 3 * sigma + 1
 	case .Line:
 		v.param = 0.5 * max(inst.param.x, 0)
-	case .Glyph, .Glyph_Sdf, .Image:
+	case .Glyph_Sdf:
+		v.param = inst.param.x
+	case .Glyph, .Image:
 	}
 
 	quad := v.bounds + {-grow, -grow, grow, grow}
@@ -317,6 +318,28 @@ shade_glyph :: proc(v: ^Varyings, atlases: ^Reference_Atlases, p: [2]f32) -> [4]
 	coverage := sample(&atlases[.Mono], v.page, uv_at(v, p)).r
 	tint := v.color.rgb / v.color.a if v.color.a > 0 else 0
 	return v.color * glyph_alpha(coverage, tint)
+}
+
+// The field is 128 / 255 on the outline and changes by 128 / 255 every
+// param texels, rising inward. The backend takes the texels one target pixel
+// spans from fwidth(uv); uv is linear across bounds, so that is the slope of
+// the mapping on each axis.
+@(private = "file")
+shade_glyph_sdf :: proc(v: ^Varyings, atlases: ^Reference_Atlases, p: [2]f32) -> [4]f32 {
+	atlas := &atlases[.Mono]
+	field := sample(atlas, v.page, uv_at(v, p)).r
+	texels := (field * 255 - 128) * v.param / 128
+	size := [2]f32{max(v.bounds.z - v.bounds.x, 1e-6), max(v.bounds.w - v.bounds.y, 1e-6)}
+	texels_per_px := [2]f32{abs(v.uv.z - v.uv.x) / size.x, abs(v.uv.w - v.uv.y) / size.y} * f32(atlas.page_size)
+	d := texels / max(0.5 * (texels_per_px.x + texels_per_px.y), 1e-6)
+	return v.color * smoothstep(-0.5, 0.5, d)
+}
+
+// HLSL smoothstep: Hermite interpolation of x between edge0 and edge1.
+@(private = "file")
+smoothstep :: proc(edge0, edge1, x: f32) -> f32 {
+	t := saturate((x - edge0) / (edge1 - edge0))
+	return t * t * (3 - 2 * t)
 }
 
 @(private = "file")

@@ -73,7 +73,7 @@ struct Varyings {
 	nointerpolation float4 bounds : TEXCOORD1; // x0, y0, x1, y1 in target pixels. Line: the ends.
 	nointerpolation float4 radii  : TEXCOORD2; // top left, top right, bottom right, bottom left
 	nointerpolation float4 border : TEXCOORD3; // top, right, bottom, left widths
-	nointerpolation float4 param  : TEXCOORD4; // Rect: edge softness. Shadow: sigma. Line: half width.
+	nointerpolation float4 param  : TEXCOORD4; // Rect: edge softness. Shadow: sigma. Line: half width. Glyph_Sdf: texel range.
 	nointerpolation uint2  kind_page : TEXCOORD5;
 	nointerpolation float4 clip   : TEXCOORD6; // Line: the clip, tested per pixel
 };
@@ -110,6 +110,8 @@ Varyings vs_main(uint vertex_id : SV_VertexID, uint instance_id : SV_InstanceID)
 		                        (sides & FLAG_BORDER_BOTTOM) != 0, (sides & FLAG_BORDER_LEFT) != 0);
 		param.x = max(inst.param.y, 0) + 1;
 		grow = param.x;
+	} else if (kind == KIND_GLYPH_SDF) {
+		param.x = inst.param.x;
 	} else if (kind == KIND_SHADOW) {
 		float sigma  = max(inst.param.x * xf.scale, 0);
 		float spread = inst.param.y * xf.scale;
@@ -238,6 +240,19 @@ float4 shade_glyph(Varyings v) {
 	return v.color * glyph_alpha(coverage, tint);
 }
 
+// The field is 128 / 255 on the outline and changes by 128 / 255 every
+// param.x texels, rising inward. fwidth(uv) gives the texels one target pixel
+// spans, so the edge is one target pixel wide at every scale.
+float4 shade_glyph_sdf(Varyings v) {
+	float field = mono_atlas.Sample(atlas_sampler, float3(v.uv, v.kind_page.y));
+	float texels = (field * 255 - 128) * v.param.x / 128;
+	float page_width, page_height, pages;
+	mono_atlas.GetDimensions(page_width, page_height, pages);
+	float2 texels_per_px = fwidth(v.uv) * float2(page_width, page_height);
+	float d = texels / max(0.5 * (texels_per_px.x + texels_per_px.y), 1e-6);
+	return v.color * smoothstep(-0.5, 0.5, d);
+}
+
 float4 shade_image(Varyings v) {
 	return color_atlas.Sample(atlas_sampler, float3(v.uv, v.kind_page.y)) * v.color;
 }
@@ -262,8 +277,9 @@ float4 ps_main(Varyings v) : SV_Target {
 	case KIND_RECT:   return shade_rect(v);
 	case KIND_SHADOW: return shade_shadow(v);
 	case KIND_GLYPH:  return shade_glyph(v);
+	case KIND_GLYPH_SDF: return shade_glyph_sdf(v);
 	case KIND_IMAGE:  return shade_image(v);
 	case KIND_LINE:   return shade_line(v);
-	default:          return 0; // Glyph_Sdf arrives in the next commit
+	default:          return 0;
 	}
 }
