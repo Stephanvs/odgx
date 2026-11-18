@@ -51,6 +51,28 @@ a_hover_fades_in_over_real_time_and_stops_asking_for_frames_when_it_ends :: proc
 }
 
 @(test)
+a_key_press_hides_hover_looks_until_the_pointer_moves_somewhere_else :: proc(t: ^testing.T) {
+	f: Instant
+	instant_init(&f, {200, 100})
+	defer uitest.destroy(&f.h)
+	s := Fade_App{shown = true}
+	uitest.run(&f.h, &s, fade_build)
+	uitest.pointer_move(&f.h, {10, 10})
+	r := uitest.run(&f.h, &s, fade_build)
+	testing.expect_value(t, fill_of(r), draw.Color{0x36, 0x3c, 0x46, 0xff})
+
+	uitest.send(&f.h, ui.Key_Event{key = .A, down = true})
+	r = uitest.run(&f.h, &s, fade_build)
+	testing.expect_value(t, fill_of(r), draw.Color{0x2e, 0x34, 0x3e, 0xff})
+	uitest.pointer_move(&f.h, {10, 10}) // a move to where the pointer already is
+	r = uitest.run(&f.h, &s, fade_build)
+	testing.expect_value(t, fill_of(r), draw.Color{0x2e, 0x34, 0x3e, 0xff})
+	uitest.pointer_move(&f.h, {11, 10})
+	r = uitest.run(&f.h, &s, fade_build)
+	testing.expect_value(t, fill_of(r), draw.Color{0x36, 0x3c, 0x46, 0xff})
+}
+
+@(test)
 a_box_that_appears_under_the_pointer_starts_with_its_hover_look :: proc(t: ^testing.T) {
 	h: uitest.Harness
 	uitest.init(&h, {size = {200, 100}})
