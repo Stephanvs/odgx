@@ -26,8 +26,13 @@ EMBEDDED_FACES := [?]Embedded_Face {
 FALLBACK_FONTS :: bit_set[Font]{.Ui, .Ui_Semibold, .Mono}
 
 // Loads the embedded fonts and, unless system_fallbacks is false, memory-maps
-// the OS fallback faces (CJK, symbols, emoji outlines) up front. Mapping costs
-// no reads; pages load when a glyph is first shaped. Afterwards the set never
+// the OS fallback faces (CJK, symbols, emoji outlines) up front. Mapping copies
+// nothing, but face_parse reads a little of every face to validate it:
+// stb_truetype's InitFont walks the table directory and reads maxp, head, and
+// the cmap's encoding records (and a CFF face's header and indexes), and the
+// metrics come from hhea. The pages that hold those load now. The rest of a
+// face loads on use: shaper_create reads its shaping tables, and a glyph's
+// outline loads when it is first rasterized. Afterwards the set never
 // changes, which is what makes sharing it across threads safe without a lock.
 // Fails only when an embedded font is corrupt. Without system fallbacks the
 // result is the same on every machine, which is what headless tests need.
