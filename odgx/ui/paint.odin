@@ -1,5 +1,9 @@
 package ui
 
+import "core:math"
+import "trellis:draw"
+import "trellis:text"
+
 // Animation and paint run once per frame, after the final build pass.
 
 // Steps every registered box's fades toward their targets with real elapsed
@@ -96,5 +100,180 @@ Keycap_Decoration :: struct {} // draws the label as key caps (ui.keybinding)
 // The hash that decides `present` covers everything emitted here.
 @(private)
 paint :: proc(cx: ^Context) {
-	unimplemented()
+	f := cx.curr
+	scale := cx.input.scale
+	size_px := [2]i32{i32(math.round(cx.input.size.x * scale)), i32(math.round(cx.input.size.y * scale))}
+	draw.list_reset(&f.draw, size_px, cx.desc.theme.colors.background)
+	for i in paint_order(f) {
+		if !paint_box(cx, f, &f.boxes[i]) {
+			limit_hit(cx, .Instances)
+			return
+		}
+	}
+}
+
+// False when the list is full: the frame then shows what fit.
+@(private = "file")
+paint_box :: proc(cx: ^Context, f: ^Frame, b: ^Box) -> bool {
+	scale := cx.input.scale
+	th := cx.desc.theme
+	clip_px := snap(draw.rect_to_target(b.clip, scale))
+	if clip_px.min.x >= clip_px.max.x || clip_px.min.y >= clip_px.max.y {return true}
+	clip := draw.push_clip(&f.draw, clip_px)
+	rect := snap(draw.rect_to_target(b.rect, scale))
+	radius := b.style.radius * scale
+
+	shadows: []Shadow
+	switch b.style.elevation {
+	case .Flat:
+	case .Raised:
+		shadows = th.metrics.raised_shadows[:]
+	case .Modal:
+		shadows = th.metrics.modal_shadows[:]
+	}
+	for shadow in shadows {
+		r := snap(draw.rect_to_target(draw.rect_offset(b.rect, shadow.offset), scale))
+		inst := draw.shadow_instance(r, radius, shadow.blur * scale, shadow.spread * scale, shadow.color)
+		inst.clip = clip
+		draw.push(&f.draw, inst) or_return
+	}
+
+	bg, border, text_color := b.style.bg, b.style.border, b.style.text_color
+	if b.style.border_w > 0 && border == {} {border = th.colors.border}
+	if slot := b.slot; slot != nil {
+		bg = mix(bg, b.style.hover.bg, slot.hot_t)
+		bg = mix(bg, b.style.active.bg, slot.active_t)
+		border = mix(border, b.style.hover.border, slot.hot_t)
+		border = mix(border, b.style.focused.border, slot.focus_t)
+		text_color = mix(text_color, b.style.hover.text_color, slot.hot_t)
+	}
+	border_px := max(1, math.floor(b.style.border_w * scale)) if b.style.border_w > 0 else 0
+	if bg.a > 0 || (border_px > 0 && border.a > 0) {
+		inst := draw.rect_instance(rect, bg, radius, border, border_px)
+		for side in b.style.sides {inst.flags += {SIDE_FLAGS[side]}}
+		inst.clip = clip
+		draw.push(&f.draw, inst) or_return
+	}
+
+	#partial switch b.role {
+	case .Label:
+		if text_color == {} {text_color = th.colors.text}
+		return paint_label(cx, f, b, clip_px, text_color)
+	case .Icon:
+		if text_color == {} {text_color = th.colors.icon}
+		return paint_icon(cx, f, b, clip, text_color)
+	}
+	return true
+}
+
+@(private = "file", rodata)
+SIDE_FLAGS := [Side]draw.Instance_Flag {
+	.Top    = .Border_Top,
+	.Right  = .Border_Right,
+	.Bottom = .Border_Bottom,
+	.Left   = .Border_Left,
+}
+
+// Single-line text truncates with an ellipsis when it is wider than the box;
+// wrapped text draws one line per Frame.lines entry. Text is clipped to its own
+// box only when it overflows it, so neighbors keep sharing one clip.
+@(private = "file")
+paint_label :: proc(cx: ^Context, f: ^Frame, b: ^Box, clip_px: draw.Rect, color: Color) -> bool {
+	run := b.run
+	if run == nil || len(run.glyphs) == 0 {return true}
+	ts := cx.desc.text_system
+	scale := cx.input.scale
+	size := text_px(cx, b)
+	px := size * scale
+	line_height := text.line_metrics(ts, b.style.font, size).line_height
+	ascent := text.line_metrics(ts, b.style.font, px).ascent
+	pad := b.style.pad
+	inner := draw.rect_size(b.rect) - {pad_sum(&b.style, 0), pad_sum(&b.style, 1)}
+	origin := cast([2]f32)b.rect.min + {pad[3], pad[0]}
+
+	lines := f.lines[b.lines[0]:b.lines[1]]
+	single := text.Line{end_glyph = len(run.glyphs), width = run.width_em * size}
+	if len(lines) == 0 {lines = ([^]text.Line)(&single)[:1]}
+	text_height := f32(len(lines)) * line_height
+	if text_height < inner.y {origin.y += (inner.y - text_height) / 2}
+
+	widest: f32
+	for line in lines {widest = max(widest, line.width)}
+	truncate := !b.style.wrap && widest > inner.x + 0.01
+	clip := draw.push_clip(&f.draw, clip_px)
+	if (b.style.wrap && widest > inner.x + 0.01) || text_height > inner.y + 0.01 {
+		clip = draw.push_clip(&f.draw, draw.rect_intersect(clip_px, snap(draw.rect_to_target(b.rect, scale))))
+	}
+
+	for line, k in lines {
+		baseline := math.round((origin.y + f32(k) * line_height) * scale + ascent)
+		glyphs := run.glyphs[line.first_glyph:line.end_glyph]
+		pen := origin.x * scale - glyphs[0].x_em * px
+		end := len(glyphs)
+		ellipsis: ^text.Shaped_Run
+		if truncate {
+			ellipsis = text.shape_cached(ts, "…", b.style.font)
+			room := inner.x - (ellipsis.width_em * size if ellipsis != nil else 0)
+			for end > 0 && (glyphs[end - 1].x_em + glyphs[end - 1].advance_em) * size > room {end -= 1}
+		}
+		for g in glyphs[:end] {glyph_instance(cx, f, g, pen, baseline, px, color, clip) or_return}
+		if ellipsis != nil {
+			at := pen + (glyphs[end - 1].x_em + glyphs[end - 1].advance_em) * px if end > 0 else pen
+			for g in ellipsis.glyphs {glyph_instance(cx, f, g, at, baseline, px, color, clip) or_return}
+		}
+	}
+	return true
+}
+
+// The icon's advance and its face's line box are centered in the box, so an
+// icon sits where its designer drew it inside the em square.
+@(private = "file")
+paint_icon :: proc(cx: ^Context, f: ^Frame, b: ^Box, clip: draw.Clip_Index, color: Color) -> bool {
+	ts := cx.desc.text_system
+	run := text.shape_cached(ts, b.label, .Icons)
+	if run == nil || len(run.glyphs) == 0 {return true}
+	scale := cx.input.scale
+	px := text_px(cx, b) * scale
+	metrics := text.line_metrics(ts, .Icons, px)
+	center := draw.to_target((b.rect.min + b.rect.max) / 2, scale)
+	g := run.glyphs[0]
+	pen := center.x - g.advance_em * px / 2 - g.x_em * px
+	baseline := math.round(center.y + (metrics.ascent - metrics.descent) / 2)
+	return glyph_instance(cx, f, g, pen, baseline, px, color, clip)
+}
+
+// One coverage glyph at physical size `px`, its pen at `pen` (target px, the
+// start of the run). A glyph that is not ready is no failure: Deferred asks for
+// another frame, and Empty and Failed draw nothing.
+@(private = "file")
+glyph_instance :: proc(cx: ^Context, f: ^Frame, g: text.Glyph, pen, baseline, px: f32, color: Color, clip: draw.Clip_Index) -> bool {
+	if .Line_Break in g.flags {return true}
+	key, x := text.glyph_key_for(g, px, pen + g.x_em * px, .Coverage)
+	slot, status := text.glyph(cx.desc.text_system, key)
+	switch status {
+	case .Ready:
+	case .Deferred:
+		f.deferred_glyphs = true
+		return true
+	case .Empty, .Failed:
+		return true
+	}
+	at := [2]f32{x + slot.offset.x, baseline + math.round(g.y_em * px) + slot.offset.y}
+	inst := draw.sprite_instance({at, at + slot.size}, slot.uv, slot.page, color, .Glyph)
+	inst.clip = clip
+	return draw.push(&f.draw, inst)
+}
+
+// Rounds every edge to a whole target pixel. Edges, not sizes: two boxes that
+// share an edge in logical px still share it on screen.
+@(private = "file")
+snap :: proc(r: draw.Rect) -> draw.Rect {
+	return {{math.round(r.min.x), math.round(r.min.y)}, {math.round(r.max.x), math.round(r.max.y)}}
+}
+
+@(private = "file")
+mix :: proc(base: Color, toward: Maybe(Color), t: f32) -> Color {
+	target, ok := toward.?
+	if !ok || t <= 0 {return base}
+	return draw.color_lerp(base, target, t)
 }
