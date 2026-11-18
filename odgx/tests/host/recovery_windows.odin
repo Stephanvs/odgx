@@ -11,6 +11,7 @@ import "core:log"
 import "core:os"
 import "core:slice"
 import "core:sync"
+import win32 "core:sys/windows"
 import "core:testing"
 import "core:time"
 import "trellis:draw"
@@ -42,24 +43,31 @@ Loss_App :: struct {
 }
 
 // A label, so the window's frames need the glyph atlas. Asks for frames until
-// LOSS_FRAME, whose own gpu calls then find the device lost.
+// LOSS_FRAME, whose own gpu calls then find the device lost. The frame after it,
+// the redraw, asks the OS to close the window, so `run` returns once the
+// recovery is done, however long it took.
 build_loss :: proc(cx: ^ui.Context, app: ^Loss_App) {
 	ui.label(cx, "Recovered")
 	if ui.settling(cx) {return}
 	app.frames += 1
 	if app.frames < LOSS_FRAME {ui.request_frame(cx)}
+	if app.frames == LOSS_FRAME + 1 {post_close(win32.L(LOSS_TITLE))}
 	if app.frames != LOSS_FRAME {return}
 	force_device_loss(app.losses)
 	if app.open_child {ui.open_window(cx, {title = LOSS_CHILD_TITLE, size = {200, 100}}, app, build_loss_child)}
 }
 
+// Closes itself in its second frame, the one for its window events.
 build_loss_child :: proc(cx: ^ui.Context, app: ^Loss_App) {
-	if !ui.settling(cx) {app.child_frames += 1}
+	if !ui.settling(cx) {
+		app.child_frames += 1
+		if app.child_frames == 2 {post_close(win32.L(LOSS_CHILD_TITLE))}
+	}
 	ui.label(cx, "child")
 }
 
-// Opens the first window and runs the host until the script quits, or until
-// the host gives up.
+// Opens the first window and runs the host until its windows close, or until
+// the host gives up. Each test's script quits only as a safety net.
 run_loss :: proc(t: ^testing.T, app: ^Loss_App, store: ^draw.Retained_Store = nil) -> (h: ^host.Host, run_err: host.Error, ok: bool) {
 	h = new(host.Host)
 	init_err := host.init(h, {app_name = "host test", store = store})
@@ -87,7 +95,7 @@ a_window_that_a_lost_frame_asked_for_still_opens :: proc(t: ^testing.T) {
 	if !loss_simulated() {return}
 	sync.mutex_lock(&window_tests)
 	defer sync.mutex_unlock(&window_tests)
-	if !script_env(t, "loss-open", "wait 600\nquit\n") {return}
+	if !script_env(t, "loss-open", "wait 10000\nquit\n") {return}
 	defer script_env_clear()
 
 	app := Loss_App {
@@ -110,7 +118,7 @@ a_lost_frame_is_redrawn_by_the_next_frame_as_it_was_before :: proc(t: ^testing.T
 	if !loss_simulated() {return}
 	sync.mutex_lock(&window_tests)
 	defer sync.mutex_unlock(&window_tests)
-	if !script_env(t, "loss-redraw", "wait 600\nquit\n") {return}
+	if !script_env(t, "loss-redraw", "wait 10000\nquit\n") {return}
 	defer script_env_clear()
 	captures := "build/host-test/loss-redraw"
 	frame_png :: proc(dir: string, frame: int) -> string {return fmt.tprintf("%s/1-%05d.png", dir, frame)}
@@ -191,7 +199,7 @@ three_losses_in_a_row_recover_at_the_last_attempt :: proc(t: ^testing.T) {
 	if !loss_simulated() {return}
 	sync.mutex_lock(&window_tests)
 	defer sync.mutex_unlock(&window_tests)
-	if !script_env(t, "loss-three", "wait 3000\nquit\n") {return}
+	if !script_env(t, "loss-three", "wait 10000\nquit\n") {return}
 	defer script_env_clear()
 
 	app := Loss_App {
