@@ -372,13 +372,22 @@ label_x :: proc(cx: ^Context, b: ^Box, at: int) -> f32 {
 	return x * cx.input.scale
 }
 
+// The span between the carets of bytes `from` and `to` of a label's single
+// line, in target px, left to right. In a right-to-left line the earlier byte
+// is the one further right.
+@(private = "file")
+label_span :: proc(cx: ^Context, b: ^Box, from, to: int) -> (left, right: f32) {
+	x0, x1 := label_x(cx, b, from), label_x(cx, b, to)
+	return min(x0, x1), max(x0, x1)
+}
+
 // A text field's selection, behind its text, over the label's full height.
 @(private = "file")
 paint_selection :: proc(cx: ^Context, f: ^Frame, b: ^Box, edit: Edit_Decoration, clip_px: draw.Rect) -> Maybe(Limit) {
-	lo, hi := min(edit.caret, edit.anchor), max(edit.caret, edit.anchor)
-	if lo == hi {return nil}
+	if edit.caret == edit.anchor {return nil}
 	scale := cx.input.scale
-	inst := draw.rect_instance(snap({{label_x(cx, b, lo), b.rect.min.y * scale}, {label_x(cx, b, hi), b.rect.max.y * scale}}), cx.desc.theme.colors.text_selection_background)
+	left, right := label_span(cx, b, edit.caret, edit.anchor)
+	inst := draw.rect_instance(snap({{left, b.rect.min.y * scale}, {right, b.rect.max.y * scale}}), cx.desc.theme.colors.text_selection_background)
 	return emit(f, inst, clip_px)
 }
 
@@ -391,7 +400,8 @@ paint_caret :: proc(cx: ^Context, f: ^Frame, b: ^Box, edit: Edit_Decoration, cli
 		thickness := max(1, math.round(scale))
 		ascent := text.line_metrics(cx.desc.text_system, b.style.font, text_px(cx, b) * scale).ascent
 		y := math.round(b.rect.min.y * scale + ascent) + thickness
-		emit(f, draw.rect_instance(snap({{label_x(cx, b, edit.compose[0]), y}, {label_x(cx, b, edit.compose[1]), y + thickness}}), color), clip_px) or_return
+		left, right := label_span(cx, b, edit.compose[0], edit.compose[1])
+		emit(f, draw.rect_instance(snap({{left, y}, {right, y + thickness}}), color), clip_px) or_return
 	}
 	if edit.caret_visible {
 		x := math.round(label_x(cx, b, edit.caret))
