@@ -6,6 +6,7 @@
 // it sends, so a window that is left alone runs two frames.
 package host_test
 
+import "core:log"
 import "core:sync"
 import win32 "core:sys/windows"
 import "core:testing"
@@ -29,6 +30,7 @@ Windows_App :: struct {
 	hovered:        bool, // the first window's button was under the pointer in some frame
 	reopen:         bool,
 	close_first_at: int, // the first window asks the OS to close it in this frame; 0 = never
+	period_ns:      i64, // the refresh period of the first window's display, read in its first frame
 }
 
 count_frame :: proc(cx: ^ui.Context, app: ^Windows_App, window: int) {
@@ -39,6 +41,7 @@ count_frame :: proc(cx: ^ui.Context, app: ^Windows_App, window: int) {
 
 build_first :: proc(cx: ^ui.Context, app: ^Windows_App) {
 	count_frame(cx, app, 0)
+	if app.period_ns == 0 {app.period_ns = display_period_ns(win32.L(FIRST_TITLE))}
 	if !app.opened[1] {
 		app.opened[1] = true
 		ui.open_window(cx, {title = SECOND_TITLE, size = {200, 100}}, app, build_second)
@@ -63,29 +66,41 @@ build_third :: proc(cx: ^ui.Context, app: ^Windows_App) {
 	ui.label(cx, "third")
 }
 
-// A thread that sleeps, reads every window's frame count, and then rings one
-// window's waker, once per step.
+// A thread that waits for a state of the windows' frame counts, then rings one
+// window's waker, once per step, and at the end asks every window to close, so
+// `run` returns. It polls the counts, so nothing it sees depends on how long a
+// sleep takes.
 Probe_Step :: struct {
-	sleep_ms: int,
-	ring:     int, // the window whose waker rings after the counts are read; -1 = none
+	until: [3]int, // waits until each window has run at least this many frames
+	ring:  int, // the window whose waker rings once they have; -1 = none
 }
 
 Probe :: struct {
-	app:   ^Windows_App,
-	steps: []Probe_Step,
-	seen:  [4][3]int, // the frame counts each step read
+	app:     ^Windows_App,
+	steps:   []Probe_Step,
+	seen:    [4][3]int, // the frame counts when each step's state was reached
+	reached: int, // the steps whose state came within PROBE_TIMEOUT
 }
 
+PROBE_TIMEOUT :: 5 * time.Second
+
 run_probe :: proc(p: ^Probe) {
-	for step, i in p.steps {
-		time.sleep(time.Duration(step.sleep_ms) * time.Millisecond)
-		for &count, window in p.seen[i] {count = sync.atomic_load(&p.app.frames[window])}
+	start := time.tick_now()
+	steps: for step, i in p.steps {
+		for {
+			for &count, window in p.seen[i] {count = sync.atomic_load(&p.app.frames[window])}
+			if p.seen[i][0] >= step.until[0] && p.seen[i][1] >= step.until[1] && p.seen[i][2] >= step.until[2] {break}
+			if time.tick_since(start) > PROBE_TIMEOUT {break steps}
+			time.sleep(time.Millisecond)
+		}
+		p.reached += 1
 		if step.ring >= 0 {ui.wake(p.app.wakers[step.ring])}
 	}
+	for title in ([3]win32.wstring{win32.L(FIRST_TITLE), win32.L(SECOND_TITLE), win32.L(THIRD_TITLE)}) {post_close(title)}
 }
 
 // Opens the first window, which opens the second, runs the host with the
-// probe on its own thread, and returns what the probe saw.
+// probe on its own thread when there are steps, and returns what the probe saw.
 run_windows :: proc(t: ^testing.T, h: ^host.Host, app: ^Windows_App, steps: []Probe_Step, close_second := false) -> (probe: Probe, ok: bool) {
 	app.h = h
 	_, open_err := host.open_window(h, {title = FIRST_TITLE, size = {240, 120}}, app, build_first)
@@ -97,16 +112,23 @@ run_windows :: proc(t: ^testing.T, h: ^host.Host, app: ^Windows_App, steps: []Pr
 		app   = app,
 		steps = steps,
 	}
-	worker := thread.create_and_start_with_poly_data(&probe, run_probe)
+	worker: ^thread.Thread
+	if len(steps) > 0 {worker = thread.create_and_start_with_poly_data(&probe, run_probe)}
 	run_err := host.run(h)
-	thread.join(worker)
-	thread.destroy(worker)
+	if worker != nil {
+		thread.join(worker)
+		thread.destroy(worker)
+	}
+	testing.expectf(t, probe.reached == len(steps), "the probe reached %d of its %d states within %v: %v", probe.reached, len(steps), PROBE_TIMEOUT, probe.seen)
 	return probe, testing.expectf(t, run_err == nil, "host.run: %v", run_err)
 }
 
 // The pointer moves onto the first window's button at 100 ms, and its hover
-// fade runs frames of the first window only, for about 450 ms. By 1000 ms the
-// fade has ended, and neither window runs a frame from then on.
+// fade runs frames of the first window only. The fade ends: over the script's
+// 1500 ms the first window runs its first two frames, one for the move, and at
+// most one per refresh for FADE_LIMIT_NS, where a fade that never ended would
+// run one per refresh to the end. The second window runs its first two frames
+// and no more.
 @(test)
 a_window_opened_by_a_frame_runs_its_own_frames_and_its_own_fade :: proc(t: ^testing.T) {
 	sync.mutex_lock(&window_tests)
@@ -119,24 +141,29 @@ a_window_opened_by_a_frame_runs_its_own_frames_and_its_own_fade :: proc(t: ^test
 	if !testing.expectf(t, init_err == nil, "host.init: %v", init_err) {return}
 	defer host.destroy(&h)
 	app: Windows_App
-	probe, ok := run_windows(t, &h, &app, {{1000, -1}, {300, -1}})
-	if !ok {return}
+	_, ok := run_windows(t, &h, &app, nil)
+	if !ok || !testing.expect(t, app.period_ns > 0, "the display's refresh period is known") {return}
 
 	testing.expect(t, app.hovered, "the move reached the first window's button")
-	// How many frames a fade takes depends on the clock, so only its start is
-	// counted: without it the first window would stop at 3 frames.
-	testing.expectf(t, probe.seen[0][0] > 3, "the first window ran its fade: %d frames, 3 without a fade", probe.seen[0][0])
-	testing.expect_value(t, probe.seen[0][1], 2)
-	testing.expect_value(t, probe.seen[1], probe.seen[0])
+	most := 4 + int(FADE_LIMIT_NS / app.period_ns)
+	log.infof("the first window ran %d frames, at most %d allowed; the second %d", app.frames[0], most, app.frames[1])
+	testing.expectf(t, app.frames[0] > 3 && app.frames[0] <= most, "the first window ran %d frames: more than 3 with a fade, and at most %d with one that ends", app.frames[0], most)
+	testing.expect_value(t, app.frames[1], 2)
 }
 
-// The second window's waker rings at 250 ms and the first's at 450 ms. Each
-// ring runs one frame of its own window and none of the other.
+// The hover fade ends well within this. Its frames are counted from the move.
+FADE_LIMIT_NS :: 1_000_000_000
+
+// Once both windows have run their first two frames, the second window's waker
+// rings, and once the second has run a frame for it, the first's rings. Rings
+// can merge with other frames of their window, so each ring waits for a state
+// in which nothing else is due; then it runs exactly one frame of its own
+// window and none of the other, whatever the timing.
 @(test)
 a_ring_from_another_thread_runs_a_frame_of_its_window_only :: proc(t: ^testing.T) {
 	sync.mutex_lock(&window_tests)
 	defer sync.mutex_unlock(&window_tests)
-	if !script_env(t, "rings", "wait 900\nquit\n") {return}
+	if !script_env(t, "rings", "wait 10000\nquit\n") {return}
 	defer script_env_clear()
 
 	h: host.Host
@@ -144,22 +171,22 @@ a_ring_from_another_thread_runs_a_frame_of_its_window_only :: proc(t: ^testing.T
 	if !testing.expectf(t, init_err == nil, "host.init: %v", init_err) {return}
 	defer host.destroy(&h)
 	app: Windows_App
-	probe, ok := run_windows(t, &h, &app, {{250, 1}, {200, 0}, {200, -1}})
+	probe, ok := run_windows(t, &h, &app, {{{2, 2, 0}, 1}, {{2, 3, 0}, 0}, {{3, 3, 0}, -1}})
 	if !ok {return}
 
-	testing.expect_value(t, probe.seen[0], [3]int{2, 2, 0})
 	testing.expect_value(t, probe.seen[1], [3]int{2, 3, 0})
-	testing.expect_value(t, probe.seen[2], [3]int{3, 3, 0})
+	testing.expect_value(t, app.frames, [3]int{3, 3, 0})
 }
 
 // The second window closes, and the first opens a third, which takes the
-// second's slot. A ring of the second window's waker cannot be told apart from
-// one of the third's: it runs one frame of the third, and none of the first.
+// second's slot. Once the third has run its first two frames, the second
+// window's waker rings. That ring cannot be told apart from one of the
+// third's: it runs one frame of the third, and none of the first.
 @(test)
 a_ring_after_its_window_closed_and_the_slot_was_reused_runs_a_frame_of_the_newer_window :: proc(t: ^testing.T) {
 	sync.mutex_lock(&window_tests)
 	defer sync.mutex_unlock(&window_tests)
-	if !script_env(t, "reused-slot", "wait 600\nquit\n") {return}
+	if !script_env(t, "reused-slot", "wait 10000\nquit\n") {return}
 	defer script_env_clear()
 
 	h: host.Host
@@ -169,11 +196,11 @@ a_ring_after_its_window_closed_and_the_slot_was_reused_runs_a_frame_of_the_newer
 	app := Windows_App {
 		reopen = true,
 	}
-	probe, ok := run_windows(t, &h, &app, {{250, 1}, {200, -1}}, close_second = true)
+	probe, ok := run_windows(t, &h, &app, {{{2, 1, 2}, 1}, {{2, 1, 3}, -1}}, close_second = true)
 	if !ok {return}
 
-	testing.expect_value(t, probe.seen[0], [3]int{2, 1, 2})
 	testing.expect_value(t, probe.seen[1], [3]int{2, 1, 3})
+	testing.expect_value(t, app.frames, [3]int{2, 1, 3})
 }
 
 // The second window closes before the loop starts. The first keeps running: it
