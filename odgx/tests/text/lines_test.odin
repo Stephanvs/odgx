@@ -162,3 +162,90 @@ hit_testing_returns_the_nearest_cluster_boundary :: proc(t: ^testing.T) {
 		testing.expectf(t, text.hit_byte(&run, 10, c.x) == c.byte_index, "x %v: got %v, expected %v", c.x, text.hit_byte(&run, 10, c.x), c.byte_index)
 	}
 }
+
+@(test)
+a_trailing_combining_mark_keeps_the_width_of_its_base :: proc(t: ^testing.T) {
+	fs: text.Font_Set
+	load_embedded(t, &fs)
+	defer text.font_set_destroy(&fs)
+	shaper := text.shaper_create(&fs)
+	defer text.shaper_destroy(&shaper)
+	lines: [dynamic]text.Line
+	defer delete(lines)
+
+	// x is 5.07 px at 10 px; the acute accent after it draws over it and takes
+	// no room. "ab " is 11.14 px without its hanging space, 13.5 px with it.
+	accented := text.shape(&shaper, "x́", .Ui)
+	defer text.shaped_run_destroy(&accented)
+	expect_near(t, text.measure(&accented, 10).x, 5.07)
+	text.wrap(&accented, 10, 1000, &lines)
+	expect_lines(t, lines[:], {{0, 2, 0, 3, 5.07}})
+
+	clear(&lines)
+	phrase := text.shape(&shaper, "ab x́", .Ui)
+	defer text.shaped_run_destroy(&phrase)
+	text.wrap(&phrase, 10, 17, &lines)
+	expect_lines(t, lines[:], {{0, 3, 0, 3, 11.14}, {3, 5, 3, 6, 5.07}})
+}
+
+// What kb_text_shape returns for Hebrew in the Ui stack with the Windows
+// fallbacks loaded, where segoeui.ttf is face 3: each paragraph is one right to
+// left run, its glyphs in visual order, so their clusters fall. The newline
+// leads its paragraph's run.
+HEBREW_FACE :: text.Face_Index(3)
+
+@(rodata)
+alef_bet_gimel_glyphs := [?]text.Glyph {
+	{id = 2922, face = HEBREW_FACE, cluster = 4, x_em = 0, advance_em = 0.438},
+	{id = 2921, face = HEBREW_FACE, cluster = 2, x_em = 0.438, advance_em = 0.571},
+	{id = 2920, face = HEBREW_FACE, cluster = 0, x_em = 1.009, advance_em = 0.637},
+}
+
+@(rodata)
+two_hebrew_lines_glyphs := [?]text.Glyph {
+	{id = 0, face = HEBREW_FACE, flags = {.Whitespace, .Line_Break}, cluster = 6, x_em = 0, advance_em = 0},
+	{id = 2922, face = HEBREW_FACE, cluster = 4, x_em = 0, advance_em = 0.438},
+	{id = 2921, face = HEBREW_FACE, cluster = 2, x_em = 0.438, advance_em = 0.571},
+	{id = 2920, face = HEBREW_FACE, cluster = 0, x_em = 1.009, advance_em = 0.637},
+	{id = 2925, face = HEBREW_FACE, cluster = 11, x_em = 1.646, advance_em = 0.268},
+	{id = 2924, face = HEBREW_FACE, cluster = 9, x_em = 1.914, advance_em = 0.678},
+	{id = 2923, face = HEBREW_FACE, cluster = 7, x_em = 2.567, advance_em = 0.457},
+}
+
+@(test)
+a_newline_ends_its_line_in_right_to_left_text :: proc(t: ^testing.T) {
+	// "אבג\nדהו": three letters of two bytes each, the newline, three more.
+	run := text.Shaped_Run {
+		glyphs   = two_hebrew_lines_glyphs[:],
+		breaks   = {7},
+		byte_len = 13,
+		width_em = 3.049,
+	}
+	lines: [dynamic]text.Line
+	defer delete(lines)
+	text.wrap(&run, 10, 1000, &lines)
+	expect_lines(t, lines[:], {{0, 4, 0, 7, 16.46}, {4, 7, 7, 13, 14.03}})
+}
+
+@(test)
+carets_and_hits_follow_falling_clusters_right_to_left :: proc(t: ^testing.T) {
+	// "אבג": alef is the rightmost glyph, from 10.09 to 16.46 px at 10 px, bet
+	// from 4.38 to 10.09, and gimel from 0 to 4.38.
+	run := text.Shaped_Run {
+		glyphs   = alef_bet_gimel_glyphs[:],
+		byte_len = 6,
+		width_em = 1.646,
+	}
+	expected := [?]f32{16.46, 13.275, 10.09, 7.235, 4.38, 2.19, 0}
+	for x, byte_offset in expected {
+		testing.expectf(t, abs(text.caret_x(&run, 10, byte_offset) - x) < 1e-3, "caret before byte %d: got %v, expected %v", byte_offset, text.caret_x(&run, 10, byte_offset), x)
+	}
+	Case :: struct {
+		x:          f32,
+		byte_index: int,
+	}
+	cases := []Case{{-5, 6}, {1, 6}, {3, 4}, {7, 4}, {7.3, 2}, {10, 2}, {14, 0}, {30, 0}}
+	for c in cases {
+		testing.expectf(t, text.hit_byte(&run, 10, c.x) == c.byte_index, "x %v: got %v, expected %v", c.x, text.hit_byte(&run, 10, c.x), c.byte_index)
+	}
+}
