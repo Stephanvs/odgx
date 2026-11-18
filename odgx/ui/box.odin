@@ -276,18 +276,18 @@ Signal :: struct {
 // input is built a second time before it is shown (see `frame`). In that second
 // pass `pressed`, `clicked`, `double_clicked`, `right_clicked`, `drag_delta`,
 // `scroll`, and `pinch` are all zero, so a handler never runs twice for one
-// event. `held`, `dragging`, `focused`, and `mods` describe state, and are the
-// same in both passes.
+// event. `held`, `dragging`, `focused`, `mods`, and `pointer` describe state,
+// and are the same in both passes.
 //
-// `hovered`, `pointer`, and `rect` describe the last layout, which is a pass
-// newer in the second pass: in the first pass the previous frame's, in the
-// second the first pass's. `hovered` is tested against that same layout, so
-// `pointer - rect.min` is always where the pointer is inside the box as it
-// was hovered. A rect is an input to the build, like hover: a pass that laid a
-// box with state out somewhere other than the rect its signal reported is not
+// `hovered` and `rect` come from the last layout: the previous frame's in the
+// first pass, the first pass's in the second. Both come from the same layout,
+// so `pointer - rect.min` is where the pointer is inside the box as it was
+// hovered. A rect is an input to the build, like hover: a pass that laid a box
+// with state out somewhere other than the rect its signal reported is not
 // settled, and the build runs again against the new rect. So a box's first
 // pass sees a zero rect, and the frame that is shown was built against the
-// rect it shows.
+// rect it shows. A box that first appears in the second pass is shown with a
+// zero rect, and the frame asks for the next one, where it has its rect.
 
 // Containers. Every container is an `if`: the deferred attribute closes the
 // box when the `if` block ends, so a missing end cannot be written. They return
