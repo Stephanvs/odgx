@@ -130,6 +130,33 @@ a_layer_written_synced_and_written_again_draws_its_newest_content :: proc(t: ^te
 	delete(third.img.pixels)
 }
 
+// capture_list draws on a device of its own, so the write it drew has still
+// not reached the live device.
+@(test)
+a_capture_between_a_write_and_the_next_sync_leaves_the_write_to_the_live_device :: proc(t: ^testing.T) {
+	store: draw.Retained_Store
+	draw.retained_store_init(&store)
+	defer draw.retained_store_destroy(&store)
+	layer := retained_layer_of(t, &store, draw.rect_instance({{8, 8}, {24, 24}}, RED))
+	o, ok := offscreen_create(t, {64, 64})
+	if !ok {return}
+	defer offscreen_destroy(o)
+	list := retained_scene(&store, layer)
+	defer draw.list_destroy(&list)
+
+	before := offscreen_frame(t, o, &list, &store)
+	expect_pixel(t, before, 16, 16, {255, 0, 0, 255})
+	delete(before.img.pixels)
+
+	draw.retained_write(&store, layer, 0, {draw.rect_instance({{8, 8}, {24, 24}}, GREEN)})
+	captured := render(t, .Capture_List, &list, &store)
+	expect_pixel(t, captured, 16, 16, {0, 255, 0, 255})
+	delete(captured.img.pixels)
+	live := offscreen_frame(t, o, &list, &store)
+	expect_pixel(t, live, 16, 16, {0, 255, 0, 255})
+	delete(live.img.pixels)
+}
+
 @(test)
 a_destroyed_layer_is_no_longer_drawn_and_its_buffer_is_gone :: proc(t: ^testing.T) {
 	store: draw.Retained_Store
