@@ -1,1 +1,3 @@
-xxh3-64 e6a65a01705aec38
+xxh3-64 e6a65a01705aec38  gpu/shaders/ui.hlsl
+xxh3-64 e2f013b4d9313566  gpu/shaders/ui_vs.dxbc
+xxh3-64 44fc617f7c88a54a  gpu/shaders/ui_ps.dxbc

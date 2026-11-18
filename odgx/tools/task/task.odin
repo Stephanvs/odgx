@@ -16,8 +16,8 @@ import "core:strings"
 BUILD_DIR :: "build"
 EXE :: ".exe" when ODIN_OS == .Windows else ""
 
-// The Direct3D shader source, the file that records which source the checked-in
-// DXBC was compiled from, and one row per compiled entry point.
+// The Direct3D shader source, the file that records the hash of that source and
+// of each DXBC compiled from it, and one row per compiled entry point.
 SHADER_SOURCE :: "gpu/shaders/ui.hlsl"
 SHADER_HASH :: "gpu/shaders/ui.hash"
 
@@ -90,7 +90,7 @@ COMMANDS := [?]Command {
 	{"check", "", "type-check every package for windows_amd64, darwin_arm64, and linux_amd64", check},
 	{"test", "[name...]", "run the packages under tests/ and examples/*_test, or only the named ones", test},
 	{"examples", "", "build every example into build/ with -debug", examples},
-	{"shaders", "", "compile gpu/shaders/ui.hlsl to DXBC and record its hash (Windows only)", shaders},
+	{"shaders", "", "compile gpu/shaders/ui.hlsl to DXBC and record the hash of each (Windows only)", shaders},
 	{"goldens", "", "rewrite the golden images under tests/gpu/golden/ from this machine", goldens},
 }
 
@@ -208,25 +208,36 @@ grow_overlay :: proc(overlay: ^Overlay, overlay_path: string, step: Step) -> (gr
 	return true
 }
 
-// Fails when ui.hlsl no longer matches the hash `shaders` recorded beside the DXBC.
+// Fails when ui.hlsl or either DXBC no longer matches what `shaders` recorded.
 check_shader_hash :: proc() -> bool {
 	recorded, read_err := os.read_entire_file(SHADER_HASH, context.allocator)
-	current, hash_ok := shader_source_hash()
-	if read_err != nil || !hash_ok || strings.trim_space(string(recorded)) != current {
-		fmt.printfln("FAIL  %-16s %s changed since its DXBC was compiled: run `-- shaders` and commit the result", "shaders", SHADER_SOURCE)
+	current, record_ok := shader_record()
+	recorded_text, _ := strings.remove_all(string(recorded), "\r")
+	if read_err != nil || !record_ok || recorded_text != current {
+		fmt.printfln("FAIL  %-16s %s or its DXBC changed since %s was written: run `-- shaders` and commit the result", "shaders", SHADER_SOURCE, SHADER_HASH)
 		return false
 	}
 	fmt.printfln("pass  %-16s %s", "shaders", SHADER_HASH)
 	return true
 }
 
-// XXH3-64 of the shader source with carriage returns removed, so a checkout's
-// line endings do not change it.
-shader_source_hash :: proc() -> (hex: string, ok: bool) {
-	source, err := os.read_entire_file(SHADER_SOURCE, context.allocator)
-	if err != nil {return "", false}
-	lines, _ := strings.remove_all(string(source), "\r")
-	return fmt.aprintf("xxh3-64 %016x", xxhash.XXH3_64_default(transmute([]u8)lines)), true
+// What SHADER_HASH holds: one line per file, the XXH3-64 of the source and then
+// of each stage's DXBC. Carriage returns are removed from the source first, so a
+// checkout's line endings do not change its hash.
+shader_record :: proc() -> (record: string, ok: bool) {
+	paths: [1 + len(SHADER_STAGES)]string = {0 = SHADER_SOURCE}
+	for stage, i in SHADER_STAGES {paths[1 + i] = stage.output}
+	builder := strings.builder_make()
+	for path in paths {
+		data, err := os.read_entire_file(path, context.allocator)
+		if err != nil {return "", false}
+		if path == SHADER_SOURCE {
+			text, _ := strings.remove_all(string(data), "\r")
+			data = transmute([]u8)text
+		}
+		fmt.sbprintfln(&builder, "xxh3-64 %016x  %s", xxhash.XXH3_64_default(data), path)
+	}
+	return strings.to_string(builder), true
 }
 
 shaders :: proc(_: []string) -> Outcome {
@@ -252,8 +263,12 @@ shaders :: proc(_: []string) -> Outcome {
 			}
 			fmt.printfln("pass  %-16s %s", stage.entry, stage.output)
 		}
-		hash, _ := shader_source_hash()
-		if err := os.write_entire_file(SHADER_HASH, transmute([]u8)fmt.aprintf("%s\n", hash)); err != nil {
+		record, record_ok := shader_record()
+		if !record_ok {
+			fmt.eprintfln("task: cannot read the shader files back to hash them")
+			return .Failed
+		}
+		if err := os.write_entire_file(SHADER_HASH, transmute([]u8)record); err != nil {
 			fmt.eprintfln("task: cannot write %s: %v", SHADER_HASH, err)
 			return .Failed
 		}
