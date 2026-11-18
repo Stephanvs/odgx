@@ -1,0 +1,494 @@
+#+private
+package gpu
+
+import "core:image"
+import "core:mem"
+import win32 "core:sys/windows"
+import d3d11 "vendor:directx/d3d11"
+import dxgi "vendor:directx/dxgi"
+import "trellis:draw"
+
+@(rodata)
+VERTEX_SHADER := #load("shaders/ui_vs.dxbc")
+@(rodata)
+PIXEL_SHADER := #load("shaders/ui_ps.dxbc")
+
+// The drivers device_create tries, in order, for each Adapter.
+@(rodata)
+ADAPTER_DRIVERS := [Adapter][]d3d11.DRIVER_TYPE {
+	.Hardware = {.HARDWARE, .WARP},
+	.Software = {.WARP},
+}
+
+// The per-frame tables the vertex shader reads, in register order t0, t1, t2.
+Table :: enum {
+	Instances,
+	Clips,
+	Xforms,
+}
+
+@(rodata)
+TABLE_STRIDE := [Table]int {
+	.Instances = size_of(draw.Instance),
+	.Clips     = size_of(draw.Rect),
+	.Xforms    = size_of(draw.Xform),
+}
+
+// draw.List holds at most this many clips and transforms.
+TABLE_ENTRY_LIMIT :: 65_535
+
+@(rodata)
+ATLAS_FORMAT := [draw.Atlas_Kind]dxgi.FORMAT {
+	.Mono  = .R8_UNORM,
+	.Color = .R8G8B8A8_UNORM,
+}
+
+TARGET_FORMAT :: dxgi.FORMAT.B8G8R8A8_UNORM
+SWAP_CHAIN_FLAGS :: dxgi.SWAP_CHAIN{.FRAME_LATENCY_WAITABLE_OBJECT}
+
+// The cbuffer `Draw` of ui.hlsl, rewritten before each instanced draw.
+Draw_Constants :: struct {
+	target_size:    [2]f32,
+	first_instance: u32,
+	_:              u32,
+}
+
+Structured_Buffer :: struct {
+	buffer:   ^d3d11.IBuffer,
+	view:     ^d3d11.IShaderResourceView,
+	capacity: int, // elements
+}
+
+Atlas :: struct {
+	texture: ^d3d11.ITexture2D,
+	view:    ^d3d11.IShaderResourceView,
+}
+
+D3D11_Device :: struct {
+	device:        ^d3d11.IDevice,
+	ctx:           ^d3d11.IDeviceContext,
+	factory:       ^dxgi.IFactory2,
+	vertex_shader: ^d3d11.IVertexShader,
+	pixel_shader:  ^d3d11.IPixelShader,
+	blend:         ^d3d11.IBlendState,
+	rasterizer:    ^d3d11.IRasterizerState,
+	sampler:       ^d3d11.ISamplerState,
+	constants:     ^d3d11.IBuffer,
+	tables:        [Table]Structured_Buffer,
+	atlases:       [draw.Atlas_Kind]Atlas,
+}
+
+D3D11_Surface :: struct {
+	swap_chain: ^dxgi.ISwapChain2, // nil for an offscreen target
+	waitable:   dxgi.HANDLE,
+	target:     ^d3d11.ITexture2D, // what render draws into: the back buffer or the offscreen texture
+	view:       ^d3d11.IRenderTargetView,
+	// Swap chains only. Presenting discards the back buffer, so render copies
+	// each frame here for capture to read.
+	last_frame: ^d3d11.ITexture2D,
+}
+
+_device_create :: proc(d: ^Device) -> Error {
+	b := new(D3D11_Device)
+	if b == nil {return .Out_Of_Memory}
+	d.backend = b
+	err := create_device(b, d.desc)
+	if err == .None {err = create_pipeline(b)}
+	if err == .None {err = create_tables(b, d.desc.max_instances)}
+	for kind in draw.Atlas_Kind {
+		if err == .None {err = create_atlas(b, d, kind)}
+	}
+	if err != .None {_device_destroy(d)}
+	return err
+}
+
+_device_destroy :: proc(d: ^Device) {
+	b := (^D3D11_Device)(d.backend)
+	if b == nil {return}
+	if b.ctx != nil {b.ctx->ClearState()}
+	for &atlas in b.atlases {
+		release(&atlas.view)
+		release(&atlas.texture)
+	}
+	for &table in b.tables {
+		release(&table.view)
+		release(&table.buffer)
+	}
+	release(&b.constants)
+	release(&b.sampler)
+	release(&b.rasterizer)
+	release(&b.blend)
+	release(&b.pixel_shader)
+	release(&b.vertex_shader)
+	release(&b.factory)
+	release(&b.ctx)
+	release(&b.device)
+	free(b)
+	d.backend = nil
+}
+
+create_device :: proc(b: ^D3D11_Device, desc: Device_Desc) -> Error {
+	levels := [1]d3d11.FEATURE_LEVEL{._11_0}
+	found: for driver in ADAPTER_DRIVERS[desc.adapter] {
+		// The debug layer exists only where the Graphics Tools are installed; without it, run plain.
+		for debug in ([]bool{true, false} if desc.debug else []bool{false}) {
+			flags := d3d11.CREATE_DEVICE_FLAGS{.BGRA_SUPPORT}
+			if debug {flags += {.DEBUG}}
+			hr := d3d11.CreateDevice(nil, driver, nil, flags, &levels[0], 1, d3d11.SDK_VERSION, &b.device, nil, &b.ctx)
+			if hr >= 0 {break found}
+		}
+	}
+	if b.device == nil {return .No_Adapter}
+
+	dxgi_device: ^dxgi.IDevice
+	if b.device->QueryInterface(dxgi.IDevice_UUID, (^rawptr)(&dxgi_device)) < 0 {return .Device_Failed}
+	defer dxgi_device->Release()
+	adapter: ^dxgi.IAdapter
+	if dxgi_device->GetAdapter(&adapter) < 0 {return .Device_Failed}
+	defer adapter->Release()
+	if adapter->GetParent(dxgi.IFactory2_UUID, (^rawptr)(&b.factory)) < 0 {return .Device_Failed}
+	return .None
+}
+
+create_pipeline :: proc(b: ^D3D11_Device) -> Error {
+	if b.device->CreateVertexShader(raw_data(VERTEX_SHADER), len(VERTEX_SHADER), nil, &b.vertex_shader) < 0 {return .Shader_Failed}
+	if b.device->CreatePixelShader(raw_data(PIXEL_SHADER), len(PIXEL_SHADER), nil, &b.pixel_shader) < 0 {return .Shader_Failed}
+
+	blend := d3d11.BLEND_DESC{}
+	blend.RenderTarget[0] = {
+		BlendEnable           = true,
+		SrcBlend              = .ONE,
+		DestBlend             = .INV_SRC_ALPHA,
+		BlendOp               = .ADD,
+		SrcBlendAlpha         = .ONE,
+		DestBlendAlpha        = .INV_SRC_ALPHA,
+		BlendOpAlpha          = .ADD,
+		RenderTargetWriteMask = 0xF,
+	}
+	if b.device->CreateBlendState(&blend, &b.blend) < 0 {return .Device_Failed}
+
+	rasterizer := d3d11.RASTERIZER_DESC {
+		FillMode = .SOLID,
+		CullMode = .NONE,
+	}
+	if b.device->CreateRasterizerState(&rasterizer, &b.rasterizer) < 0 {return .Device_Failed}
+
+	sampler := d3d11.SAMPLER_DESC {
+		Filter         = .MIN_MAG_MIP_LINEAR,
+		AddressU       = .CLAMP,
+		AddressV       = .CLAMP,
+		AddressW       = .CLAMP,
+		ComparisonFunc = .NEVER,
+	}
+	if b.device->CreateSamplerState(&sampler, &b.sampler) < 0 {return .Device_Failed}
+
+	constants := d3d11.BUFFER_DESC {
+		ByteWidth      = size_of(Draw_Constants),
+		Usage          = .DYNAMIC,
+		BindFlags      = {.CONSTANT_BUFFER},
+		CPUAccessFlags = {.WRITE},
+	}
+	if b.device->CreateBuffer(&constants, nil, &b.constants) < 0 {return .Out_Of_Memory}
+	return .None
+}
+
+create_tables :: proc(b: ^D3D11_Device, max_instances: int) -> Error {
+	capacity := [Table]int {
+		.Instances = max_instances,
+		.Clips     = TABLE_ENTRY_LIMIT,
+		.Xforms    = TABLE_ENTRY_LIMIT,
+	}
+	for &table, kind in b.tables {
+		table.capacity = capacity[kind]
+		desc := d3d11.BUFFER_DESC {
+			ByteWidth           = u32(table.capacity * TABLE_STRIDE[kind]),
+			Usage               = .DYNAMIC,
+			BindFlags           = {.SHADER_RESOURCE},
+			CPUAccessFlags      = {.WRITE},
+			MiscFlags           = {.BUFFER_STRUCTURED},
+			StructureByteStride = u32(TABLE_STRIDE[kind]),
+		}
+		if b.device->CreateBuffer(&desc, nil, &table.buffer) < 0 {return .Out_Of_Memory}
+		view := d3d11.SHADER_RESOURCE_VIEW_DESC {
+			Format        = .UNKNOWN,
+			ViewDimension = .BUFFER,
+		}
+		view.Buffer.NumElements = u32(table.capacity)
+		if b.device->CreateShaderResourceView(table.buffer, &view, &table.view) < 0 {return .Out_Of_Memory}
+	}
+	return .None
+}
+
+create_atlas :: proc(b: ^D3D11_Device, d: ^Device, kind: draw.Atlas_Kind) -> Error {
+	page_size, pages := atlas_shape(d, kind)
+	atlas := &b.atlases[kind]
+	desc := d3d11.TEXTURE2D_DESC {
+		Width      = u32(page_size),
+		Height     = u32(page_size),
+		MipLevels  = 1,
+		ArraySize  = u32(pages),
+		Format     = ATLAS_FORMAT[kind],
+		SampleDesc = {Count = 1},
+		Usage      = .DEFAULT,
+		BindFlags  = {.SHADER_RESOURCE},
+	}
+	if b.device->CreateTexture2D(&desc, nil, &atlas.texture) < 0 {return .Out_Of_Memory}
+	// An explicit array view, so a one-page atlas still binds as Texture2DArray.
+	view := d3d11.SHADER_RESOURCE_VIEW_DESC {
+		Format        = ATLAS_FORMAT[kind],
+		ViewDimension = .TEXTURE2DARRAY,
+	}
+	view.Texture2DArray = {MipLevels = 1, ArraySize = u32(pages)}
+	if b.device->CreateShaderResourceView(atlas.texture, &view, &atlas.view) < 0 {return .Out_Of_Memory}
+	return .None
+}
+
+_surface_create :: proc(d: ^Device, state: ^Surface_State) -> Error {
+	b := (^D3D11_Device)(d.backend)
+	sb := new(D3D11_Surface)
+	if sb == nil {return .Out_Of_Memory}
+	state.backend = sb
+	err := Error.None
+	switch t in state.target {
+	case Offscreen_Target:
+		err = create_offscreen_target(b, sb, state.size_px)
+	case Hwnd_Target:
+		err = create_swap_chain(b, sb, t, state.size_px)
+	case Metal_Layer_Target, Gl_Target:
+		err = .Surface_Failed
+	}
+	if err != .None {_surface_destroy(d, state)}
+	return err
+}
+
+_surface_destroy :: proc(d: ^Device, state: ^Surface_State) {
+	b := (^D3D11_Device)(d.backend)
+	sb := (^D3D11_Surface)(state.backend)
+	if sb == nil {return}
+	b.ctx->OMSetRenderTargets(0, nil, nil)
+	release_frame_views(sb)
+	if sb.waitable != nil {win32.CloseHandle(sb.waitable)}
+	release(&sb.swap_chain)
+	free(sb)
+	state.backend = nil
+}
+
+_surface_resize :: proc(d: ^Device, state: ^Surface_State, size_px: [2]i32) -> Status {
+	b := (^D3D11_Device)(d.backend)
+	sb := (^D3D11_Surface)(state.backend)
+	// ResizeBuffers fails while anything still refers to the old buffers.
+	b.ctx->OMSetRenderTargets(0, nil, nil)
+	release_frame_views(sb)
+	if sb.swap_chain == nil {
+		return .Ok if create_offscreen_target(b, sb, size_px) == .None else .Device_Lost
+	}
+	b.ctx->Flush()
+	hr := sb.swap_chain->ResizeBuffers(0, u32(size_px.x), u32(size_px.y), .UNKNOWN, SWAP_CHAIN_FLAGS)
+	if hr < 0 {return status_of(hr)}
+	return .Ok if create_back_buffer_views(b, sb, size_px) == .None else .Device_Lost
+}
+
+_surface_waitable :: proc(d: ^Device, state: ^Surface_State) -> rawptr {
+	return (^D3D11_Surface)(state.backend).waitable
+}
+
+create_offscreen_target :: proc(b: ^D3D11_Device, sb: ^D3D11_Surface, size_px: [2]i32) -> Error {
+	desc := d3d11.TEXTURE2D_DESC {
+		Width      = u32(size_px.x),
+		Height     = u32(size_px.y),
+		MipLevels  = 1,
+		ArraySize  = 1,
+		Format     = TARGET_FORMAT,
+		SampleDesc = {Count = 1},
+		Usage      = .DEFAULT,
+		BindFlags  = {.RENDER_TARGET},
+	}
+	if b.device->CreateTexture2D(&desc, nil, &sb.target) < 0 {return .Surface_Failed}
+	if b.device->CreateRenderTargetView(sb.target, nil, &sb.view) < 0 {return .Surface_Failed}
+	return .None
+}
+
+// A flip-model swap chain: two B8G8R8A8_UNORM buffers with no sRGB view, a
+// frame-latency waitable, and a maximum latency of one frame.
+create_swap_chain :: proc(b: ^D3D11_Device, sb: ^D3D11_Surface, target: Hwnd_Target, size_px: [2]i32) -> Error {
+	hwnd := dxgi.HWND(target.hwnd)
+	desc := dxgi.SWAP_CHAIN_DESC1 {
+		Width       = u32(size_px.x),
+		Height      = u32(size_px.y),
+		Format      = TARGET_FORMAT,
+		SampleDesc  = {Count = 1},
+		BufferUsage = {.RENDER_TARGET_OUTPUT},
+		BufferCount = 2,
+		Scaling     = .STRETCH,
+		SwapEffect  = .FLIP_DISCARD,
+		AlphaMode   = .IGNORE,
+		Flags       = SWAP_CHAIN_FLAGS,
+	}
+	swap_chain: ^dxgi.ISwapChain1
+	if b.factory->CreateSwapChainForHwnd((^dxgi.IUnknown)(b.device), hwnd, &desc, nil, nil, &swap_chain) < 0 {return .Surface_Failed}
+	defer swap_chain->Release()
+	if swap_chain->QueryInterface(dxgi.ISwapChain2_UUID, (^rawptr)(&sb.swap_chain)) < 0 {return .Surface_Failed}
+	if sb.swap_chain->SetMaximumFrameLatency(1) < 0 {return .Surface_Failed}
+	sb.waitable = sb.swap_chain->GetFrameLatencyWaitableObject()
+	b.factory->MakeWindowAssociation(hwnd, {.NO_ALT_ENTER})
+	return create_back_buffer_views(b, sb, size_px)
+}
+
+create_back_buffer_views :: proc(b: ^D3D11_Device, sb: ^D3D11_Surface, size_px: [2]i32) -> Error {
+	if sb.swap_chain->GetBuffer(0, d3d11.ITexture2D_UUID, (^rawptr)(&sb.target)) < 0 {return .Surface_Failed}
+	if b.device->CreateRenderTargetView(sb.target, nil, &sb.view) < 0 {return .Surface_Failed}
+	desc := d3d11.TEXTURE2D_DESC {
+		Width      = u32(size_px.x),
+		Height     = u32(size_px.y),
+		MipLevels  = 1,
+		ArraySize  = 1,
+		Format     = TARGET_FORMAT,
+		SampleDesc = {Count = 1},
+		Usage      = .DEFAULT,
+	}
+	if b.device->CreateTexture2D(&desc, nil, &sb.last_frame) < 0 {return .Surface_Failed}
+	return .None
+}
+
+release_frame_views :: proc(sb: ^D3D11_Surface) {
+	release(&sb.view)
+	release(&sb.target)
+	release(&sb.last_frame)
+}
+
+_upload :: proc(d: ^Device, list: ^draw.List) -> Status {
+	b := (^D3D11_Device)(d.backend)
+	for u in list.uploads {
+		if u.rect.z == 0 || u.rect.w == 0 {continue}
+		box := d3d11.BOX {
+			left   = u32(u.rect.x),
+			top    = u32(u.rect.y),
+			right  = u32(u.rect.x + u.rect.z),
+			bottom = u32(u.rect.y + u.rect.w),
+			back   = 1,
+		}
+		subresource := d3d11.CalcSubresource(0, u32(u.page), 1)
+		b.ctx->UpdateSubresource(b.atlases[u.atlas].texture, subresource, &box, raw_data(u.pixels), u32(u.stride), 0)
+	}
+	return .Ok
+}
+
+_render :: proc(d: ^Device, state: ^Surface_State, list: ^draw.List) -> Status {
+	b := (^D3D11_Device)(d.backend)
+	sb := (^D3D11_Surface)(state.backend)
+	ctx := b.ctx
+
+	instance_count := min(len(list.instances), b.tables[.Instances].capacity)
+	write_table(b, .Instances, mem.slice_to_bytes(list.instances[:instance_count])) or_return
+	write_table(b, .Clips, mem.slice_to_bytes(list.clips[:])) or_return
+	write_table(b, .Xforms, mem.slice_to_bytes(list.xforms[:])) or_return
+
+	clear := [4]f32{f32(list.clear.r), f32(list.clear.g), f32(list.clear.b), 255} * (f32(list.clear.a) / (255 * 255))
+	ctx->OMSetRenderTargets(1, &sb.view, nil)
+	ctx->ClearRenderTargetView(sb.view, &clear)
+	viewport := d3d11.VIEWPORT {
+		Width    = f32(state.size_px.x),
+		Height   = f32(state.size_px.y),
+		MaxDepth = 1,
+	}
+	ctx->RSSetViewports(1, &viewport)
+	ctx->RSSetState(b.rasterizer)
+	ctx->OMSetBlendState(b.blend, nil, 0xFFFF_FFFF)
+	ctx->IASetInputLayout(nil)
+	ctx->IASetPrimitiveTopology(.TRIANGLESTRIP)
+	ctx->VSSetShader(b.vertex_shader, nil, 0)
+	ctx->PSSetShader(b.pixel_shader, nil, 0)
+	ctx->VSSetConstantBuffers(0, 1, &b.constants)
+	tables := [Table]^d3d11.IShaderResourceView{}
+	for table, kind in b.tables {tables[kind] = table.view}
+	ctx->VSSetShaderResources(0, len(tables), &tables[Table(0)])
+	atlases := [draw.Atlas_Kind]^d3d11.IShaderResourceView{}
+	for atlas, kind in b.atlases {atlases[kind] = atlas.view}
+	ctx->PSSetShaderResources(3, len(atlases), &atlases[draw.Atlas_Kind(0)])
+	ctx->PSSetSamplers(0, 1, &b.sampler)
+
+	for cmd in list.cmds {
+		switch c in cmd {
+		case draw.Cmd_Instances:
+			first := int(c.first)
+			count := min(int(c.count), instance_count - first)
+			if count <= 0 {continue}
+			constants := Draw_Constants {
+				target_size    = {f32(state.size_px.x), f32(state.size_px.y)},
+				first_instance = c.first,
+			}
+			write_buffer(b, b.constants, mem.ptr_to_bytes(&constants)) or_return
+			ctx->DrawInstanced(4, u32(count), 0, 0)
+		case draw.Cmd_Retained:
+		// Layer buffers arrive with retained_sync; until then a retained draw shows nothing.
+		}
+	}
+
+	if sb.swap_chain == nil {return .Ok}
+	ctx->CopyResource(sb.last_frame, sb.target)
+	hr := sb.swap_chain->Present(1, {})
+	if hr == dxgi.STATUS_OCCLUDED {return .Occluded}
+	return status_of(hr)
+}
+
+write_table :: proc(b: ^D3D11_Device, table: Table, bytes: []u8) -> Status {
+	if len(bytes) == 0 {return .Ok}
+	return write_buffer(b, b.tables[table].buffer, bytes)
+}
+
+write_buffer :: proc(b: ^D3D11_Device, buffer: ^d3d11.IBuffer, bytes: []u8) -> Status {
+	mapped: d3d11.MAPPED_SUBRESOURCE
+	if hr := b.ctx->Map(buffer, 0, .WRITE_DISCARD, {}, &mapped); hr < 0 {return status_of(hr)}
+	mem.copy(mapped.pData, raw_data(bytes), len(bytes))
+	b.ctx->Unmap(buffer, 0)
+	return .Ok
+}
+
+_capture :: proc(d: ^Device, state: ^Surface_State, allocator := context.allocator) -> (image.Image, Error) {
+	b := (^D3D11_Device)(d.backend)
+	sb := (^D3D11_Surface)(state.backend)
+	source := sb.last_frame if sb.last_frame != nil else sb.target
+	desc: d3d11.TEXTURE2D_DESC
+	source->GetDesc(&desc)
+	desc.Usage = .STAGING
+	desc.BindFlags = {}
+	desc.CPUAccessFlags = {.READ}
+	desc.MiscFlags = {}
+	staging: ^d3d11.ITexture2D
+	if b.device->CreateTexture2D(&desc, nil, &staging) < 0 {return {}, .Out_Of_Memory}
+	defer staging->Release()
+	b.ctx->CopyResource(staging, source)
+	mapped: d3d11.MAPPED_SUBRESOURCE
+	if b.ctx->Map(staging, 0, .READ, {}, &mapped) < 0 {return {}, .Device_Lost}
+	defer b.ctx->Unmap(staging, 0)
+
+	width, height := int(desc.Width), int(desc.Height)
+	pixels, alloc_err := make([dynamic]u8, width * height * 4, allocator)
+	if alloc_err != nil {return {}, .Out_Of_Memory}
+	rows := ([^]u8)(mapped.pData)
+	for y in 0 ..< height {
+		row := rows[y * int(mapped.RowPitch):][:width * 4]
+		for x in 0 ..< width {
+			bgra := row[x * 4:][:4]
+			pixels[(y * width + x) * 4 + 0] = bgra[2]
+			pixels[(y * width + x) * 4 + 1] = bgra[1]
+			pixels[(y * width + x) * 4 + 2] = bgra[0]
+			pixels[(y * width + x) * 4 + 3] = bgra[3]
+		}
+	}
+	return image.Image{width = width, height = height, channels = 4, depth = 8, pixels = pixels}, .None
+}
+
+// Every failed call is reported as a lost device: DXGI_ERROR_DEVICE_REMOVED and
+// DXGI_ERROR_DEVICE_RESET are the ones a running program meets, and the host's
+// answer to any of them is to recreate the device.
+status_of :: proc(hr: win32.HRESULT) -> Status {
+	return .Ok if hr >= 0 else .Device_Lost
+}
+
+release :: proc(object: ^^$T) {
+	if object^ != nil {
+		object^->Release()
+		object^ = nil
+	}
+}

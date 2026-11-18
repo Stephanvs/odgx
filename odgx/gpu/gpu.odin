@@ -140,39 +140,96 @@ Error :: enum u8 {
 	Device_Lost, // the device was lost and could not be recreated: the host gives up
 }
 
-// Hardware first; if that fails, the software adapter. Creates the atlas arrays.
-device_create :: proc(desc: Device_Desc) -> (^Device, Error) {
-	unimplemented()
+// What a zero field of Device_Desc means.
+@(private)
+DEVICE_DEFAULTS :: Device_Desc {
+	mono_page_size  = 2048,
+	mono_pages      = 8,
+	color_page_size = 1024,
+	color_pages     = 2,
+	max_instances   = 262_144,
 }
 
+// Hardware first; if that fails, the software adapter. Creates the atlas arrays.
+device_create :: proc(desc: Device_Desc) -> (^Device, Error) {
+	d := new(Device)
+	if d == nil {return nil, .Out_Of_Memory}
+	d.desc = desc
+	if d.desc.mono_page_size == 0 {d.desc.mono_page_size = DEVICE_DEFAULTS.mono_page_size}
+	if d.desc.mono_pages == 0 {d.desc.mono_pages = DEVICE_DEFAULTS.mono_pages}
+	if d.desc.color_page_size == 0 {d.desc.color_page_size = DEVICE_DEFAULTS.color_page_size}
+	if d.desc.color_pages == 0 {d.desc.color_pages = DEVICE_DEFAULTS.color_pages}
+	if d.desc.max_instances == 0 {d.desc.max_instances = DEVICE_DEFAULTS.max_instances}
+	if err := _device_create(d); err != .None {
+		free(d)
+		return nil, err
+	}
+	return d, .None
+}
+
+// Destroys every surface still alive, then the device.
 device_destroy :: proc(d: ^Device) {
-	unimplemented()
+	for &state in d.surfaces {
+		if state.alive {_surface_destroy(d, &state)}
+		state = {}
+	}
+	_device_destroy(d)
+	free(d)
 }
 
 surface_create :: proc(d: ^Device, target: Target, size_px: [2]i32) -> (Surface, Error) {
-	unimplemented()
+	for &state, i in d.surfaces {
+		if state.alive {continue}
+		state = {target = target, size_px = {max(size_px.x, 1), max(size_px.y, 1)}}
+		if err := _surface_create(d, &state); err != .None {
+			state = {}
+			return 0, err
+		}
+		state.alive = true
+		return Surface(i + 1), .None
+	}
+	return 0, .Surface_Failed
 }
 
 surface_destroy :: proc(d: ^Device, s: Surface) {
-	unimplemented()
+	state := surface_state(d, s)
+	_surface_destroy(d, state)
+	state^ = {}
 }
 
 // Idempotent: the same size twice does nothing. Resizing a swap chain is one of
 // the places a lost device shows up, so it reports a Status like the draw calls.
+// A zero size (a minimized window) keeps the old buffers and reports Occluded.
 surface_resize :: proc(d: ^Device, s: Surface, size_px: [2]i32) -> Status {
-	unimplemented()
+	state := surface_state(d, s)
+	if size_px.x <= 0 || size_px.y <= 0 {return .Occluded}
+	if size_px == state.size_px {return .Ok}
+	status := _surface_resize(d, state, size_px)
+	if status == .Ok {state.size_px = size_px}
+	return status
 }
 
 // The OS object that signals when this surface can accept a new frame
 // (Windows: the swap chain's frame-latency waitable). nil elsewhere.
 surface_waitable :: proc(d: ^Device, s: Surface) -> rawptr {
-	unimplemented()
+	return _surface_waitable(d, surface_state(d, s))
 }
 
 // Applies list.uploads to the atlas arrays. Device-global and always applied,
 // even for a frame that is not presented, because the atlas is shared by windows.
+// An upload outside its atlas page is a programmer error.
 upload :: proc(d: ^Device, list: ^draw.List) -> Status {
-	unimplemented()
+	for u in list.uploads {
+		page_size, pages := atlas_shape(d, u.atlas)
+		assert(int(u.page) < pages, "gpu.upload: no such atlas page")
+		assert(
+			u.rect.x >= 0 && u.rect.y >= 0 && u.rect.z >= 0 && u.rect.w >= 0 && u.rect.x + u.rect.z <= page_size && u.rect.y + u.rect.w <= page_size,
+			"gpu.upload: the rectangle leaves its atlas page",
+		)
+		assert(u.stride >= int(u.rect.z) * ATLAS_TEXEL_BYTES[u.atlas], "gpu.upload: stride shorter than a row")
+		assert(u.rect.w == 0 || len(u.pixels) >= u.stride * int(u.rect.w - 1) + int(u.rect.z) * ATLAS_TEXEL_BYTES[u.atlas], "gpu.upload: too few pixels")
+	}
+	return _upload(d, list)
 }
 
 // Brings every layer's GPU buffer up to date: uploads dirty ranges, creates
@@ -183,14 +240,16 @@ retained_sync :: proc(d: ^Device, store: ^draw.Retained_Store) -> Status {
 
 // Draws the list's commands in order into the surface and presents. One
 // instanced draw per Cmd_Instances run (instances, clips, and xforms uploaded
-// with WRITE_DISCARD) and one per Cmd_Retained.
+// with WRITE_DISCARD) and one per Cmd_Retained. Instances past the device's
+// max_instances are not drawn. Until retained_sync exists, Cmd_Retained draws
+// nothing.
 render :: proc(d: ^Device, s: Surface, list: ^draw.List) -> Status {
-	unimplemented()
+	return _render(d, surface_state(d, s), list)
 }
 
 // Reads back the surface's last rendered frame as RGBA8.
 capture :: proc(d: ^Device, s: Surface, allocator := context.allocator) -> (image.Image, Error) {
-	unimplemented()
+	return _capture(d, surface_state(d, s), allocator)
 }
 
 // For tests and agents: renders a self-contained list (every atlas page in its
@@ -198,5 +257,36 @@ capture :: proc(d: ^Device, s: Surface, allocator := context.allocator) -> (imag
 // default the software adapter, and returns the pixels. Save with
 // core:image/png's save procedure.
 capture_list :: proc(list: ^draw.List, store: ^draw.Retained_Store, adapter := Adapter.Software, allocator := context.allocator) -> (image.Image, Error) {
-	unimplemented()
+	if list.size_px.x <= 0 || list.size_px.y <= 0 {return {}, .Surface_Failed}
+	d, device_err := device_create({adapter = adapter, max_instances = max(len(list.instances), 1)})
+	if device_err != .None {return {}, device_err}
+	defer device_destroy(d)
+	s, surface_err := surface_create(d, Offscreen_Target{list.size_px}, list.size_px)
+	if surface_err != .None {return {}, surface_err}
+	if upload(d, list) != .Ok || render(d, s, list) != .Ok {return {}, .Device_Lost}
+	return capture(d, s, allocator)
+}
+
+// Bytes per texel of each atlas array.
+@(private)
+ATLAS_TEXEL_BYTES := [draw.Atlas_Kind]int {
+	.Mono  = 1,
+	.Color = 4,
+}
+
+@(private)
+atlas_shape :: proc(d: ^Device, kind: draw.Atlas_Kind) -> (page_size: i32, pages: int) {
+	switch kind {
+	case .Mono:
+		return d.desc.mono_page_size, d.desc.mono_pages
+	case .Color:
+		return d.desc.color_page_size, d.desc.color_pages
+	}
+	return
+}
+
+@(private)
+surface_state :: proc(d: ^Device, s: Surface) -> ^Surface_State {
+	ensure(s > 0 && int(s) <= MAX_SURFACES && d.surfaces[s - 1].alive, "stale or invalid gpu.Surface")
+	return &d.surfaces[s - 1]
 }
