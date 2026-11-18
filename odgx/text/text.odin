@@ -250,7 +250,8 @@ Rasterizer :: union {
 }
 
 Stb_Rasterizer :: struct {
-	infos: [MAX_FACES]rawptr, // ^stbtt.fontinfo, initialized lazily per face
+	infos:   [MAX_FACES]rawptr, // ^stbtt.fontinfo, initialized lazily per face
+	scratch: [dynamic]u8, // the last bitmap; grows to the largest glyph, at most one page
 }
 
 // What a rasterizer returns for one glyph. Pixels live in scratch memory until
@@ -276,12 +277,47 @@ System :: struct {
 	generation:   u64, // bumps when any page resets
 }
 
+// Allocates everything the system keeps except atlas pages, which are added
+// as glyphs need them, up to the limits in desc. On an error the system holds
+// nothing and system_destroy is still safe to call.
 system_init :: proc(s: ^System, fonts: ^Font_Set, desc := System_Desc{}, allocator := context.allocator) -> Error {
-	unimplemented()
+	d := desc
+	if d.mono_page_size == 0 {d.mono_page_size = 2048}
+	if d.mono_pages_max == 0 {d.mono_pages_max = 8}
+	if d.color_page_size == 0 {d.color_page_size = 1024}
+	if d.color_pages_max == 0 {d.color_pages_max = 2}
+	if d.raster_budget == 0 {d.raster_budget = 256}
+	if d.shape_cache_max == 0 {d.shape_cache_max = 16_384}
+	if d.sdf_ref_px == 0 {d.sdf_ref_px = 48}
+	assert(d.mono_page_size > 2 && d.color_page_size > 2, "an atlas page holds at least one texel and its padding")
+	assert(d.mono_pages_max <= MAX_PAGES && d.color_pages_max <= MAX_PAGES, "an atlas holds at most MAX_PAGES pages")
+
+	s^ = {fonts = fonts, desc = d}
+	s.shaper = shaper_create(fonts, allocator)
+	s.raster = Stb_Rasterizer {
+		scratch = make([dynamic]u8, allocator),
+	}
+	err := Error.None if s.shaper.kb != nil else .Out_Of_Memory
+	if err == .None {err = shape_cache_init(&s.shapes, d.shape_cache_max, allocator)}
+	if err == .None {err = glyph_cache_init(&s.glyphs, GLYPH_CACHE_CAPACITY, allocator)}
+	if err == .None {err = atlas_init(&s.mono, .Mono, d.mono_page_size, d.mono_pages_max, allocator)}
+	if err == .None {err = atlas_init(&s.color, .Color, d.color_page_size, d.color_pages_max, allocator)}
+	if err != .None {system_destroy(s)}
+	return err
 }
 
 system_destroy :: proc(s: ^System) {
-	unimplemented()
+	allocator := s.shaper.allocator
+	atlas_destroy(&s.mono)
+	atlas_destroy(&s.color)
+	glyph_cache_destroy(&s.glyphs, allocator)
+	shape_cache_destroy(&s.shapes, allocator)
+	switch &raster in s.raster {
+	case Stb_Rasterizer:
+		stb_destroy(&raster)
+	}
+	shaper_destroy(&s.shaper)
+	s^ = {}
 }
 
 // Starts one window's frame. The system is shared by every window, so it
@@ -292,7 +328,13 @@ system_destroy :: proc(s: ^System) {
 // another window still shows its glyphs is harmless: that window's next frame
 // misses, re-rasterizes, and its new UVs change its hash, so it presents.
 begin_frame :: proc(s: ^System) {
-	unimplemented()
+	s.frame += 1
+	s.raster_spent = 0
+	for atlas in ([2]^Atlas{&s.mono, &s.color}) {
+		if !atlas.pressure {continue}
+		atlas.pressure = false
+		if atlas_evict_oldest(atlas, s.frame - 1) {s.generation += 1}
+	}
 }
 
 // Ends one window's frame: frees the previous shape-cache generation and swaps.
@@ -300,44 +342,20 @@ begin_frame :: proc(s: ^System) {
 // window's frames; the cost is a reshape, never a wrong result, because no run
 // pointer outlives the frame that asked for it.
 end_frame :: proc(s: ^System) {
-	unimplemented()
+	shape_cache_swap(&s.shapes)
 }
 
-// The cached run for (str, font), shaped on a miss with the main-thread shaper.
-// Valid until this frame's end_frame; do not keep it.
-shape_cached :: proc(s: ^System, str: string, font: Font) -> ^Shaped_Run {
-	unimplemented()
-}
-
+// The metrics of `font`'s primary face at size_px: line_height is ascent plus
+// descent plus the face's line gap. A font with no face (Icons before the
+// application adds one) measures zero.
 line_metrics :: proc(s: ^System, font: Font, size_px: f32) -> Line_Metrics {
-	unimplemented()
+	if s.fonts.stack_len[font] == 0 {return {}}
+	face := &s.fonts.faces[s.fonts.stacks[font][0]]
+	px_per_unit := size_px / face.units_per_em
+	return {
+		ascent = face.ascent * px_per_unit,
+		descent = face.descent * px_per_unit,
+		line_height = (face.ascent + face.descent + face.line_gap) * px_per_unit,
+	}
 }
 
-// Quantizes a glyph placement into a cache key and the pen x to draw at.
-// Coverage: size to 1/4 px, pen x floored to a pixel plus one of four phases.
-glyph_key_for :: proc(g: Glyph, physical_size, pen_x: f32, mode: Raster_Mode) -> (key: Glyph_Key, draw_x: f32) {
-	unimplemented()
-}
-
-// The atlas slot for `key`, rasterizing and packing it on a miss.
-glyph :: proc(s: ^System, key: Glyph_Key) -> (Atlas_Slot, Glyph_Status) {
-	// if hit and gens[i] == page generation: touch page.last_used = s.frame; return Ready
-	// if s.raster_spent == s.desc.raster_budget: return Deferred
-	// bitmap := rasterize(&s.raster, key)   (switch on the union)
-	// page, origin, ok := atlas_alloc(atlas_for(key.mode), bitmap.size + 1 px padding)
-	// !ok -> if some page has last_used < s.frame: atlas.pressure = true (begin_frame
-	//        evicts it before the next frame) and return Deferred.
-	//        Otherwise this frame alone fills the atlas: return Failed.
-	// copy bitmap into page.pixels, widen page.dirty, insert entry, return Ready
-	unimplemented()
-}
-
-// Appends one Texture_Upload per dirty page rectangle, then marks pages clean.
-flush_uploads :: proc(s: ^System, list: ^draw.List) {
-	unimplemented()
-}
-
-// Device loss: every page becomes fully dirty and re-uploads from its CPU copy.
-atlas_mark_all_dirty :: proc(s: ^System) {
-	unimplemented()
-}

@@ -2,7 +2,9 @@ package text
 
 import "base:runtime"
 import "core:c"
+import "core:hash/xxhash"
 import "core:mem"
+import "core:mem/virtual"
 import "core:unicode"
 import "core:unicode/utf8"
 import kbts "vendor:kb_text_shape"
@@ -273,4 +275,97 @@ line_breaks_scan :: proc(str: string, out: []u32) -> (count: int) {
 		}
 	}
 	return count
+}
+
+// ---------------------------------------------------------------------------
+// The shape cache: two generations, each in its own arena.
+// ---------------------------------------------------------------------------
+
+@(private)
+shape_cache_init :: proc(cache: ^Shape_Cache, max: int, allocator: mem.Allocator) -> Error {
+	cache.max = max
+	for &arena_allocator in cache.arenas {
+		arena := new(virtual.Arena, allocator)
+		if arena == nil || virtual.arena_init_growing(arena) != nil {return .Out_Of_Memory}
+		arena_allocator = virtual.arena_allocator(arena)
+	}
+	if make_map_err(&cache.current, max, allocator) != nil {return .Out_Of_Memory}
+	if make_map_err(&cache.previous, max, allocator) != nil {return .Out_Of_Memory}
+	return .None
+}
+
+@(private = "file")
+make_map_err :: proc(m: ^map[Shape_Key]^Shape_Entry, capacity: int, allocator: mem.Allocator) -> mem.Allocator_Error {
+	err: mem.Allocator_Error
+	m^, err = make(map[Shape_Key]^Shape_Entry, capacity, allocator)
+	return err
+}
+
+@(private)
+shape_cache_destroy :: proc(cache: ^Shape_Cache, allocator: mem.Allocator) {
+	for arena_allocator in cache.arenas {
+		if arena := (^virtual.Arena)(arena_allocator.data); arena != nil {
+			virtual.arena_destroy(arena)
+			free(arena, allocator)
+		}
+	}
+	delete(cache.current)
+	delete(cache.previous)
+	cache^ = {}
+}
+
+// Frees the previous generation whole and makes the current one previous.
+@(private)
+shape_cache_swap :: proc(cache: ^Shape_Cache) {
+	free_all(cache.arenas[1])
+	clear(&cache.previous)
+	cache.current, cache.previous = cache.previous, cache.current
+	cache.arenas[0], cache.arenas[1] = cache.arenas[1], cache.arenas[0]
+}
+
+// The cached run for (str, font), shaped on a miss with the main-thread shaper.
+// Valid until this frame's end_frame; do not keep it. Nil only when the
+// system is out of memory.
+shape_cached :: proc(s: ^System, str: string, font: Font) -> ^Shaped_Run {
+	cache := &s.shapes
+	key := Shape_Key{xxhash.XXH3_64_default(transmute([]u8)str), u32(len(str)), font}
+	if entry, hit := cache.current[key]; hit && entry.text == str {
+		return &entry.run
+	}
+
+	arena := cache.arenas[0]
+	entry := new(Shape_Entry, arena)
+	if entry == nil {return nil}
+	if previous, hit := cache.previous[key]; hit && previous.text == str {
+		entry^ = {
+			text = clone_string(previous.text, arena),
+			run = previous.run,
+		}
+		entry.run.glyphs = clone_slice(previous.run.glyphs, arena)
+		entry.run.breaks = clone_slice(previous.run.breaks, arena)
+		entry.run.allocator = arena
+	} else {
+		entry^ = {
+			text = clone_string(str, arena),
+			run = shape(&s.shaper, str, font, arena),
+		}
+	}
+	// At the limit the run is still returned, and it lives as long as a cached
+	// one; it is only not found again.
+	if key in cache.current || len(cache.current) < cache.max {cache.current[key] = entry}
+	return &entry.run
+}
+
+@(private = "file")
+clone_string :: proc(str: string, allocator: mem.Allocator) -> string {
+	bytes := make([]u8, len(str), allocator)
+	copy(bytes, str)
+	return string(bytes)
+}
+
+@(private = "file")
+clone_slice :: proc(items: []$T, allocator: mem.Allocator) -> []T {
+	out := make([]T, len(items), allocator)
+	copy(out, items)
+	return out
 }
