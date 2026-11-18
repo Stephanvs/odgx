@@ -361,7 +361,7 @@ pad_sum :: proc(s: ^Style, axis: int) -> f32 {
 }
 
 // The minimum wins over the maximum when they disagree.
-@(private = "file")
+@(private)
 clamp_size :: proc(v: f32, s: Size) -> f32 {
 	r := v
 	if s.max > 0 {r = min(r, s.max)}

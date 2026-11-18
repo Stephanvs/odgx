@@ -895,13 +895,13 @@ list_row_height :: proc(cx: ^Context, row_height: f32) -> f32 {
 	return row_height if row_height > 0 else cx.desc.theme.metrics.row_height
 }
 
-// The height the rows show in: the list's own when it is fixed, else the one
-// of the last layout.
+// The height the rows show in: the list's own when it is fixed, within its
+// limits as layout gives it, else the one of the last layout.
 @(private = "file")
 list_viewport :: proc(b: ^Box) -> f32 {
 	h: f32
 	if b.style.h.kind == .Fixed {
-		h = b.style.h.value
+		h = clamp_size(b.style.h.value, b.style.h)
 	} else if b.slot != nil {
 		h = b.slot.rect.max.y - b.slot.rect.min.y
 	}
