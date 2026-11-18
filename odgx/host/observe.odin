@@ -64,7 +64,7 @@ Startup_Part :: enum u8 {
 	First_Frame, // ui.context_init, then the first frame's build, upload, render, and present
 }
 
-@(rodata)
+@(private, rodata)
 STARTUP_LABELS := [Startup_Part]string {
 	.Before_Init = "process start to host.init",
 	.Platform    = "platform.init",
@@ -78,7 +78,7 @@ STARTUP_LABELS := [Startup_Part]string {
 	.First_Frame = "first frame, up to its present",
 }
 
-@(rodata)
+@(private, rodata)
 DEVICE_STEP_LABELS := [gpu.Device_Step]string {
 	.Device   = "  gpu device and context",
 	.Pipeline = "  gpu shaders and pipeline",
@@ -86,6 +86,7 @@ DEVICE_STEP_LABELS := [gpu.Device_Step]string {
 	.Atlases  = "  gpu atlas arrays",
 }
 
+// Where startup's time went, as laps of one clock.
 Startup_Trace :: struct {
 	parts: [Startup_Part]i64, // nanoseconds
 	lap:   i64, // when the part being measured began, on the platform.now_ns clock

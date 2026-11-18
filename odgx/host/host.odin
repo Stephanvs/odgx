@@ -233,9 +233,9 @@ destroy :: proc(h: ^Host) {
 
 // Creates a window, renders its first frame, then shows it. The first window
 // waits for the device init started, so a device that could not be created is
-// that call's error. `build` is called
-// with `user` typed: the one cast from ^T to rawptr happens in here, and the
-// parametric signature guarantees the two match.
+// that call's error. `build` is called with `user` typed: the one cast from ^T
+// to rawptr happens in here, and the parametric signature guarantees the two
+// match.
 open_window :: proc(h: ^Host, desc: ui.Window_Desc, user: ^$T, build: proc(cx: ^ui.Context, user: ^T)) -> (Window, Error) {
 	return open_window_raw(h, desc, rawptr(user), transmute(ui.Build_Proc)build)
 }
