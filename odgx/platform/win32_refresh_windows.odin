@@ -44,15 +44,17 @@ foreign gdi32 {
 // One window's refresh signal. The window and the thread both own it, and the
 // last to let go frees it, so closing a window never waits on a display.
 Refresh_Clock :: struct {
-	hwnd:    win32.HWND,
-	armed:   win32.HANDLE, // auto-reset: each arm asks for one signal
-	signal:  win32.HANDLE, // auto-reset: what pump waits on
-	thread:  win32.HANDLE,
-	quit:    bool, // atomic
-	owners:  i32, // atomic
+	hwnd:      win32.HWND,
+	armed:     win32.HANDLE, // auto-reset: each arm asks for one signal
+	signal:    win32.HANDLE, // auto-reset: what pump waits on
+	thread:    win32.HANDLE,
+	quit:      bool, // atomic
+	owners:    i32, // atomic
+	requested: u64, // atomic: the number of the latest window_refresh, from 1
+	refreshed: u64, // atomic: the request a refresh answered; it equals `requested` once the latest is answered
 	// The thread's own: the display it waits on.
-	monitor: win32.HMONITOR,
-	vblank:  D3DKMT_WAITFORVERTICALBLANKEVENT,
+	monitor:   win32.HMONITOR,
+	vblank:    D3DKMT_WAITFORVERTICALBLANKEVENT,
 }
 
 _window_refresh_impl :: proc(p: ^Platform, w: Window) -> rawptr {
@@ -61,11 +63,19 @@ _window_refresh_impl :: proc(p: ^Platform, w: Window) -> rawptr {
 		win.refresh = start_refresh_clock(win32.HWND(p.windows[w - 1].native))
 		if win.refresh == nil {return nil}
 	}
+	sync.atomic_add(&win.refresh.requested, 1)
 	// A signal left from an earlier arm that nobody waited for would end the
 	// next wait before any refresh.
 	win32.ResetEvent(win.refresh.signal)
 	win32.SetEvent(win.refresh.armed)
 	return win.refresh.signal
+}
+
+_window_refreshed_impl :: proc(p: ^Platform, w: Window) -> bool {
+	clock := (^Win32)(p.backend).windows[w - 1].refresh
+	if clock == nil {return false}
+	requested := sync.atomic_load(&clock.requested)
+	return requested != 0 && sync.atomic_load(&clock.refreshed) == requested
 }
 
 start_refresh_clock :: proc(hwnd: win32.HWND) -> ^Refresh_Clock {
@@ -111,7 +121,15 @@ refresh_thread :: proc "system" (parameter: rawptr) -> win32.DWORD {
 	for {
 		win32.WaitForSingleObject(clock.armed, win32.INFINITE)
 		if sync.atomic_load(&clock.quit) {break}
+		request := sync.atomic_load(&clock.requested)
 		wait_for_vertical_blank(clock)
+		// A refresh answers only the request the wait began after, on the display
+		// the window is still on. Otherwise the latest request waits again.
+		if sync.atomic_load(&clock.requested) != request || win32.MonitorFromWindow(clock.hwnd, .MONITOR_DEFAULTTONEAREST) != clock.monitor {
+			win32.SetEvent(clock.armed)
+			continue
+		}
+		sync.atomic_store(&clock.refreshed, request)
 		win32.SetEvent(clock.signal)
 	}
 	if clock.vblank.hAdapter != 0 {D3DKMTCloseAdapter(&{hAdapter = clock.vblank.hAdapter})}

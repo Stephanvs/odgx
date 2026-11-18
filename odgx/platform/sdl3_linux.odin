@@ -73,3 +73,7 @@ _process_start_ns_impl :: proc() -> i64 {
 _window_refresh_impl :: proc(p: ^Platform, w: Window) -> rawptr {
 	unimplemented()
 }
+
+_window_refreshed_impl :: proc(p: ^Platform, w: Window) -> bool {
+	unimplemented()
+}

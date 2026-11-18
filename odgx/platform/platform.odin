@@ -189,6 +189,11 @@ surface_target :: proc(p: ^Platform, w: Window) -> gpu.Target {
 // frame per refresh at the rate of the display the window is on. Each call asks
 // for one signal, so a window that stops asking costs nothing.
 //
+// Each call is a new request that replaces the one before. A refresh answers a
+// request only when its wait began after the request, on the display the window
+// is on when the wait ends: a wait begun for an earlier request, or on a
+// display the window has left, signals nothing.
+//
 // Windows: a thread of the platform's waits for the display's vertical blank.
 // The swap chain's frame-latency waitable is no substitute: it signals only
 // after a present, and at the compositor's rate, which follows the fastest
@@ -196,6 +201,15 @@ surface_target :: proc(p: ^Platform, w: Window) -> gpu.Target {
 window_refresh :: proc(p: ^Platform, w: Window) -> rawptr {
 	window_state(p, w)
 	return _window_refresh_impl(p, w)
+}
+
+// Whether the latest window_refresh of `w` has been answered by a refresh of
+// its display. Pump does not say which waitable ended a wait, so this is how a
+// caller tells its window's refresh from any other wake. False before the
+// first window_refresh, and false again after each new one until its refresh.
+window_refreshed :: proc(p: ^Platform, w: Window) -> bool {
+	window_state(p, w)
+	return _window_refreshed_impl(p, w)
 }
 
 // Waits for OS events, a wake, a waitable, or the timeout, then drains every
