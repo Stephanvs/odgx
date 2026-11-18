@@ -154,9 +154,12 @@ init :: proc(h: ^Host, desc: Desc) -> (err: Error) {
 		h.owned.theme = ui.theme_one_dark()
 		h.theme = &h.owned.theme
 	}
-	// The framework's default bindings arrive with the keymap. Until then a host
-	// without a keymap routes against an empty one.
-	h.keymap = desc.keymap if desc.keymap != nil else &h.owned.keymap
+	h.keymap = desc.keymap
+	if h.keymap == nil {
+		ui.keymap_init(&h.owned.keymap, ui.DEFAULT_OS)
+		ui.keymap_add_defaults(&h.owned.keymap)
+		h.keymap = &h.owned.keymap
+	}
 	h.store = desc.store
 	if h.store == nil {
 		draw.retained_store_init(&h.owned.store)
@@ -188,6 +191,7 @@ destroy :: proc(h: ^Host) {
 	if h.device != nil {gpu.device_destroy(h.device)}
 	if h.text_system.fonts != nil {text.system_destroy(&h.text_system)}
 	if h.fonts == &h.owned.fonts {text.font_set_destroy(&h.owned.fonts)}
+	if h.keymap == &h.owned.keymap {ui.keymap_destroy(&h.owned.keymap)}
 	if h.store == &h.owned.store {draw.retained_store_destroy(&h.owned.store)}
 	if h.platform_layer.backend != nil {platform.destroy(&h.platform_layer)}
 	delete(h.inbox)
