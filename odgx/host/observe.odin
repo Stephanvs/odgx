@@ -102,7 +102,7 @@ Observe :: struct {
 	finding_count: int,
 	startup:       Startup_Trace,
 	clipboard:     string, // a scripted run's clipboard
-	hidden:        bool, // TRELLIS_HIDDEN: no window is ever shown
+	hidden:        bool, // TRELLIS_HIDDEN: passed to platform.Desc.hidden, which keeps every window hidden
 }
 
 // Reads the environment. A script that cannot be read or parsed stops init,

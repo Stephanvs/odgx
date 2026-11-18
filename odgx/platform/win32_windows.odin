@@ -2,6 +2,7 @@
 package platform
 
 import "base:runtime"
+import "core:fmt"
 import "core:math"
 import "core:strings"
 import win32 "core:sys/windows"
@@ -297,21 +298,99 @@ place_ime_windows :: proc(hwnd: win32.HWND, caret: ui.Rect, scale: f32) {
 }
 
 _window_show_impl :: proc(p: ^Platform, state: ^Window_State, activate: bool) {
+	set_show_state(p, state, .Show if activate else .Show_Inactive)
+}
+
+// What window_show and window_act ask of a window's show state.
+Show_Request :: enum u8 {
+	Show,
+	Show_Inactive,
+	Minimize,
+	Maximize,
+	Restore,
+}
+
+// What ShowWindow does for each request when the platform is not hidden.
+// SW_SHOWNA and SW_SHOW keep a maximized window maximized.
+@(rodata)
+SHOW_COMMANDS := [Show_Request]i32 {
+	.Show          = win32.SW_SHOW,
+	.Show_Inactive = win32.SW_SHOWNA,
+	.Minimize      = win32.SW_MINIMIZE,
+	.Maximize      = win32.SW_MAXIMIZE,
+	.Restore       = win32.SW_RESTORE,
+}
+
+// How a hidden window is moved: never shown, activated, or raised.
+HIDDEN_MOVE :: win32.SWP_NOACTIVATE | win32.SWP_NOZORDER | win32.SWP_NOOWNERZORDER | win32.SWP_FRAMECHANGED
+
+// The one place that changes whether a window shows, and its minimized and
+// maximized state, and the only reader of Desc.hidden. ShowWindow shows a
+// hidden window, and SW_MINIMIZE activates the next one, so a hidden window
+// takes its state from its style bits and a SetWindowPos instead, as Windows
+// gives a window created hidden with WS_MAXIMIZE.
+set_show_state :: proc(p: ^Platform, state: ^Window_State, request: Show_Request) {
 	hwnd := win32.HWND(state.native)
-	// SW_SHOWNA and SW_SHOW keep a maximized window maximized.
-	win32.ShowWindow(hwnd, win32.SW_SHOW if activate else win32.SW_SHOWNA)
-	cloak := win32.BOOL(false)
-	win32.DwmSetWindowAttribute(hwnd, u32(win32.DWMWINDOWATTRIBUTE.DWMWA_CLOAK), &cloak, size_of(cloak))
-	state.info.visible = true
+	if !p.desc.hidden {
+		win32.ShowWindow(hwnd, SHOW_COMMANDS[request])
+		if request == .Show || request == .Show_Inactive {
+			cloak := win32.BOOL(false)
+			win32.DwmSetWindowAttribute(hwnd, u32(win32.DWMWINDOWATTRIBUTE.DWMWA_CLOAK), &cloak, size_of(cloak))
+			state.info.visible = true
+		}
+		return
+	}
+	style := win32.GetWindowLongPtrW(hwnd, win32.GWL_STYLE)
+	switch request {
+	case .Show, .Show_Inactive:
+	case .Minimize:
+		win32.SetWindowLongPtrW(hwnd, win32.GWL_STYLE, style | win32.LONG_PTR(win32.WS_MINIMIZE))
+		win32.SetWindowPos(hwnd, nil, 0, 0, 0, 0, HIDDEN_MOVE | win32.SWP_NOMOVE | win32.SWP_NOSIZE)
+	case .Maximize, .Restore:
+		// Windows refuses to clear WS_MINIMIZE through SetWindowLongPtrW: only
+		// ShowWindow ends the minimized state, and it would show the window.
+		if win32.IsIconic(hwnd) {
+			fmt.eprintfln("trellis: platform: a hidden window cannot leave the minimized state without being shown, so the %v is dropped", request)
+			return
+		}
+		if request == .Maximize {
+			// Before the move, so Windows keeps the size it restores to.
+			win32.SetWindowLongPtrW(hwnd, win32.GWL_STYLE, style | win32.LONG_PTR(win32.WS_MAXIMIZE))
+			r := maximized_rect(hwnd, state.info.scale)
+			win32.SetWindowPos(hwnd, nil, r.left, r.top, r.right - r.left, r.bottom - r.top, HIDDEN_MOVE)
+		} else {
+			// Read while the window is still maximized: after that Windows
+			// reports the maximized size as the one it restores to.
+			placement := win32.WINDOWPLACEMENT {
+				length = size_of(win32.WINDOWPLACEMENT),
+			}
+			win32.GetWindowPlacement(hwnd, &placement)
+			win32.SetWindowLongPtrW(hwnd, win32.GWL_STYLE, style & ~win32.LONG_PTR(win32.WS_MAXIMIZE))
+			placement.showCmd = u32(win32.SW_HIDE)
+			win32.SetWindowPlacement(hwnd, &placement)
+		}
+	}
+}
+
+// Where Windows puts a maximized window: over the work area of its display,
+// hanging off each edge by its resize border.
+maximized_rect :: proc(hwnd: win32.HWND, scale: f32) -> win32.RECT {
+	info := win32.MONITORINFO {
+		cbSize = size_of(win32.MONITORINFO),
+	}
+	win32.GetMonitorInfoW(win32.MonitorFromWindow(hwnd, .MONITOR_DEFAULTTONEAREST), &info)
+	border := frame_thickness(scale)
+	work := info.rcWork
+	return {work.left - border, work.top - border, work.right + border, work.bottom + border}
 }
 
 _window_act_impl :: proc(p: ^Platform, w: Window, action: ui.Window_Action) {
-	hwnd := win32.HWND(p.windows[w - 1].native)
+	state := &p.windows[w - 1]
 	#partial switch _ in action {
 	case ui.Minimize_Window:
-		win32.ShowWindow(hwnd, win32.SW_MINIMIZE)
+		set_show_state(p, state, .Minimize)
 	case ui.Toggle_Maximize:
-		win32.ShowWindow(hwnd, win32.SW_RESTORE if win32.IsZoomed(hwnd) else win32.SW_MAXIMIZE)
+		set_show_state(p, state, .Restore if win32.IsZoomed(win32.HWND(state.native)) else .Maximize)
 	case ui.Close_Window:
 		// The same request as the system's close button: the host decides.
 		emit((^Win32)(p.backend), w, .Close_Requested)

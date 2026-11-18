@@ -84,6 +84,14 @@ Desc :: struct {
 	// never called from a frame, a frame never nests inside a frame.
 	on_modal_tick: proc(user: rawptr),
 	user:          rawptr,
+	// No window is ever shown, raised, or activated, whichever procedure asks:
+	// for a program a script drives on a desktop someone is using. window_show
+	// does nothing. A maximize takes the work area of the window's display and
+	// reports the window maximized, a restore brings back the size it had, and a
+	// minimize reports it occluded. A hidden window cannot leave the minimized
+	// state without being shown, so a restore or maximize after a minimize is
+	// dropped, with a line on stderr.
+	hidden:        bool,
 }
 
 Window_Info :: struct {
@@ -138,7 +146,8 @@ window_open :: proc(p: ^Platform, desc: ui.Window_Desc) -> (Window, Error) {
 }
 
 // Shows the window. With activate = false it appears without taking focus from
-// the window the user is working in, as a capture run needs.
+// the window the user is working in, as a capture run needs. Does nothing when
+// Desc.hidden is set.
 window_show :: proc(p: ^Platform, w: Window, activate := true) {
 	_window_show_impl(p, window_state(p, w), activate)
 }
@@ -163,6 +172,8 @@ window_publish :: proc(p: ^Platform, w: Window, out: ^ui.Window_Out) {
 }
 
 // Minimize, maximize, close. Clipboard and Open_Window actions are the host's.
+// With Desc.hidden, a minimize or maximize changes the window's state without
+// showing it.
 window_act :: proc(p: ^Platform, w: Window, action: ui.Window_Action) {
 	window_state(p, w)
 	_window_act_impl(p, w, action)

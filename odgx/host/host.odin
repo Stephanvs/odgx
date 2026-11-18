@@ -102,7 +102,7 @@ Window_Slot :: struct {
 	presented:   u64, // hash of the last frame actually presented in this window
 	finished_ns: i64, // when the window's last frame was presented or dropped
 	pending:     Frame_Reasons, // First, Window, Wake: why the window wants a frame besides its events and its last Next_Frame
-	shown:       bool, // shown after its first presented frame, unless TRELLIS_HIDDEN is set
+	shown:       bool, // platform.window_show was called, after its first presented frame
 }
 
 Desc :: struct {
@@ -145,7 +145,7 @@ init :: proc(h: ^Host, desc: Desc) -> (err: Error) {
 	}
 	h.creation = gpu.device_create_start(device_desc(h))
 	defer if err != nil {destroy(h)}
-	platform.init(&h.platform_layer, {app_name = desc.app_name, on_modal_tick = modal_tick, user = h}) or_return
+	platform.init(&h.platform_layer, {app_name = desc.app_name, on_modal_tick = modal_tick, user = h, hidden = h.observe.hidden}) or_return
 	startup_lap(h, .Platform)
 
 	h.fonts = desc.fonts
@@ -559,7 +559,7 @@ run_frame :: proc(h: ^Host, slot: ^Window_Slot, reasons: Frame_Reasons) {
 	}
 
 	platform.window_publish(&h.platform_layer, slot.os, r.out)
-	if presented && !slot.shown && !h.observe.hidden {
+	if presented && !slot.shown {
 		// A scripted run leaves the focus with the window the user is working in.
 		platform.window_show(&h.platform_layer, slot.os, activate = !scripted(h))
 		slot.shown = true
