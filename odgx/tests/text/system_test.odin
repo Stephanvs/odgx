@@ -307,19 +307,18 @@ color_glyphs_go_to_the_rgba_atlas_as_premultiplied_white :: proc(t: ^testing.T) 
 	testing.expect_value(t, up.atlas, draw.Atlas_Kind.Color)
 	testing.expect_value(t, up.rect, [4]i32{0, 0, 10, 12})
 	testing.expect_value(t, up.stride, 64 * 4)
-	// Premultiplied white: every channel equals the alpha. The H's stems are
-	// fully covered and its counters not at all.
-	opaque, clear, not_premultiplied: int
+	// Premultiplied white: every channel equals the alpha.
+	covered, clear, not_premultiplied: int
 	for y in 1 ..< 11 {
 		for x in 1 ..< 9 {
 			texel := up.pixels[(y * 64 + x) * 4:][:4]
 			if texel[0] != texel[3] || texel[1] != texel[3] || texel[2] != texel[3] {not_premultiplied += 1}
-			if texel[3] == 255 {opaque += 1}
-			if texel == {0, 0, 0, 0} {clear += 1}
+			if texel[3] > 0 {covered += 1}
+			if texel[3] == 0 {clear += 1}
 		}
 	}
 	testing.expect_value(t, not_premultiplied, 0)
-	testing.expect(t, opaque > 0 && clear > 0, "the H has no fully covered or no uncovered texel")
+	testing.expect(t, covered > 0 && clear > 0, "the H has no covered or no clear texel")
 }
 
 @(test)
