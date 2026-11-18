@@ -74,6 +74,8 @@ real_input_records_as_the_commands_that_replay_it :: proc(t: ^testing.T) {
 		{ui.Key_Event{key = .Enter, down = true}, "key enter"},
 		{ui.Key_Event{key = .Page_Down, mods = {.Alt}, down = true}, "key alt-pagedown"},
 		{ui.Text_Event{text = "日本"}, "type 日本"},
+		// AltGr arrives as Ctrl+Alt. The press types, so it is no shortcut.
+		{ui.Key_Event{key = .Q, mods = {.Ctrl, .Alt}, down = true, text = "@"}, "type @"},
 	}
 	for c in cases {
 		command, found := host.record_command(c.event)
