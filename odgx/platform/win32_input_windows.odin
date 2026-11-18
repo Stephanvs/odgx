@@ -342,11 +342,53 @@ input_message :: proc(p: ^Platform, w: Window, hwnd: win32.HWND, msg: win32.UINT
 		}
 		kind: ui.Pointer_Kind = .Down if change.down else .Up
 		emit_input(b, w, ui.Pointer_Event{kind = kind, pos = pos, button = change.button, mods = pointer_mods(wparam), time_ns = _now_ns_impl()})
+		// A caption button acts when the press that began on it ends on it.
+		if !change.down && change.button == .Left && win.caption_press != .Client {
+			pressed := win.caption_press
+			win.caption_press = .Client
+			if zone_at(&p.windows[w - 1].published, pos) == pressed {caption_button_clicked(p, w, pressed)}
+		}
 		// The X buttons report that they were handled by returning TRUE.
 		return 1 if msg == win32.WM_XBUTTONDOWN || msg == win32.WM_XBUTTONUP else 0, true
 
 	case win32.WM_CAPTURECHANGED:
-		if win32.HWND(uintptr(lparam)) != hwnd {release_held(b, w, win)}
+		// Only a capture lost mid-press: the release that ends a press clears
+		// `held` before it lets the capture go.
+		if win32.HWND(uintptr(lparam)) != hwnd && win.held != {} {
+			release_held(b, w, win)
+			win.caption_press = .Client
+		}
+		return 0, true
+
+	// With the custom frame, the caption and its buttons lie inside the client
+	// area but Windows reports the pointer over them as non-client. The UI still
+	// gets the pointer there, for hover and pressed looks.
+	case win32.WM_NCMOUSEMOVE:
+		pos := screen_point(hwnd, lparam, scale)
+		if draw.rect_contains(ui.Rect{max = p.windows[w - 1].info.size}, pos) {
+			track_leave(hwnd, win, .Non_Client)
+			pointer_moved(b, w, win, pos, key_mods())
+		}
+		// DefWindowProc still sees the move: it shows the snap layouts over HTMAXBUTTON.
+		return 0, false
+
+	case win32.WM_NCLBUTTONDOWN, win32.WM_NCLBUTTONDBLCLK:
+		zone: ui.Hit_Zone
+		switch wparam {
+		case win32.HTMINBUTTON:
+			zone = .Minimize
+		case win32.HTMAXBUTTON:
+			zone = .Maximize
+		case win32.HTCLOSE:
+			zone = .Close
+		}
+		pos := screen_point(hwnd, lparam, scale)
+		if zone == .Client || !draw.rect_contains(ui.Rect{max = p.windows[w - 1].info.size}, pos) {return 0, false}
+		win.pointer = pos
+		win.caption_press = zone
+		if win.held == {} {win32.SetCapture(hwnd)}
+		win.held += {.Left}
+		emit_input(b, w, ui.Pointer_Event{kind = .Down, pos = pos, button = .Left, mods = key_mods(), time_ns = _now_ns_impl()})
 		return 0, true
 
 	case win32.WM_MOUSEWHEEL, win32.WM_MOUSEHWHEEL:

@@ -49,6 +49,7 @@
 //                            published hit regions, an OpenGL 3.3 core context, SDL_PushEvent wake
 package platform
 
+import "trellis:draw"
 import "trellis:gpu"
 import "trellis:ui"
 
@@ -160,7 +161,8 @@ window_publish :: proc(p: ^Platform, w: Window, out: ^ui.Window_Out) {
 
 // Minimize, maximize, close. Clipboard and Open_Window actions are the host's.
 window_act :: proc(p: ^Platform, w: Window, action: ui.Window_Action) {
-	unimplemented()
+	window_state(p, w)
+	_window_act_impl(p, w, action)
 }
 
 // What the GPU backend renders into for this window.
@@ -203,6 +205,16 @@ os_settings :: proc(p: ^Platform) -> ui.OS_Settings {
 // A monotonic clock in nanoseconds: the only clock the host gives the UI.
 now_ns :: proc() -> i64 {
 	return _now_ns_impl()
+}
+
+// The zone of the published hit regions under `pos`: the first region that
+// contains it, else Client. Every OS file answers its hit test with this.
+@(private)
+zone_at :: proc(published: ^ui.Window_Out, pos: ui.Logical) -> ui.Hit_Zone {
+	for region in published.regions[:clamp(published.region_count, 0, len(published.regions))] {
+		if draw.rect_contains(region.rect, pos) {return region.zone}
+	}
+	return .Client
 }
 
 @(private)

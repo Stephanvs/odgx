@@ -60,6 +60,7 @@ Win32_Window :: struct {
 	pointer_inside: bool,
 	tracking:       bit_set[Tracking], // the area TrackMouseEvent watches for a leave
 	held:           bit_set[ui.Mouse_Button], // pressed inside the window; the window holds the capture while any is
+	caption_press:  ui.Hit_Zone, // the caption button a left press began on; Client while there is none
 	high_surrogate: u16, // the first half of a character that arrives in two WM_CHAR messages
 	in_size_move:   bool, // between WM_ENTERSIZEMOVE and WM_EXITSIZEMOVE
 }
@@ -131,11 +132,12 @@ _window_open_impl :: proc(p: ^Platform, index: int, desc: ui.Window_Desc) -> Err
 		chrome   = desc.chrome,
 		min_size = desc.min_size if desc.min_size != {} else DEFAULT_MIN_SIZE,
 	}
+	style := WINDOW_STYLE | (win32.WS_MAXIMIZE if desc.maximized else 0)
 	hwnd := win32.CreateWindowExW(
 		0,
 		win32.L(WINDOW_CLASS),
 		title,
-		WINDOW_STYLE,
+		style,
 		win32.CW_USEDEFAULT,
 		win32.CW_USEDEFAULT,
 		win32.CW_USEDEFAULT,
@@ -146,16 +148,31 @@ _window_open_impl :: proc(p: ^Platform, index: int, desc: ui.Window_Desc) -> Err
 		p,
 	)
 	if hwnd == nil {return .Window_Failed}
-
 	state := &p.windows[index]
 	state.native = hwnd
+
+	// Hidden and cloaked until window_show. A visible window gets a taskbar
+	// button even while cloaked (the shell asks it for WM_GETICON), so it stays
+	// hidden until the host has its first frame.
+	cloak := win32.BOOL(true)
+	win32.DwmSetWindowAttribute(hwnd, u32(win32.DWMWINDOWATTRIBUTE.DWMWA_CLOAK), &cloak, size_of(cloak))
 	dpi := win32.GetDpiForWindow(hwnd)
 	state.info.scale = f32(dpi) / 96
 	size := draw.to_target(desc.size if desc.size != {} else DEFAULT_WINDOW_SIZE, state.info.scale)
 	frame := win32.RECT{0, 0, i32(size.x + 0.5), i32(size.y + 0.5)}
 	win32.AdjustWindowRectExForDpi(&frame, WINDOW_STYLE, false, 0, dpi)
-	flags: win32.UINT = win32.SWP_NOMOVE | win32.SWP_NOZORDER | win32.SWP_NOACTIVATE
-	win32.SetWindowPos(hwnd, nil, 0, 0, frame.right - frame.left, frame.bottom - frame.top, flags)
+	// The custom frame keeps the side and bottom borders, outside what is
+	// drawn, and gives the top border to the client area.
+	if desc.chrome == .Custom {frame.top = 0}
+	// The size it restores to. A maximized window keeps WS_MAXIMIZE and has
+	// its maximized size already, so the first frame is drawn at that size.
+	placement := win32.WINDOWPLACEMENT{length = size_of(win32.WINDOWPLACEMENT)}
+	win32.GetWindowPlacement(hwnd, &placement)
+	placement.rcNormalPosition.right = placement.rcNormalPosition.left + frame.right - frame.left
+	placement.rcNormalPosition.bottom = placement.rcNormalPosition.top + frame.bottom - frame.top
+	placement.showCmd = u32(win32.SW_HIDE)
+	win32.SetWindowPlacement(hwnd, &placement)
+	state.info.maximized = bool(win32.IsZoomed(hwnd))
 	read_client_size(state)
 	// The state published so far is the zero one, in which no text field has focus.
 	ImmAssociateContextEx(hwnd, nil, 0)
@@ -189,8 +206,55 @@ place_ime_windows :: proc(hwnd: win32.HWND, caret: ui.Rect, scale: f32) {
 }
 
 _window_show_impl :: proc(p: ^Platform, state: ^Window_State, activate: bool) {
-	win32.ShowWindow(win32.HWND(state.native), win32.SW_SHOW if activate else win32.SW_SHOWNOACTIVATE)
+	hwnd := win32.HWND(state.native)
+	// SW_SHOWNA and SW_SHOW keep a maximized window maximized.
+	win32.ShowWindow(hwnd, win32.SW_SHOW if activate else win32.SW_SHOWNA)
+	cloak := win32.BOOL(false)
+	win32.DwmSetWindowAttribute(hwnd, u32(win32.DWMWINDOWATTRIBUTE.DWMWA_CLOAK), &cloak, size_of(cloak))
 	state.info.visible = true
+}
+
+_window_act_impl :: proc(p: ^Platform, w: Window, action: ui.Window_Action) {
+	hwnd := win32.HWND(p.windows[w - 1].native)
+	#partial switch _ in action {
+	case ui.Minimize_Window:
+		win32.ShowWindow(hwnd, win32.SW_MINIMIZE)
+	case ui.Toggle_Maximize:
+		win32.ShowWindow(hwnd, win32.SW_RESTORE if win32.IsZoomed(hwnd) else win32.SW_MAXIMIZE)
+	case ui.Close_Window:
+		// The same request as the system's close button: the host decides.
+		emit((^Win32)(p.backend), w, .Close_Requested)
+	}
+}
+
+// What a click on a caption button of the custom frame does. Windows answers
+// HTMINBUTTON and friends with buttons of its own, which would paint over the
+// UI, so the platform takes the press and acts on the release.
+caption_button_clicked :: proc(p: ^Platform, w: Window, zone: ui.Hit_Zone) {
+	#partial switch zone {
+	case .Minimize:
+		_window_act_impl(p, w, ui.Minimize_Window{})
+	case .Maximize:
+		_window_act_impl(p, w, ui.Toggle_Maximize{})
+	case .Close:
+		_window_act_impl(p, w, ui.Close_Window{})
+	}
+}
+
+// The height of the resize border: what the custom frame keeps of the top
+// edge for resizing, and what a maximized window hangs off the screen.
+frame_thickness :: proc(scale: f32) -> i32 {
+	dpi := u32(scale * 96 + 0.5)
+	return win32.GetSystemMetricsForDpi(win32.SM_CYFRAME, dpi) + win32.GetSystemMetricsForDpi(win32.SM_CXPADDEDBORDER, dpi)
+}
+
+@(rodata)
+HIT_CODES := [ui.Hit_Zone]win32.LRESULT {
+	.Client   = win32.HTCLIENT,
+	.Caption  = win32.HTCAPTION,
+	.Minimize = win32.HTMINBUTTON,
+	.Maximize = win32.HTMAXBUTTON,
+	.Close    = win32.HTCLOSE,
 }
 
 _window_close_impl :: proc(p: ^Platform, closed: Window) {
@@ -362,6 +426,23 @@ window_proc :: proc "system" (hwnd: win32.HWND, msg: win32.UINT, wparam: win32.W
 	switch msg {
 	case win32.WM_SETTINGCHANGE:
 		read_wheel_settings(b)
+	case win32.WM_NCCALCSIZE:
+		if wparam == 0 || b.windows[w - 1].chrome != .Custom {break}
+		params := (^win32.NCCALCSIZE_PARAMS)(rawptr(uintptr(lparam)))
+		top := params.rgrc[0].top
+		win32.DefWindowProcW(hwnd, msg, wparam, lparam)
+		params.rgrc[0].top = top
+		// Maximized, the window hangs off every edge of the screen by its border.
+		if win32.IsZoomed(hwnd) {params.rgrc[0].top += frame_thickness(state.info.scale)}
+		return 0
+	case win32.WM_NCHITTEST:
+		if b.windows[w - 1].chrome != .Custom {break}
+		// The side and bottom borders are still Windows' own.
+		if hit := win32.DefWindowProcW(hwnd, msg, wparam, lparam); hit != win32.HTCLIENT {return hit}
+		point := win32.POINT{win32.GET_X_LPARAM(lparam), win32.GET_Y_LPARAM(lparam)}
+		win32.ScreenToClient(hwnd, &point)
+		if !win32.IsZoomed(hwnd) && point.y < frame_thickness(state.info.scale) {return win32.HTTOP}
+		return HIT_CODES[zone_at(&state.published, draw.to_logical({f32(point.x), f32(point.y)}, state.info.scale))]
 	case win32.WM_SETCURSOR:
 		// Elsewhere (a resize border) DefWindowProc picks the cursor.
 		if win32.LOWORD(lparam) == win32.HTCLIENT {
