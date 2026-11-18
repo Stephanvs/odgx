@@ -26,7 +26,6 @@ atlas_list :: proc(clear: draw.Color, upload: draw.Texture_Upload, instances: ..
 coverage_strip := [3]u8{255, 128, 0}
 
 // 2 x 2 premultiplied texels: red, half green, transparent, blue.
-@(private = "file")
 color_texels := [16]u8{255, 0, 0, 255, 0, 128, 0, 128, 0, 0, 0, 0, 0, 0, 255, 255}
 
 // Black ink over white, from mono page 2.

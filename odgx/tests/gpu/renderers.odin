@@ -25,12 +25,14 @@ Picture :: struct {
 	img:      image.Image,
 }
 
+// Draws `list` with `renderer`. The caller deletes the pixels.
 render :: proc(t: ^testing.T, renderer: Renderer, list: ^draw.List, loc := #caller_location) -> Picture {
 	img, err := RENDER[renderer](list)
 	testing.expectf(t, err == .None, "%v failed: %v", renderer, err, loc = loc)
 	return {renderer, img}
 }
 
+// The RGBA of pixel (x, y).
 pixel :: proc(p: Picture, x, y: int) -> [4]u8 {
 	i := (y * p.img.width + x) * 4
 	return {p.img.pixels[i], p.img.pixels[i + 1], p.img.pixels[i + 2], p.img.pixels[i + 3]}
