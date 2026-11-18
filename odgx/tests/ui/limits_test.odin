@@ -1,6 +1,7 @@
 package ui_test
 
 import "core:testing"
+import "trellis:draw"
 import "trellis:text"
 import "trellis:ui"
 
@@ -114,4 +115,56 @@ a_limit_hit_in_the_first_pass_is_reported_though_the_last_pass_fits :: proc(t: ^
 	r := ui.frame(&d.cx, {time_ns = 16_000_000, events = events, size = {200, 200}, scale = 1}, hide_on_scroll, &s)
 	testing.expect(t, !s.shown)
 	testing.expect_value(t, r.over_limit, ui.Limits_Hit{.Boxes})
+}
+
+// What a debug build panics with when a transform table is full.
+TRANSFORM_LIMIT_MESSAGE :: "TRELLIS: transform limit; a frame and each canvas hold 65,535 transforms, and a transform that differs from the one before takes one"
+
+Canvases_App :: struct {
+	canvases, rects: int,
+}
+
+// `canvases` canvases of `rects` rects each, under two transforms that
+// alternate, so every rect takes a transform of its own.
+alternating_transforms :: proc(cx: ^ui.Context, user: rawptr) {
+	s := (^Canvases_App)(user)
+	if ui.h_flex(cx) {
+		for c in 0 ..< s.canvases {
+			if ui.canvas(cx, {w = ui.px(10), h = ui.px(10)}, id = c) {
+				for i in 0 ..< s.rects {
+					ui.draw_rect(cx, {{0, 0}, {1, 1}}, {255, 0, 0, 255}, xf = draw.Xform{scale = 1, offset = {f32(i % 2), 0}})
+				}
+			}
+		}
+	}
+}
+
+@(test)
+a_canvas_past_its_transform_table_reports_it_and_keeps_what_fit :: proc(t: ^testing.T) {
+	d: Direct
+	direct_init(t, &d, {frame_arena_mib = 256})
+	defer direct_destroy(&d)
+	s := Canvases_App{canvases = 1, rects = 70_000}
+
+	when ODIN_DEBUG {testing.expect_assert(t, TRANSFORM_LIMIT_MESSAGE)}
+	r := ui.frame(&d.cx, {size = {200, 100}, scale = 1}, alternating_transforms, &s)
+	testing.expect_value(t, r.over_limit, ui.Limits_Hit{.Transforms})
+	// The canvas's table holds canvas coordinates and 65,534 transforms.
+	testing.expect_value(t, len(r.draw.instances), 65_534)
+}
+
+@(test)
+a_frame_past_the_draw_lists_transform_table_reports_it_and_draws_what_fit :: proc(t: ^testing.T) {
+	d: Direct
+	direct_init(t, &d, {frame_arena_mib = 256})
+	defer direct_destroy(&d)
+	s := Canvases_App{canvases = 2, rects = 40_000}
+
+	when ODIN_DEBUG {testing.expect_assert(t, TRANSFORM_LIMIT_MESSAGE)}
+	r := ui.frame(&d.cx, {size = {200, 100}, scale = 1}, alternating_transforms, &s)
+	testing.expect_value(t, r.over_limit, ui.Limits_Hit{.Transforms})
+	// The list's table holds the identity and 65,534 transforms: the first
+	// canvas's 40,000 and 25,534 of the second's.
+	testing.expect_value(t, len(r.draw.xforms), 65_535)
+	testing.expect_value(t, len(r.draw.instances), 65_534)
 }

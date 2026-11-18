@@ -91,17 +91,19 @@ Limit :: enum u8 {
 	Instances,
 	Commands, // draw.MAX_CMDS: every retained draw takes a command of its own
 	Clips, // the draw list's clip table: an instance whose clip differs from the one before it takes an entry
+	Transforms, // a canvas's transform table, and the draw list's: a transform that differs from the one before it takes an entry
 }
 Limits_Hit :: distinct bit_set[Limit; u8]
 
 @(private, rodata)
 LIMIT_MESSAGES := [Limit]string {
-	.Boxes     = "TRELLIS: box limit; use uniform_list for long lists or raise Limits.max_boxes",
-	.Depth     = "TRELLIS: depth limit; raise Limits.max_depth",
-	.Slots     = "TRELLIS: state table full; raise Limits.max_slots",
-	.Instances = "TRELLIS: instance limit; raise Limits.max_instances",
-	.Commands  = "TRELLIS: draw command limit; a frame holds draw.MAX_CMDS commands, and each retained draw takes one",
-	.Clips     = "TRELLIS: clip limit; a frame holds 65,535 clips, and each label that overflows its box needs one of its own",
+	.Boxes      = "TRELLIS: box limit; use uniform_list for long lists or raise Limits.max_boxes",
+	.Depth      = "TRELLIS: depth limit; raise Limits.max_depth",
+	.Slots      = "TRELLIS: state table full; raise Limits.max_slots",
+	.Instances  = "TRELLIS: instance limit; raise Limits.max_instances",
+	.Commands   = "TRELLIS: draw command limit; a frame holds draw.MAX_CMDS commands, and each retained draw takes one",
+	.Clips      = "TRELLIS: clip limit; a frame holds 65,535 clips, and each label that overflows its box needs one of its own",
+	.Transforms = "TRELLIS: transform limit; a frame and each canvas hold 65,535 transforms, and a transform that differs from the one before takes one",
 }
 
 // The policy written on Limits, in one place.
