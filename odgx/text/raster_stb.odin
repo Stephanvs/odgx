@@ -5,12 +5,6 @@ import "core:mem"
 import "core:mem/virtual"
 import stbtt "vendor:stb/truetype"
 
-// The distance an Sdf glyph's field spans on each side of the outline, in
-// texels of the reference size. The outline sits at 128; each texel outward
-// subtracts 128 / SDF_RANGE_TEXELS, each texel inward adds it, clamped to 0 and
-// 255. The Glyph_Sdf shader needs this to turn the field into coverage.
-SDF_RANGE_TEXELS :: 4
-
 // One glyph through whichever rasterizer the system holds. The status is Ready
 // when the bitmap has a size and pixels, which live in the rasterizer's scratch
 // memory until its next call. Empty: the outline covers no pixel at this size.

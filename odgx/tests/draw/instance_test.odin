@@ -3,7 +3,6 @@ package draw_test
 
 import "core:testing"
 import "trellis:draw"
-import "trellis:text"
 
 @(test)
 instance_is_64_bytes_in_shader_field_order :: proc(t: ^testing.T) {
@@ -73,8 +72,6 @@ a_distance_field_glyph_carries_the_range_its_field_was_written_with :: proc(t: ^
 		draw.sprite_instance({{10, 10}, {18, 26}}, {0.25, 0.5, 0.375, 0.75}, 3, ink, .Glyph_Sdf),
 		draw.Instance{kind = .Glyph_Sdf, rect = {10, 10, 18, 26}, data = {0.25, 0.5, 0.375, 0.75}, color = ink, param = {4, 0}, page = 3},
 	)
-	// The rasterizer writes its fields with this range.
-	testing.expect_value(t, draw.SDF_RANGE_TEXELS, text.SDF_RANGE_TEXELS)
 }
 
 @(test)

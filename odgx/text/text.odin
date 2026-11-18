@@ -64,6 +64,10 @@ Face :: struct {
 MAX_FACES :: 32
 MAX_STACK :: 8
 
+// The range the rasterizer writes an Sdf glyph's field with, in texels of the
+// reference size: the one value the Glyph_Sdf shader reads (see draw).
+SDF_RANGE_TEXELS :: draw.SDF_RANGE_TEXELS
+
 Font_Set :: struct {
 	faces:      [MAX_FACES]Face,
 	face_count: int,
