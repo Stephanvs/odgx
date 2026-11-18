@@ -385,14 +385,13 @@ _pump_impl :: proc(p: ^Platform, timeout_ms: i64, waitables: []rawptr, out: ^[dy
 	b.event_allocator = event_allocator
 	b.ctx = context
 	defer b.out = nil
-	had_pending := b.pending_input_len > 0
+	start := len(out)
 	for event in b.pending_input[:b.pending_input_len] {
 		append(out, Event_Out{window = event.window, event = event_with_text_in(event.event, event_allocator, b.allocator)})
 	}
 	b.pending_input_len = 0
 	for &kinds, i in b.pending {
 		for kind in kinds {append(out, Event_Out{window = Window(i + 1), event = ui.Window_Event{kind = kind}})}
-		had_pending ||= kinds != {}
 		kinds = {}
 	}
 
@@ -401,8 +400,11 @@ _pump_impl :: proc(p: ^Platform, timeout_ms: i64, waitables: []rawptr, out: ^[dy
 	for waitable, i in waitables {handles[i + 1] = win32.HANDLE(waitable)}
 	msg: win32.MSG
 	// The wait only reports messages that arrived after the queue was last
-	// looked at, so a message already queued must skip it.
-	if !had_pending && !win32.PeekMessageW(&msg, nil, 0, 0, win32.PM_NOREMOVE) {
+	// looked at, so a message already queued must skip it. The look itself
+	// delivers what other threads sent, even when it finds nothing posted, and
+	// an event that delivery emitted must skip it too.
+	queued := win32.PeekMessageW(&msg, nil, 0, 0, win32.PM_NOREMOVE)
+	if !queued && len(out) == start {
 		timeout := win32.INFINITE if timeout_ms < 0 else win32.DWORD(min(timeout_ms, i64(win32.INFINITE - 1)))
 		win32.MsgWaitForMultipleObjects(u32(len(waitables) + 1), &handles[0], false, timeout, win32.QS_ALLINPUT)
 	}
