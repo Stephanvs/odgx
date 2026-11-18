@@ -38,6 +38,22 @@ _window_act_impl :: proc(p: ^Platform, w: Window, action: ui.Window_Action) {
 	unimplemented()
 }
 
+_window_info_impl :: proc(state: ^Window_State) -> Window_Info {
+	unimplemented()
+}
+
+_os_settings_impl :: proc(p: ^Platform) -> ui.OS_Settings {
+	unimplemented()
+}
+
+_clipboard_read_impl :: proc(p: ^Platform, allocator: runtime.Allocator) -> (text: string, ok: bool) {
+	unimplemented()
+}
+
+_clipboard_write_impl :: proc(p: ^Platform, s: string) {
+	unimplemented()
+}
+
 _surface_target_impl :: proc(state: ^Window_State) -> gpu.Target {
 	unimplemented()
 }

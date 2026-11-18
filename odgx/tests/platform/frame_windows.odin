@@ -137,3 +137,31 @@ the_window_keeps_its_minimum_size :: proc(t: ^testing.T) {
 	frame := [2]i32{(window.right - window.left) - client.right, (window.bottom - window.top) - client.bottom}
 	testing.expect_value(t, limits.ptMinTrackSize, win32.POINT{20 + frame.x, 20 + frame.y})
 }
+
+@(test)
+a_window_stays_hidden_and_cloaked_until_it_is_shown_but_still_renders :: proc(t: ^testing.T) {
+	f: Fixture
+	if !fixture_open(&f, t, chrome = .Custom) {return}
+	defer fixture_close(&f)
+
+	cloaked: u32
+	win32.DwmGetWindowAttribute(f.hwnd, u32(win32.DWMWINDOWATTRIBUTE.DWMWA_CLOAKED), &cloaked, size_of(cloaked))
+	testing.expect_value(t, cloaked, 1) // DWM_CLOAKED_APP: by the platform, not the shell
+	testing.expect_value(t, bool(win32.IsWindowVisible(f.hwnd)), false)
+	info := platform.window_info(&f.p, f.w)
+	testing.expect_value(t, info.visible, false)
+	// The host draws the first frame before it shows the window.
+	testing.expect_value(t, info.occluded, false)
+}
+
+@(test)
+the_frame_is_dark :: proc(t: ^testing.T) {
+	f: Fixture
+	if !fixture_open(&f, t) {return}
+	defer fixture_close(&f)
+
+	dark: win32.BOOL
+	hr := win32.DwmGetWindowAttribute(f.hwnd, u32(win32.DWMWINDOWATTRIBUTE.DWMWA_USE_IMMERSIVE_DARK_MODE), &dark, size_of(dark))
+	testing.expect_value(t, hr, 0)
+	testing.expect_value(t, dark, true)
+}

@@ -147,7 +147,7 @@ window_close :: proc(p: ^Platform, w: Window) {
 }
 
 window_info :: proc(p: ^Platform, w: Window) -> Window_Info {
-	return window_state(p, w).info
+	return _window_info_impl(window_state(p, w))
 }
 
 // Stores a copy of the window's published state (cursor, IME caret, hit
@@ -189,17 +189,20 @@ wake :: proc "contextless" (p: ^Platform) {
 	_wake_impl(p)
 }
 
+// Lines end in a line feed in both directions; the OS's own line ends are
+// converted. Not ok when the clipboard holds no text or another program keeps
+// it open.
 clipboard_read :: proc(p: ^Platform, allocator := context.allocator) -> (text: string, ok: bool) {
-	unimplemented()
+	return _clipboard_read_impl(p, allocator)
 }
 
 clipboard_write :: proc(p: ^Platform, s: string) {
-	unimplemented()
+	_clipboard_write_impl(p, s)
 }
 
 // Double-click time, caret blink rate, and drag threshold from the OS.
 os_settings :: proc(p: ^Platform) -> ui.OS_Settings {
-	unimplemented()
+	return _os_settings_impl(p)
 }
 
 // A monotonic clock in nanoseconds: the only clock the host gives the UI.

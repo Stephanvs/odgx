@@ -9,6 +9,22 @@ import "trellis:draw"
 import "trellis:gpu"
 import "trellis:ui"
 
+foreign import user32 "system:User32.lib"
+
+@(default_calling_convention = "system")
+foreign user32 {
+	GetDoubleClickTime :: proc() -> win32.UINT ---
+	// INFINITE when the caret does not blink.
+	GetCaretBlinkTime :: proc() -> win32.UINT ---
+}
+
+// How often clipboard_read and clipboard_write try to open a clipboard that
+// another program holds open, a millisecond apart.
+CLIPBOARD_TRIES :: 5
+
+DWM_CLOAKED_SHELL :: 0x2
+DWM_CLOAKED_INHERITED :: 0x4
+
 WINDOW_CLASS :: "TrellisWindow"
 WINDOW_STYLE :: win32.WS_OVERLAPPEDWINDOW
 DEFAULT_WINDOW_SIZE :: ui.Logical{1280, 800}
@@ -33,6 +49,9 @@ Win32 :: struct {
 	instance:          win32.HINSTANCE,
 	// Auto-reset: a wake that comes while no pump waits ends the next wait.
 	wake_event:        win32.HANDLE,
+	// Owns what clipboard_write puts on the clipboard: a message-only window,
+	// so it works with no window open.
+	clipboard_owner:   win32.HWND,
 	// The window being created, so WM_NCCREATE can record its HWND.
 	creating:          int,
 	windows:           [MAX_WINDOWS]Win32_Window,
@@ -109,6 +128,7 @@ _init_impl :: proc(p: ^Platform) -> Error {
 		free(b)
 		return .Init_Failed
 	}
+	b.clipboard_owner = win32.CreateWindowExW(0, win32.L("STATIC"), nil, 0, 0, 0, 0, 0, win32.HWND_MESSAGE, nil, b.instance, nil)
 	p.backend = b
 	return .None
 }
@@ -116,9 +136,80 @@ _init_impl :: proc(p: ^Platform) -> Error {
 _destroy_impl :: proc(p: ^Platform) {
 	b := (^Win32)(p.backend)
 	discard_pending_input(b)
+	if b.clipboard_owner != nil {win32.DestroyWindow(b.clipboard_owner)}
 	win32.UnregisterClassW(win32.L(WINDOW_CLASS), b.instance)
 	win32.CloseHandle(b.wake_event)
 	free(b)
+}
+
+_window_info_impl :: proc(state: ^Window_State) -> Window_Info {
+	hwnd := win32.HWND(state.native)
+	// Cloaked by the shell: on another virtual desktop. The platform's own
+	// cloak, before window_show, does not count: the first frame is drawn then.
+	cloaked: u32
+	win32.DwmGetWindowAttribute(hwnd, u32(win32.DWMWINDOWATTRIBUTE.DWMWA_CLOAKED), &cloaked, size_of(cloaked))
+	state.info.occluded = bool(win32.IsIconic(hwnd)) || cloaked & (DWM_CLOAKED_SHELL | DWM_CLOAKED_INHERITED) != 0
+	return state.info
+}
+
+_os_settings_impl :: proc(p: ^Platform) -> ui.OS_Settings {
+	blink := GetCaretBlinkTime()
+	return {
+		double_click_ms = i64(GetDoubleClickTime()),
+		// Logical pixels are pixels at 96 DPI.
+		drag_threshold  = f32(win32.GetSystemMetricsForDpi(win32.SM_CXDRAG, 96)),
+		caret_blink_ms  = -1 if blink == win32.INFINITE else i64(blink),
+	}
+}
+
+open_clipboard :: proc(owner: win32.HWND) -> bool {
+	for try in 0 ..< CLIPBOARD_TRIES {
+		if win32.OpenClipboard(owner) {return true}
+		if try + 1 < CLIPBOARD_TRIES {win32.Sleep(1)}
+	}
+	return false
+}
+
+_clipboard_read_impl :: proc(p: ^Platform, allocator: runtime.Allocator) -> (text: string, ok: bool) {
+	b := (^Win32)(p.backend)
+	if !open_clipboard(b.clipboard_owner) {return "", false}
+	defer win32.CloseClipboard()
+	handle := win32.GetClipboardData(win32.CF_UNICODETEXT)
+	if handle == nil {return "", false}
+	data := ([^]u16)(win32.GlobalLock(win32.HGLOBAL(handle)))
+	if data == nil {return "", false}
+	defer win32.GlobalUnlock(win32.HGLOBAL(handle))
+	units := data[:win32.GlobalSize(handle) / 2]
+	for unit, i in units {
+		if unit == 0 {
+			units = units[:i]
+			break
+		}
+	}
+	crlf, err := win32.utf16_to_utf8(units, context.temp_allocator)
+	if err != nil {return "", false}
+	lf, allocated := strings.replace_all(crlf, "\r\n", "\n", allocator)
+	return lf if allocated else strings.clone(crlf, allocator), true
+}
+
+_clipboard_write_impl :: proc(p: ^Platform, s: string) {
+	b := (^Win32)(p.backend)
+	lines, _ := strings.replace_all(s, "\n", "\r\n", context.temp_allocator)
+	units := win32.utf8_to_utf16(lines, context.temp_allocator)
+	// GMEM_MOVEABLE, as the clipboard requires; it owns the memory once SetClipboardData succeeds.
+	memory := win32.GlobalAlloc(win32.GMEM_MOVEABLE, uint(len(units) + 1) * 2)
+	if memory == nil {return}
+	data := ([^]u16)(win32.GlobalLock(win32.HGLOBAL(memory)))
+	copy(data[:len(units)], units)
+	data[len(units)] = 0
+	win32.GlobalUnlock(win32.HGLOBAL(memory))
+	if !open_clipboard(b.clipboard_owner) {
+		win32.GlobalFree(memory)
+		return
+	}
+	defer win32.CloseClipboard()
+	win32.EmptyClipboard()
+	if win32.SetClipboardData(win32.CF_UNICODETEXT, win32.HANDLE(memory)) == nil {win32.GlobalFree(memory)}
 }
 
 _wake_impl :: proc "contextless" (p: ^Platform) {
@@ -157,6 +248,9 @@ _window_open_impl :: proc(p: ^Platform, index: int, desc: ui.Window_Desc) -> Err
 	// hidden until the host has its first frame.
 	cloak := win32.BOOL(true)
 	win32.DwmSetWindowAttribute(hwnd, u32(win32.DWMWINDOWATTRIBUTE.DWMWA_CLOAK), &cloak, size_of(cloak))
+	// The frame and the system menu match the dark UI. ui has no light theme to ask for.
+	dark := win32.BOOL(true)
+	win32.DwmSetWindowAttribute(hwnd, u32(win32.DWMWINDOWATTRIBUTE.DWMWA_USE_IMMERSIVE_DARK_MODE), &dark, size_of(dark))
 	dpi := win32.GetDpiForWindow(hwnd)
 	state.info.scale = f32(dpi) / 96
 	size := window_size_for_client(draw.to_target(desc.size if desc.size != {} else DEFAULT_WINDOW_SIZE, state.info.scale), desc.chrome, dpi)
@@ -470,9 +564,9 @@ window_proc :: proc "system" (hwnd: win32.HWND, msg: win32.UINT, wparam: win32.W
 		emit(b, w, .Close_Requested)
 		return 0
 	case win32.WM_SIZE:
-		state.info.occluded = wparam == win32.SIZE_MINIMIZED
 		state.info.maximized = wparam == win32.SIZE_MAXIMIZED
-		if !state.info.occluded {read_client_size(state)}
+		// A minimized window keeps the size it will come back at.
+		if wparam != win32.SIZE_MINIMIZED {read_client_size(state)}
 		emit(b, w, .Resized)
 		// The new size is presented before Windows draws the next step of the drag.
 		if b.windows[w - 1].in_size_move {modal_tick(p)}
