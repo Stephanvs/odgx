@@ -414,7 +414,7 @@ Each pass is a loop over a pre-order index list, with no recursion.
 - *Findings, in checking builds:* a build procedure that is not repeatable, and a control with no name. They are reported with a call site in `Frame_Result.findings` and not asserted, because the frame they describe was still built and shown correctly.
 - *Assertions, because these are programmer errors:*
   - a duplicate id (debug builds);
-  - nested frames or ticks (`ensure`);
+  - a nested frame (`ensure`); a nested tick does no work and marks the windows due instead (section 1.4);
   - writing past a retained layer's capacity, or drawing a layer too far from the world origin for the zoom;
   - a canvas drawing procedure outside a canvas;
   - a stale retained handle;
