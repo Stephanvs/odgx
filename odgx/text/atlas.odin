@@ -1,6 +1,7 @@
 package text
 
 import "core:mem"
+import "core:mem/virtual"
 import "trellis:draw"
 
 // One atlas texture-array slice. The CPU copy is the source of truth: the GPU
@@ -8,7 +9,7 @@ import "trellis:draw"
 // `pixels` after a device loss.
 Page :: struct {
 	pixels:     []u8,
-	skyline:    [dynamic][2]i32, // skyline packer: (x, y) of each step, left to right
+	skyline:    [dynamic][2]i32, // skyline packer: (x, y) of each step, left to right; fixed capacity
 	last_used:  u64, // frame of the last glyph lookup that hit this page
 	generation: u32, // bumps on reset; cached glyphs with an older generation are stale
 	dirty:      [4]i32, // x, y, w, h written since the last flush; w == 0 means clean
@@ -19,6 +20,7 @@ Atlas :: struct {
 	page_size: i32,
 	pages:     [dynamic]Page, // grows to pages_max, never beyond
 	pages_max: int,
+	memory:    virtual.Arena, // reserved for pages_max pages, committed as pages are added
 	pressure:  bool, // an allocation failed this frame: evict at the next begin_frame
 }
 
@@ -27,22 +29,20 @@ MAX_PAGES :: 64
 
 @(private)
 atlas_init :: proc(a: ^Atlas, kind: draw.Atlas_Kind, page_size: i32, pages_max: int, allocator: mem.Allocator) -> Error {
-	pages, err := make([dynamic]Page, 0, pages_max, allocator)
 	a^ = {
 		kind      = kind,
 		page_size = page_size,
-		pages     = pages,
 		pages_max = pages_max,
 	}
+	err: mem.Allocator_Error
+	a.pages, err = make([dynamic]Page, 0, pages_max, allocator)
+	if err == nil {err = virtual.arena_init_static(&a.memory, uint(pages_max * atlas_page_bytes(kind, page_size)), 0)}
 	return .None if err == nil else .Out_Of_Memory
 }
 
 @(private)
 atlas_destroy :: proc(a: ^Atlas) {
-	for &page in a.pages {
-		delete(page.pixels, a.pages.allocator)
-		delete(page.skyline)
-	}
+	if a.memory.curr_block != nil {virtual.arena_destroy(&a.memory)}
 	delete(a.pages)
 	a^ = {}
 }
@@ -56,6 +56,22 @@ atlas_texel_bytes :: proc(kind: draw.Atlas_Kind) -> int {
 		return 4
 	}
 	unreachable()
+}
+
+// The bytes of the largest bitmap a page of this size takes: one texel of
+// padding on each side leaves page_size - 2 for the glyph.
+@(private)
+atlas_bitmap_bytes :: proc(kind: draw.Atlas_Kind, page_size: i32) -> int {
+	side := int(page_size) - 2
+	return side * side * atlas_texel_bytes(kind)
+}
+
+// The bytes one page takes from its atlas's reservation: its texels, then its
+// skyline at the alignment a skyline step needs.
+@(private = "file")
+atlas_page_bytes :: proc(kind: draw.Atlas_Kind, page_size: i32) -> int {
+	texels := int(page_size) * int(page_size) * atlas_texel_bytes(kind)
+	return mem.align_forward_int(texels, align_of([2]i32)) + int(page_size) * size_of([2]i32)
 }
 
 // Packs a `size` rectangle (glyph plus one texel of padding on each side).
@@ -86,19 +102,19 @@ atlas_alloc :: proc(a: ^Atlas, size: [2]i32, frame: u64) -> (page: draw.Page_Ind
 	return index, origin, ok
 }
 
+// Takes the next page's memory from the reservation in one piece, so a page is
+// either added whole or not at all. Fresh memory is zero, which every padding
+// texel needs.
 @(private = "file")
 atlas_add_page :: proc(a: ^Atlas) -> bool {
-	texels := int(a.page_size) * int(a.page_size)
-	pixels, pixels_err := make([]u8, texels * atlas_texel_bytes(a.kind), a.pages.allocator)
-	if pixels_err != nil {return false}
+	block, err := virtual.arena_alloc(&a.memory, uint(atlas_page_bytes(a.kind, a.page_size)), align_of([2]i32))
+	if err != nil {return false}
+	texels := int(a.page_size) * int(a.page_size) * atlas_texel_bytes(a.kind)
 	// One step per texel column is the most a skyline can hold, so it never grows.
-	skyline, skyline_err := make([dynamic][2]i32, 0, int(a.page_size), a.pages.allocator)
-	if skyline_err != nil {
-		delete(pixels, a.pages.allocator)
-		return false
-	}
+	steps := mem.slice_data_cast([][2]i32, block[mem.align_forward_int(texels, align_of([2]i32)):])
+	skyline := mem.buffer_from_slice(steps[:a.page_size])
 	append(&skyline, [2]i32{0, 0})
-	append(&a.pages, Page{pixels = pixels, skyline = skyline})
+	append(&a.pages, Page{pixels = block[:texels], skyline = skyline})
 	return true
 }
 
