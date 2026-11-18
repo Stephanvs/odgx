@@ -201,7 +201,11 @@ paint_box :: proc(cx: ^Context, f: ^Frame, b: ^Box) -> bool {
 	#partial switch b.role {
 	case .Label:
 		if text_color == {} {text_color = th.colors.text}
-		return paint_label(cx, f, b, clip_px, text_color)
+		edit, editing := b.deco.(Edit_Decoration)
+		if editing {paint_selection(cx, f, b, edit, clip_px) or_return}
+		paint_label(cx, f, b, clip_px, text_color) or_return
+		if editing {paint_caret(cx, f, b, edit, clip_px, text_color) or_return}
+		return true
 	case .Icon:
 		if text_color == {} {text_color = th.colors.icon}
 		return paint_icon(cx, f, b, clip, text_color)
@@ -264,6 +268,52 @@ paint_label :: proc(cx: ^Context, f: ^Frame, b: ^Box, clip_px: draw.Rect, color:
 			at := pen + (glyphs[end - 1].x_em + glyphs[end - 1].advance_em) * px if end > 0 else pen
 			for g in ellipsis.glyphs {glyph_instance(cx, f, g, at, baseline, px, color, clip) or_return}
 		}
+	}
+	return true
+}
+
+// The caret's width in logical px, as in Zed.
+@(private)
+CARET_WIDTH :: 2
+
+// The x of byte `at` of a label's single line, in target px.
+@(private = "file")
+label_x :: proc(cx: ^Context, b: ^Box, at: int) -> f32 {
+	x := b.rect.min.x + b.style.pad[3]
+	if b.run != nil {x += text.caret_x(b.run, text_px(cx, b), at)}
+	return x * cx.input.scale
+}
+
+// A text field's selection, behind its text, over the label's full height.
+@(private = "file")
+paint_selection :: proc(cx: ^Context, f: ^Frame, b: ^Box, edit: Edit_Decoration, clip_px: draw.Rect) -> bool {
+	lo, hi := min(edit.caret, edit.anchor), max(edit.caret, edit.anchor)
+	if lo == hi {return true}
+	scale := cx.input.scale
+	inst := draw.rect_instance(snap({{label_x(cx, b, lo), b.rect.min.y * scale}, {label_x(cx, b, hi), b.rect.max.y * scale}}), cx.desc.theme.colors.text_selection_background)
+	inst.clip = draw.push_clip(&f.draw, clip_px)
+	return draw.push(&f.draw, inst)
+}
+
+// A composition's underline, one physical pixel under the baseline, and the
+// caret in text_accent, over the text.
+@(private = "file")
+paint_caret :: proc(cx: ^Context, f: ^Frame, b: ^Box, edit: Edit_Decoration, clip_px: draw.Rect, color: Color) -> bool {
+	scale := cx.input.scale
+	clip := draw.push_clip(&f.draw, clip_px)
+	if edit.compose[0] != edit.compose[1] {
+		thickness := max(1, math.round(scale))
+		ascent := text.line_metrics(cx.desc.text_system, b.style.font, text_px(cx, b) * scale).ascent
+		y := math.round(b.rect.min.y * scale + ascent) + thickness
+		inst := draw.rect_instance(snap({{label_x(cx, b, edit.compose[0]), y}, {label_x(cx, b, edit.compose[1]), y + thickness}}), color)
+		inst.clip = clip
+		draw.push(&f.draw, inst) or_return
+	}
+	if edit.caret_visible {
+		x := math.round(label_x(cx, b, edit.caret))
+		inst := draw.rect_instance({{x, math.round(b.rect.min.y * scale)}, {x + max(1, math.round(CARET_WIDTH * scale)), math.round(b.rect.max.y * scale)}}, cx.desc.theme.colors.text_accent)
+		inst.clip = clip
+		draw.push(&f.draw, inst) or_return
 	}
 	return true
 }

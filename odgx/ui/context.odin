@@ -370,6 +370,7 @@ frame :: proc(cx: ^Context, input: Frame_Input, build: Build_Proc, user: rawptr)
 
 	publish_cursor(cx)
 	if cx.focus_requests != {} {resolve_focus(cx)}
+	publish_ime(cx)
 	animating := animate(cx)
 	paint(cx)
 	text.flush_uploads(ts, &f.draw)
@@ -463,6 +464,42 @@ publish_cursor :: proc(cx: ^Context) {
 			return
 		}
 	}
+}
+
+// The input method's view of the focused text field, from the Edit_Decoration
+// on its label (field, then its clipping box, then the label). The label's text
+// is what the field shows, a composition included, so its byte offsets convert
+// to UTF-16 here, the one place that does.
+@(private = "file")
+publish_ime :: proc(cx: ^Context) {
+	cx.out.ime = {}
+	f := cx.curr
+	if cx.ix.focused == 0 {return}
+	for &field in f.boxes[1:] {
+		if field.id != cx.ix.focused {continue}
+		if field.role != .Text_Field || field.first == 0 {return}
+		label := &f.boxes[f.boxes[field.first].first]
+		edit, ok := label.deco.(Edit_Decoration)
+		if !ok {return}
+		shown := "" if edit.placeholder else label.label
+		x := label.rect.min.x + label.style.pad[3]
+		if label.run != nil {x += text.caret_x(label.run, text_px(cx, label), edit.caret)}
+		lo, hi := min(edit.caret, edit.anchor), max(edit.caret, edit.anchor)
+		cx.out.ime = {
+			active          = true,
+			caret           = {{x, label.rect.min.y}, {x + CARET_WIDTH, label.rect.max.y}},
+			selection_utf16 = {utf16_offset(shown, lo), utf16_offset(shown, hi)},
+			marked_utf16    = {utf16_offset(shown, edit.compose[0]), utf16_offset(shown, edit.compose[1])},
+		}
+		return
+	}
+}
+
+// How many UTF-16 code units the first `at` bytes of `s` take.
+@(private = "file")
+utf16_offset :: proc(s: string, at: int) -> (n: int) {
+	for c in s[:at] {n += 2 if c >= 0x10000 else 1}
+	return
 }
 
 @(private = "file")
@@ -607,11 +644,15 @@ MAX_HIT_REGIONS :: 64
 // ask in (NSTextInputClient, IMM32). Everything else in ui counts UTF-8 bytes.
 // The conversion happens once, in publish_window_out, and the field names say
 // which unit they hold.
+//
+// The field's text here is what it shows: its text with the composition at
+// the caret. While composing, the selection is the caret inside the
+// composition.
 Ime_State :: struct {
 	active:          bool, // a text field has focus
 	caret:           Rect, // window space: where the candidate window goes
 	selection_utf16: [2]int, // selection within the field
-	marked_utf16:    [2]int, // composition range within the field
+	marked_utf16:    [2]int, // composition range within the field; empty = none
 }
 
 // Plain data with no pointers, so a copy is a copy: the platform keeps its own

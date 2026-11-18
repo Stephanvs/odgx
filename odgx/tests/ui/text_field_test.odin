@@ -1,0 +1,309 @@
+package ui_test
+
+import "core:mem"
+import "core:strings"
+import "core:testing"
+import "trellis:ui"
+import "trellis:uitest"
+
+Field_App :: struct {
+	field:              ui.Text_Field,
+	changed, submitted: int,
+	saved, killed:      int,
+	take:               bool,
+}
+
+// Lilex at 10 px advances 6 px per character. The field's text starts at
+// x = 16 (10 of padding around the column, 6 inside the field) and its line
+// spans y = 15.5 to 28.5, centered in the 24 px field at y = 10.
+field_build :: proc(cx: ^ui.Context, s: ^Field_App) {
+	if ui.action(cx, Cmd.Save) {s.saved += 1}
+	if ui.action(cx, Cmd.Kill) {s.killed += 1}
+	if ui.v_flex(cx, {pad = ui.pad_all(10), gap = 8}) {
+		sig := ui.text_field(cx, &s.field, placeholder = "Search", take_focus = s.take, style = {w = ui.px(200), font = .Mono, text_size = 10})
+		if sig.changed {s.changed += 1}
+		if sig.submitted {s.submitted += 1}
+		ui.button(cx, "After")
+	}
+}
+
+// x of the caret before character `n` of an ASCII text in the field.
+char_x :: proc(n: int) -> f32 {
+	return 16 + 6 * f32(n)
+}
+
+FIELD_Y :: 22
+
+field_init :: proc(k: ^Keys) {
+	keys_init(k, {300, 100}, {{"shift-a", .Save, ""}, {"ctrl-alt-q", .Kill, ""}})
+}
+
+@(test)
+a_key_that_types_goes_to_the_focused_field_and_fires_no_binding :: proc(t: ^testing.T) {
+	k: Keys
+	field_init(&k)
+	defer keys_destroy(&k)
+	s: Field_App
+	uitest.run(&k.h, &s, field_build)
+
+	uitest.key(&k.h, "tab")
+	uitest.type_text(&k.h, "Hi A")
+	uitest.run(&k.h, &s, field_build)
+	testing.expect_value(t, ui.text_field_string(&s.field), "Hi A")
+	testing.expect_value(t, s.saved, 0)
+
+	// AltGr arrives as Ctrl and Alt; the press that types "@" is typing.
+	uitest.send(&k.h, ui.Key_Event{key = .Q, mods = {.Ctrl, .Alt}, down = true, text = "@"})
+	uitest.run(&k.h, &s, field_build)
+	testing.expect_value(t, ui.text_field_string(&s.field), "Hi A@")
+	testing.expect_value(t, s.killed, 0)
+	// The same press without text is the binding.
+	uitest.key(&k.h, "ctrl-alt-q")
+	uitest.run(&k.h, &s, field_build)
+	testing.expect_value(t, s.killed, 1)
+	testing.expect_value(t, ui.text_field_string(&s.field), "Hi A@")
+
+	// With the button focused, shift-a is the binding.
+	uitest.key(&k.h, "tab")
+	uitest.key(&k.h, "shift-a")
+	uitest.run(&k.h, &s, field_build)
+	testing.expect_value(t, s.saved, 1)
+	testing.expect_value(t, ui.text_field_string(&s.field), "Hi A@")
+}
+
+@(test)
+typing_editing_keys_and_enter_reach_the_field :: proc(t: ^testing.T) {
+	h: uitest.Harness
+	uitest.init(&h, {size = {300, 100}})
+	defer uitest.destroy(&h)
+	s: Field_App
+	uitest.run(&h, &s, field_build)
+
+	uitest.key(&h, "tab")
+	uitest.type_text(&h, "Grüße, Welt")
+	uitest.key(&h, "ctrl-backspace")
+	uitest.key(&h, "ctrl-left")
+	uitest.key(&h, "shift-end")
+	uitest.run(&h, &s, field_build)
+	testing.expect_value(t, marked_of(&s.field), "^Grüße, |")
+	testing.expect_value(t, s.submitted, 0)
+
+	uitest.type_text(&h, "Hallo")
+	uitest.key(&h, "enter")
+	uitest.run(&h, &s, field_build)
+	testing.expect_value(t, marked_of(&s.field), "Hallo|")
+	testing.expect_value(t, s.submitted, 1)
+	// Typed text joins the frame of the binding that follows it: the typing
+	// and the deleted word change one frame, the replacement another.
+	testing.expect_value(t, s.changed, 2)
+}
+
+@(test)
+a_click_places_the_caret_a_drag_selects_and_a_double_click_selects_a_word :: proc(t: ^testing.T) {
+	h: uitest.Harness
+	uitest.init(&h, {size = {300, 100}})
+	defer uitest.destroy(&h)
+	s: Field_App
+	ui.text_field_set(&s.field, "hello world")
+	uitest.run(&h, &s, field_build)
+
+	uitest.click_at(&h, {char_x(3) + 1, FIELD_Y})
+	uitest.run(&h, &s, field_build)
+	testing.expect_value(t, marked_of(&s.field), "hel|lo world")
+	field, _ := uitest.find(&h, {role = .Text_Field})
+	testing.expect(t, field.focused)
+
+	uitest.advance(&h, 600) // no double click
+	uitest.click_at(&h, {char_x(11) + 20, FIELD_Y}) // past the end of the text
+	uitest.run(&h, &s, field_build)
+	testing.expect_value(t, marked_of(&s.field), "hello world|")
+
+	uitest.advance(&h, 600)
+	uitest.send(&h, ui.Pointer_Event{kind = .Down, pos = {char_x(2), FIELD_Y}})
+	uitest.pointer_move(&h, {char_x(7) + 2, FIELD_Y})
+	uitest.send(&h, ui.Pointer_Event{kind = .Up, pos = {char_x(7) + 2, FIELD_Y}})
+	uitest.run(&h, &s, field_build)
+	testing.expect_value(t, marked_of(&s.field), "he^llo w|orld")
+
+	uitest.advance(&h, 600)
+	uitest.click_at(&h, {char_x(8) + 1, FIELD_Y})
+	uitest.click_at(&h, {char_x(8) + 1, FIELD_Y})
+	uitest.run(&h, &s, field_build)
+	testing.expect_value(t, marked_of(&s.field), "hello ^world|")
+}
+
+@(test)
+cut_copy_and_paste_go_through_the_clipboard :: proc(t: ^testing.T) {
+	h: uitest.Harness
+	uitest.init(&h, {size = {300, 100}})
+	defer uitest.destroy(&h)
+	s: Field_App
+	ui.text_field_set(&s.field, "hello world")
+	uitest.run(&h, &s, field_build)
+
+	uitest.key(&h, "tab")
+	uitest.key(&h, "ctrl-shift-left")
+	uitest.key(&h, "ctrl-c")
+	uitest.run(&h, &s, field_build)
+	testing.expect_value(t, uitest.clipboard(&h), "world")
+	testing.expect_value(t, marked_of(&s.field), "hello |world^")
+
+	uitest.key(&h, "ctrl-x")
+	uitest.run(&h, &s, field_build)
+	testing.expect_value(t, uitest.clipboard(&h), "world")
+	testing.expect_value(t, marked_of(&s.field), "hello |")
+
+	uitest.key(&h, "home")
+	uitest.key(&h, "ctrl-v")
+	uitest.run(&h, &s, field_build)
+	testing.expect_value(t, marked_of(&s.field), "world|hello ")
+
+	// Copying with nothing selected leaves the clipboard alone.
+	uitest.set_clipboard(&h, "kept")
+	uitest.key(&h, "ctrl-c")
+	uitest.run(&h, &s, field_build)
+	testing.expect_value(t, uitest.clipboard(&h), "kept")
+}
+
+@(test)
+a_full_field_refuses_typing :: proc(t: ^testing.T) {
+	h: uitest.Harness
+	uitest.init(&h, {size = {300, 100}})
+	defer uitest.destroy(&h)
+	s: Field_App
+	ui.text_field_set(&s.field, strings.repeat("x", ui.TEXT_FIELD_CAPACITY, context.temp_allocator))
+	uitest.run(&h, &s, field_build)
+	uitest.key(&h, "tab")
+	uitest.type_text(&h, "y")
+	uitest.run(&h, &s, field_build)
+	testing.expect_value(t, s.field.len, 512)
+	testing.expect(t, !strings.contains(ui.text_field_string(&s.field), "y"))
+	testing.expect_value(t, s.changed, 0)
+}
+
+// Rect instances in the caret's color: text_accent.
+carets :: proc(h: ^uitest.Harness) -> int {
+	return strings.count(uitest.dump_draw(h, context.temp_allocator), "#74ade8ff clip")
+}
+
+@(test)
+the_caret_blinks_on_frame_deadlines_only_while_the_field_has_focus :: proc(t: ^testing.T) {
+	f: Instant
+	f.theme = ui.theme_one_dark()
+	f.theme.metrics.hover_fade_ms = 0
+	uitest.init(&f.h, {size = {300, 100}, theme = &f.theme, frame_ms = 10})
+	defer uitest.destroy(&f.h)
+	s: Field_App
+	r := uitest.run(&f.h, &s, field_build)
+	testing.expect_value(t, r.next, ui.Next_Frame{})
+	testing.expect_value(t, carets(&f.h), 0)
+
+	// Tab runs at 10 ms and starts the blink; its key-up frame runs at 20 ms.
+	uitest.key(&f.h, "tab")
+	r = uitest.run(&f.h, &s, field_build)
+	testing.expect_value(t, carets(&f.h), 1)
+	testing.expect_value(t, r.next, ui.Next_Frame{deadline_ns = 540_000_000})
+
+	uitest.advance(&f.h, 520) // the next frame runs at 550 ms: the caret is off
+	r = uitest.run(&f.h, &s, field_build)
+	testing.expect_value(t, carets(&f.h), 0)
+	testing.expect_value(t, r.next, ui.Next_Frame{deadline_ns = 1_070_000_000})
+
+	// Typing restarts the blink with the caret on.
+	uitest.type_text(&f.h, "a")
+	r = uitest.run(&f.h, &s, field_build)
+	testing.expect_value(t, carets(&f.h), 1)
+	testing.expect_value(t, r.next, ui.Next_Frame{deadline_ns = 1_090_000_000})
+
+	// Ten seconds without a change: the caret stays on and asks for nothing.
+	uitest.advance(&f.h, 10_000)
+	r = uitest.run(&f.h, &s, field_build)
+	testing.expect_value(t, carets(&f.h), 1)
+	testing.expect_value(t, r.next, ui.Next_Frame{})
+
+	uitest.key(&f.h, "tab")
+	r = uitest.run(&f.h, &s, field_build)
+	testing.expect_value(t, carets(&f.h), 0)
+	testing.expect_value(t, r.next, ui.Next_Frame{})
+}
+
+@(test)
+take_focus_draws_the_field_focused_in_that_same_frame :: proc(t: ^testing.T) {
+	f: Instant
+	instant_init(&f, {300, 100})
+	defer uitest.destroy(&f.h)
+	s: Field_App
+	uitest.run(&f.h, &s, field_build)
+	s.take = true
+	uitest.run(&f.h, &s, field_build)
+	testing.expect_value(t, carets(&f.h), 1)
+	field, _ := uitest.find(&f.h, {role = .Text_Field})
+	testing.expect(t, field.focused)
+}
+
+@(test)
+an_input_method_composes_at_the_caret_and_commits :: proc(t: ^testing.T) {
+	h: uitest.Harness
+	uitest.init(&h, {size = {300, 100}})
+	defer uitest.destroy(&h)
+	s: Field_App
+	uitest.run(&h, &s, field_build)
+	uitest.key(&h, "tab")
+	uitest.type_text(&h, "é")
+	r := uitest.run(&h, &s, field_build)
+	testing.expect_value(t, r.out.ime, ui.Ime_State{active = true, caret = {{char_x(1), 15.5}, {char_x(1) + 2, 28.5}}, selection_utf16 = {1, 1}})
+
+	uitest.send(&h, ui.Ime_Event{kind = .Compose, text = "にほ", caret = 6})
+	r = uitest.run(&h, &s, field_build)
+	testing.expect_value(t, ui.text_field_string(&s.field), "é")
+	field, _ := uitest.find(&h, {role = .Text_Field})
+	testing.expect_value(t, field.text, "éにほ")
+	testing.expect_value(t, r.out.ime, ui.Ime_State{active = true, caret = {{char_x(3), 15.5}, {char_x(3) + 2, 28.5}}, selection_utf16 = {3, 3}, marked_utf16 = {1, 3}})
+
+	// A caret inside the composition, and a character outside the BMP: two UTF-16 units.
+	uitest.send(&h, ui.Ime_Event{kind = .Compose, text = "𝄞日本", caret = 4})
+	r = uitest.run(&h, &s, field_build)
+	testing.expect_value(t, r.out.ime, ui.Ime_State{active = true, caret = {{char_x(2), 15.5}, {char_x(2) + 2, 28.5}}, selection_utf16 = {3, 3}, marked_utf16 = {1, 5}})
+
+	uitest.send(&h, ui.Ime_Event{kind = .Commit, text = "𝄞日本"})
+	r = uitest.run(&h, &s, field_build)
+	testing.expect_value(t, marked_of(&s.field), "é𝄞日本|")
+	testing.expect_value(t, s.changed, 2)
+	testing.expect_value(t, r.out.ime, ui.Ime_State{active = true, caret = {{char_x(4), 15.5}, {char_x(4) + 2, 28.5}}, selection_utf16 = {5, 5}})
+
+	// No field has focus: the input method has nothing to talk to.
+	uitest.key(&h, "tab")
+	r = uitest.run(&h, &s, field_build)
+	testing.expect_value(t, r.out.ime, ui.Ime_State{})
+}
+
+@(test)
+a_warm_frame_with_key_input_allocates_nothing_outside_the_frame_arena_and_the_fixed_pools :: proc(t: ^testing.T) {
+	track: mem.Tracking_Allocator
+	mem.tracking_allocator_init(&track, context.allocator)
+	defer mem.tracking_allocator_destroy(&track)
+	context.allocator = mem.tracking_allocator(&track)
+
+	h: uitest.Harness
+	uitest.init(&h, {size = {300, 100}})
+	defer uitest.destroy(&h)
+	s: Field_App
+	uitest.run(&h, &s, field_build)
+	type_and_leave :: proc(h: ^uitest.Harness, s: ^Field_App) {
+		uitest.key(h, "tab")
+		uitest.type_text(h, "ab")
+		uitest.key(h, "shift-left")
+		uitest.key(h, "backspace")
+		uitest.key(h, "ctrl-z")
+		uitest.key(h, "ctrl-a")
+		uitest.key(h, "backspace")
+		uitest.key(h, "tab")
+		uitest.key(h, "space")
+		uitest.run(h, s, field_build)
+	}
+	for _ in 0 ..< 3 {type_and_leave(&h, &s)}
+	before := track.total_allocation_count
+	for _ in 0 ..< 5 {type_and_leave(&h, &s)}
+	testing.expect_value(t, track.total_allocation_count - before, 0)
+	testing.expect_value(t, ui.text_field_string(&s.field), "")
+}

@@ -5,6 +5,7 @@ import "base:runtime"
 import "core:strings"
 import "core:unicode"
 import "core:unicode/utf8"
+import "trellis:text"
 
 // Built-in widgets. Each is written against the same procedures an application
 // uses (open a box, interact, label, action), plus a Decoration where paint
@@ -90,8 +91,8 @@ button :: proc(
 	defer close_box(cx)
 	owner := cx.stack[len(cx.stack) - 1]
 	s := interact(cx, {.Hover} if disabled else {.Hover, .Click, .Focus})
-	text := strings.clone(label, cx.curr.allocator)
-	b.name = strings.clone(name, cx.curr.allocator) if name != "" else text
+	caption := strings.clone(label, cx.curr.allocator)
+	b.name = strings.clone(name, cx.curr.allocator) if name != "" else caption
 
 	if icon != ICON_NONE {
 		bytes, n := utf8.encode_rune(rune(icon))
@@ -100,9 +101,9 @@ button :: proc(
 			c.fade_from = owner
 		}
 	}
-	if text != "" {
+	if caption != "" {
 		if c := add_box(cx, {text_color = look.text, hover = {text_color = look.text_hover}, active = {text_color = look.text_hover}}, .Label, 0, loc); c != nil {
-			c.label = text
+			c.label = caption
 			c.fade_from = owner
 		}
 	}
@@ -250,6 +251,16 @@ Field_Signal :: struct {
 // when the Clipboard_Event arrives. It publishes its caret rect for the IME.
 // take_focus = true moves focus here this frame, outranking a modal's autofocus
 // and an overlay's focus restore.
+//
+// The pointer: a press places the caret (Shift extends the selection), a drag
+// selects, and a double click selects the word under it. The field scrolls
+// sideways to keep the caret in view. The caret blinks on frame deadlines
+// (Next_Frame.deadline_ns) while the field has focus, restarting at every
+// change, and stays on after theme.metrics.caret_blink_timeout_ms without
+// one. The frame that takes focus already draws as focused.
+//
+// The style's font and text_size set the text. An empty field shows the
+// placeholder in text_placeholder.
 text_field :: proc(
 	cx: ^Context,
 	f: ^Text_Field,
@@ -259,16 +270,217 @@ text_field :: proc(
 	id: Id_Source = nil,
 	loc := #caller_location,
 ) -> Field_Signal {
-	// b := open_box(...role = .Text_Field, senses {Hover, Click, Drag, Focus, Text_Input})
-	// key context CTX_TEXT_INPUT; handlers for the editing actions via action()
-	// if take_focus || s.pressed { request_focus(cx, b.id, .Explicit) }
-	// if focused: apply cx.routed.text (text_field_insert), IME compose/commit,
-	//             each editing action (text_field_edit), clipboard events
-	//             click and drag: caret from text.hit_byte on the shaped string
-	// b.deco = Edit_Decoration{caret, anchor, compose range, scroll_x, blink phase}
-	// blink: visible = ((now - slot.blink_epoch_ns) / caret_blink_ms) % 2 == 0,
-	//        deadline = next phase change, until caret_blink_timeout_ms of no input
-	unimplemented()
+	th := cx.desc.theme
+	st := style
+	st.dir = .Row
+	if st.w == {} {st.w = px(200)}
+	if st.h == {} {st.h = px(th.metrics.row_height)}
+	if st.pad == {} {st.pad = pad_xy(6, 0)}
+	if st.align == .Start {st.align = .Center}
+	if st.radius == 0 {st.radius = th.metrics.radius_sm}
+	if st.cursor == .Arrow {st.cursor = .Text}
+	if st.bg == {} {st.bg = th.colors.editor_background}
+	if st.border == {} && st.border_w == 0 {st.border, st.border_w = th.colors.border_variant, 1}
+	if !paint_delta_set(st.focused) {st.focused = {border = th.colors.border_focused}}
+
+	b := open_box(cx, st, .Text_Field, {}, id, loc)
+	if b == nil {return {}}
+	defer close_box(cx)
+	key_context(cx, CTX_TEXT_INPUT)
+	s := Field_Signal {
+		signal = interact(cx, {.Hover, .Click, .Drag, .Focus, .Text_Input}),
+	}
+	b.name = strings.clone(placeholder, cx.curr.allocator)
+	focused := s.focused || take_focus || s.pressed
+	if take_focus || s.pressed {request_focus(cx, s.id, .Explicit)}
+	before := field_look(f)
+
+	r := &cx.routed
+	if r.text_target == s.id && (r.text != "" || r.ime != nil) {
+		cx.curr.consumed_input = true
+		if text_field_insert(f, r.text) {s.changed = true}
+		if e, composing := r.ime.?; composing && field_compose(f, e) {s.changed = true}
+	}
+	if answer, answered := r.clipboard.?; answered && answer.target == s.id {
+		cx.curr.consumed_input = true
+		if text_field_insert(f, answer.text) {s.changed = true}
+	}
+	for a in EDIT_ACTIONS {
+		if declare_action(cx, action_of(a)) && text_field_edit(f, a) {s.changed = true}
+	}
+	if declare_action(cx, action_of(Std.Copy)) {field_copy(cx, f)}
+	if declare_action(cx, action_of(Std.Cut)) && field_copy(cx, f) && text_field_edit(f, .Delete_Back) {s.changed = true}
+	if declare_action(cx, action_of(Std.Paste)) {append(&cx.actions_out, Clipboard_Read{s.id})}
+	s.submitted = declare_action(cx, action_of(Std.Confirm))
+
+	ts := cx.desc.text_system
+	size := st.text_size if st.text_size > 0 else th.metrics.text_base
+	plain := text_field_string(f)
+	// A drag's last moves can arrive with its release, after `dragging` ends.
+	if s.pressed || s.dragging || s.drag_delta != 0 || s.double_clicked {
+		at := 0
+		if run := text.shape_cached(ts, plain, st.font) if plain != "" else nil; run != nil {
+			at = text.hit_byte(run, size, s.pointer.x - s.rect.min.x - st.pad[3] + f.scroll_x)
+		}
+		f.caret = at
+		if s.pressed && .Shift not_in s.mods {f.anchor = at}
+		if s.double_clicked {f.anchor, f.caret = word_around(plain, at)}
+	}
+
+	// What the label shows: the text with the composition at the caret, or
+	// the placeholder.
+	shown := strings.clone(plain, cx.curr.allocator)
+	edit := Edit_Decoration {
+		caret  = f.caret,
+		anchor = f.anchor if focused else f.caret,
+	}
+	if f.compose_len > 0 {
+		shown = strings.concatenate({plain[:f.caret], string(f.compose[:f.compose_len]), plain[f.caret:]}, cx.curr.allocator)
+		edit.compose = {f.caret, f.caret + f.compose_len}
+		edit.caret = f.caret + f.compose_caret
+		edit.anchor = edit.caret
+	}
+	if shown == "" {
+		shown = b.name
+		edit = {placeholder = true}
+	}
+	run := text.shape_cached(ts, shown, st.font) if shown != "" else nil
+	width := text.measure(run, size).x if run != nil else 0
+
+	inner := s.rect.max.x - s.rect.min.x - st.pad[1] - st.pad[3]
+	if edit.placeholder {
+		f.scroll_x = 0
+	} else if inner > 0 && run != nil {
+		at := text.caret_x(run, size, edit.caret)
+		if at - f.scroll_x > inner - CARET_WIDTH {f.scroll_x = at - inner + CARET_WIDTH}
+		if at < f.scroll_x {f.scroll_x = at}
+		f.scroll_x = clamp(f.scroll_x, 0, max(width + CARET_WIDTH - inner, 0))
+	}
+	edit.scroll_x = f.scroll_x
+
+	if slot := b.slot; slot != nil {
+		if !focused {
+			slot.blink_epoch_ns = 0
+		} else {
+			if slot.blink_epoch_ns == 0 || field_look(f) != before {slot.blink_epoch_ns = max(cx.input.time_ns, 1)}
+			edit.caret_visible = caret_phase(cx, slot.blink_epoch_ns)
+		}
+	}
+
+	if open_box(cx, {w = grow(), clip = true}, .Group, {}, nil, loc) != nil {
+		current_box(cx).scroll = {f.scroll_x, 0}
+		label_style := Style {
+			w          = px(width),
+			font       = st.font,
+			text_size  = st.text_size,
+			text_color = th.colors.text_placeholder if edit.placeholder else st.text_color,
+		}
+		if l := add_box(cx, label_style, .Label, 0, loc); l != nil {
+			l.label = shown
+			l.deco = edit
+		}
+		close_box(cx)
+	}
+	return s
+}
+
+@(private = "file", rodata)
+EDIT_ACTIONS := [?]Std {
+	.Move_Left,
+	.Move_Right,
+	.Move_Word_Left,
+	.Move_Word_Right,
+	.Move_Line_Start,
+	.Move_Line_End,
+	.Select_Left,
+	.Select_Right,
+	.Select_Word_Left,
+	.Select_Word_Right,
+	.Select_Line_Start,
+	.Select_Line_End,
+	.Select_All,
+	.Delete_Back,
+	.Delete_Forward,
+	.Delete_Word_Back,
+	.Delete_Word_Forward,
+	.Undo,
+	.Redo,
+}
+
+// What a change to the field changes: any difference restarts the blink.
+@(private = "file")
+Field_Look :: struct {
+	len, caret, anchor, compose_len, compose_caret: int,
+}
+
+@(private = "file")
+field_look :: proc(f: ^Text_Field) -> Field_Look {
+	return {f.len, f.caret, f.anchor, f.compose_len, f.compose_caret}
+}
+
+// Puts the selection on the clipboard. False when nothing is selected.
+@(private = "file")
+field_copy :: proc(cx: ^Context, f: ^Text_Field) -> bool {
+	lo, hi := field_selection(f)
+	if lo == hi {return false}
+	clipboard_set(cx, string(f.bytes[lo:hi]))
+	return true
+}
+
+// Applies an input method's event. A composition replaces the selection when
+// it begins; a commit inserts its text. Returns whether the text changed.
+@(private = "file")
+field_compose :: proc(f: ^Text_Field, e: Ime_Event) -> bool {
+	changed := false
+	switch e.kind {
+	case .Compose:
+		lo, hi := field_selection(f)
+		if f.compose_len == 0 && lo != hi {changed = field_replace(f, lo, hi, nil)}
+		f.compose_len = copy_line(f.compose[:], e.text)
+		caret := clamp(e.caret, 0, f.compose_len)
+		for caret > 0 && caret < f.compose_len && f.compose[caret] & 0xc0 == 0x80 {caret -= 1}
+		f.compose_caret = caret
+	case .Commit:
+		f.compose_len, f.compose_caret = 0, 0
+		changed = text_field_insert(f, e.text)
+	case .Cancel:
+		f.compose_len, f.compose_caret = 0, 0
+	}
+	return changed
+}
+
+// The word that contains byte `at`, or an empty range at `at` between words.
+@(private = "file")
+word_around :: proc(s: string, at: int) -> (lo, hi: int) {
+	lo, hi = at, at
+	for lo > 0 {
+		c, width := utf8.decode_last_rune_in_string(s[:lo])
+		if !is_word_rune(c) {break}
+		lo -= width
+	}
+	for hi < len(s) {
+		c, width := utf8.decode_rune_in_string(s[hi:])
+		if !is_word_rune(c) {break}
+		hi += width
+	}
+	return
+}
+
+// Whether the caret shows now, and a frame asked for at its next change. The
+// caret blinks from `epoch` for caret_blink_timeout_ms, then stays on.
+@(private = "file")
+caret_phase :: proc(cx: ^Context, epoch: i64) -> bool {
+	period := cx.desc.settings.caret_blink_ms
+	if period == 0 {period = 530}
+	if period < 0 {return true}
+	period *= 1_000_000
+	timeout := cx.desc.theme.metrics.caret_blink_timeout_ms * 1_000_000
+	elapsed := cx.input.time_ns - epoch
+	if timeout > 0 && elapsed >= timeout {return true}
+	phase := elapsed / period
+	next := epoch + (phase + 1) * period
+	request_frame_at(cx, min(next, epoch + timeout) if timeout > 0 else next)
+	return phase % 2 == 0
 }
 
 text_field_string :: proc(f: ^Text_Field) -> string {
