@@ -66,7 +66,7 @@ build :: proc(cx: ^ui.Context, state: ^Hello) {
 
 **Boundaries.** `ui` defines its own ports: `ui.Event` in, `ui.Window_Out` and `ui.Window_Action` out. `platform` writes them, and `gpu` reads `draw.List`. No OS or GPU type reaches the application, and `ui` imports neither `platform` nor `gpu` (per boundary-discipline).
 
-**Interface depth.** An application learns about 50 procedures, most of them widgets. Behind them sit layout, routing, keymap matching, focus scopes, IME, text shaping and fallback, atlas eviction, device-loss recovery, DPI, the resize loop, vsync pacing, and present-skipping. `host` exposes four procedures. `gpu` and `platform` each expose whole-frame or whole-window operations, not buffers and pipelines, so each per-OS backend hides its API completely.
+**Interface depth.** An application learns about 50 procedures, most of them widgets. Behind them sit layout, routing, keymap matching, focus scopes, IME, text shaping and fallback, atlas eviction, device-loss recovery, DPI, the resize loop, vsync pacing, and present-skipping. An application calls six procedures of `host`. `gpu` and `platform` each expose whole-frame or whole-window operations, not buffers and pipelines, so each per-OS backend hides its API completely.
 
 **Deliberately not done.** No retained widget objects. No text-style inheritance. No rotation in `Xform`. No subpixel (ClearType) text. No compute-tile painter. No bundled icon set. No image widget yet. No accessibility adapter yet, though the role, name, focus, and action data it needs is already there each frame.
 
@@ -126,7 +126,7 @@ Three candidate designs were produced independently, from three starting points:
 - *An application timer* (`ui.request_frame_at`), after Rune's `wake_after` and `wake_at`. A debounce otherwise needs a thread or a stream of frames.
 - *Key events that carry their text,* key names that follow the layout with a US fallback, and the AltGr rule: a press with Ctrl and Alt that types a character is typing.
 - *A run of scrolls keeps its target,* with Chromium's latching numbers as Rune uses them (500 ms, 10 px).
-- *Harness support* for resizing and for raw events such as an IME composition, and script lines that name a control by role and name.
+- *Harness support* for resizing and for raw events such as an IME composition. Script lines that name a control by role and name were taken as well, but are not built: a script line names a position.
 - *Dialogs as a request and a later answer,* and AccessKit for accessibility. Both are noted under "Not scheduled yet" in `plan.md`.
 
 Rune's rule that anything with modes is one sum type whose variants carry only valid data is behind five type changes in the sketch:
@@ -141,7 +141,7 @@ Rune's notes also bear on three decisions already made here. In November 2026 it
 
 Not taken: springs, presence and layout animation; the layer cache and `memo`; Taffy; visual effects; hot patching. Each serves a product built around animation and would put retained state into the core.
 
-**Checked.** The whole tree passes `odin check` with `-vet -strict-style`: seven packages and four examples, for Windows, macOS, and Linux targets. The compiler found three things to fix. A struct field named after an imported package (`text: text.System`) hides the package from the fields after it, so those fields became `text_system` and `platform_layer`. One variable shadowed another in the graph example. The workbench example embedded an icon font that does not exist yet, so the embed became optional. The three examples also compile to object code for Linux and macOS. Since then the MSVC C++ build tools were installed, the examples link on Windows, and the workbench example embeds the Lucide icon font.
+**Checked.** The whole tree passes `odin check` with `-vet -strict-style`, for Windows, macOS, and Linux targets. The compiler found three things to fix. A struct field named after an imported package (`text: text.System`) hides the package from the fields after it, so those fields became `text_system` and `platform_layer`. One variable shadowed another in the graph example. The workbench example embedded an icon font that does not exist yet, so the embed became optional. The three examples also compile to object code for Linux and macOS. Since then the MSVC C++ build tools were installed, the examples link on Windows, and the workbench example embeds the Lucide icon font.
 
 ## Tradeoffs accepted
 
@@ -167,7 +167,7 @@ Not taken: springs, presence and layout animation; the layer cache and `memo`; T
 
 The questions for the owner are in section 6 of `plan.md`. The risks:
 
-- The stubs type-check, but a type checker says nothing about behavior. The pseudocode inside the procedure bodies is comments, and no compiler has read it.
+- The macOS and Linux files are stubs. They type-check, but a type checker says nothing about behavior.
 - Hand-written COM bindings for DirectComposition, imm32, and possibly DirectWrite.
 - kb_text_shape's maturity, and building its Linux library.
 - Single-channel distance-field label quality below about 12 px on screen.
@@ -177,4 +177,4 @@ The questions for the owner are in section 6 of `plan.md`. The risks:
 
 ## Next implementation step
 
-Build `draw` and the Direct3D 11 backend far enough to render a hard-coded `draw.List` of rounded rectangles and shadows into a Win32 window and into a WARP capture compared against a golden PNG (milestone M1).
+Milestones M0 to M9 are built for Windows. Section 3 of `plan.md` lists the checks they did not meet, the checks that wait for a person, and the known limits. M10 (macOS) and M11 (Linux) come next in the plan, and each needs a machine of its system to run on.
