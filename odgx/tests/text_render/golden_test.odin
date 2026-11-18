@@ -57,7 +57,7 @@ expect_specimen_golden :: proc(t: ^testing.T, scale: f32, name: string, size: [2
 	testing.expectf(t, message == "", "render_offscreen: %s", message)
 	if message != "" {return}
 	defer delete(img.pixels)
-	testing.expect_value(t, [2]int{img.width, img.height}, size)
+	testing.expect_value(t, [3]int{img.width, img.height, img.channels}, [3]int{size.x, size.y, 4})
 	path := fmt.tprintf("%s/%s", GOLDEN_DIR, name)
 
 	when WRITE_GOLDENS {
@@ -68,7 +68,8 @@ expect_specimen_golden :: proc(t: ^testing.T, scale: f32, name: string, size: [2
 		if !ok {return}
 		defer png.destroy(golden)
 		testing.expect_value(t, [3]int{golden.width, golden.height, golden.channels}, [3]int{size.x, size.y, 4})
-		if len(golden.pixels) != len(img.pixels) {return}
+		same_size := [3]int{img.width, img.height, img.channels} == [3]int{golden.width, golden.height, golden.channels}
+		if !testing.expectf(t, same_size, "the capture is %dx%dx%d and %s is %dx%dx%d", img.width, img.height, img.channels, path, golden.width, golden.height, golden.channels) {return}
 		worst, differing := 0, 0
 		for i in 0 ..< len(img.pixels) {
 			delta := abs(int(img.pixels[i]) - int(golden.pixels[i]))
