@@ -431,6 +431,16 @@ _now_ns_impl :: proc() -> i64 {
 	return seconds * 1_000_000_000 + rest * 1_000_000_000 / i64(frequency)
 }
 
+// The creation time is wall-clock time, so the process's age is measured on
+// that clock and subtracted from now_ns.
+_process_start_ns_impl :: proc() -> i64 {
+	created, exited, kernel, user, now: win32.FILETIME
+	win32.GetProcessTimes(win32.GetCurrentProcess(), &created, &exited, &kernel, &user)
+	win32.GetSystemTimePreciseAsFileTime(&now)
+	ticks :: proc(t: win32.FILETIME) -> i64 {return i64(t.dwHighDateTime) << 32 | i64(t.dwLowDateTime)}
+	return _now_ns_impl() - (ticks(now) - ticks(created)) * 100
+}
+
 read_client_size :: proc(state: ^Window_State) {
 	client: win32.RECT
 	win32.GetClientRect(win32.HWND(state.native), &client)

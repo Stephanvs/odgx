@@ -4,6 +4,7 @@ package gpu
 import "core:image"
 import "core:mem"
 import win32 "core:sys/windows"
+import "core:time"
 import d3d11 "vendor:directx/d3d11"
 import dxgi "vendor:directx/dxgi"
 import "trellis:draw"
@@ -104,12 +105,17 @@ _device_create_impl :: proc(d: ^Device) -> Error {
 	b := new(D3D11_Device)
 	if b == nil {return .Out_Of_Memory}
 	d.backend = b
+	lap := time.tick_now()
 	err := create_device(b, d.desc)
+	d.created_in[.Device] = time.tick_lap_time(&lap)
 	if err == .None {err = create_pipeline(b)}
+	d.created_in[.Pipeline] = time.tick_lap_time(&lap)
 	if err == .None {err = create_tables(b, d.desc.max_instances)}
+	d.created_in[.Buffers] = time.tick_lap_time(&lap)
 	for kind in draw.Atlas_Kind {
 		if err == .None {err = create_atlas(b, d, kind)}
 	}
+	d.created_in[.Atlases] = time.tick_lap_time(&lap)
 	if err != .None {_device_destroy_impl(d)}
 	return err
 }

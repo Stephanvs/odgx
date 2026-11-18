@@ -69,6 +69,7 @@
 package gpu
 
 import "core:image"
+import "core:time"
 import "trellis:draw"
 
 Adapter :: enum u8 {
@@ -93,10 +94,19 @@ MAX_INSTANCES :: 128 * 1024 * 1024 / size_of(draw.Instance)
 
 // The device and everything created on it. Shared by every window of a host.
 Device :: struct {
-	desc:     Device_Desc,
-	surfaces: [MAX_SURFACES]Surface_State,
-	layers:   [draw.RETAINED_MAX_LAYERS]Layer_State,
-	backend:  rawptr, // the OS file's state: ID3D11Device and context; MTLDevice; GL function table
+	desc:       Device_Desc,
+	surfaces:   [MAX_SURFACES]Surface_State,
+	layers:     [draw.RETAINED_MAX_LAYERS]Layer_State,
+	created_in: [Device_Step]time.Duration, // what device_create spent on each step, for startup traces
+	backend:    rawptr, // the OS file's state: ID3D11Device and context; MTLDevice; GL function table
+}
+
+// The steps of device_create, in the order it takes them.
+Device_Step :: enum u8 {
+	Device, // the API's device and context
+	Pipeline, // shaders, blend, rasterizer, and sampler state
+	Buffers, // the per-frame instance and table buffers
+	Atlases, // the atlas texture arrays
 }
 
 MAX_SURFACES :: 8

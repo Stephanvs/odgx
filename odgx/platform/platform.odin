@@ -210,6 +210,12 @@ now_ns :: proc() -> i64 {
 	return _now_ns_impl()
 }
 
+// The moment the OS created this process, on the now_ns clock, so a startup
+// trace can count the time spent before main.
+process_start_ns :: proc() -> i64 {
+	return _process_start_ns_impl()
+}
+
 // The zone of the published hit regions under `pos`: the first region that
 // contains it, else Client. Every OS file answers its hit test with this.
 @(private)

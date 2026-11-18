@@ -4,16 +4,21 @@
 // UI and no text: rounded rectangles, borders, shadows, a clip, and a transform.
 // It redraws when the window is resized or exposed.
 //
-//   rects [--adapter hardware|software] [--capture <png>]
+//   rects [--adapter hardware|software] [--capture <png>] [--trace-startup]
 //
 // --capture renders a few frames into a small window that does not take focus,
 // reads the swap chain's last frame back with gpu.capture, writes it as a PNG,
 // and exits.
+//
+// --trace-startup prints how long each part of startup took, from the moment
+// the OS created the process to the return of the first present, and exits
+// without showing the window.
 package rects
 
 import "core:fmt"
 import "core:image/png"
 import "core:os"
+import "core:time"
 import "trellis:draw"
 import "trellis:gpu"
 import "trellis:platform"
@@ -22,14 +27,61 @@ import "trellis:ui"
 CAPTURE_FRAMES :: 3
 
 Options :: struct {
-	adapter: gpu.Adapter,
-	capture: string, // the PNG to write; empty = run interactively
+	adapter:       gpu.Adapter,
+	capture:       string, // the PNG to write; empty = run interactively
+	trace_startup: bool,
+}
+
+// The parts of startup that --trace-startup reports, in the order they run.
+Startup_Part :: enum {
+	Before_Main,
+	Platform_Init,
+	Window_Open,
+	Device,
+	Pipeline,
+	Buffers,
+	Atlases,
+	Surface_Create,
+	First_Frame,
+}
+
+@(rodata)
+STARTUP_LABELS := [Startup_Part]string {
+	.Before_Main    = "process start to main",
+	.Platform_Init  = "platform.init",
+	.Window_Open    = "platform.window_open",
+	.Device         = "gpu device and context",
+	.Pipeline       = "gpu shaders and pipeline",
+	.Buffers        = "gpu instance and table buffers",
+	.Atlases        = "gpu atlas arrays",
+	.Surface_Create = "gpu.surface_create",
+	.First_Frame    = "first render and present",
+}
+
+// The duration of each part in nanoseconds, measured as laps of one clock.
+Startup_Trace :: struct {
+	parts: [Startup_Part]i64,
+	start: i64, // when the OS created the process
+	lap:   i64, // when the part being measured began
+}
+
+startup_lap :: proc(trace: ^Startup_Trace, part: Startup_Part) {
+	now := platform.now_ns()
+	trace.parts[part] = now - trace.lap
+	trace.lap = now
+}
+
+print_startup :: proc(trace: Startup_Trace) {
+	for duration, part in trace.parts {
+		fmt.printfln("startup  %-34s %8.2f ms", STARTUP_LABELS[part], f64(duration) / 1e6)
+	}
+	fmt.printfln("startup  %-34s %8.2f ms", "first present after process start", f64(trace.lap - trace.start) / 1e6)
 }
 
 main :: proc() {
 	options, ok := parse_options(os.args[1:])
 	if !ok {
-		fmt.eprintln("usage: rects [--adapter hardware|software] [--capture <png>]")
+		fmt.eprintln("usage: rects [--adapter hardware|software] [--capture <png>] [--trace-startup]")
 		os.exit(2)
 	}
 	if message := run(options); message != "" {
@@ -40,6 +92,10 @@ main :: proc() {
 
 parse_options :: proc(args: []string) -> (options: Options, ok: bool) {
 	for i := 0; i < len(args); i += 1 {
+		if args[i] == "--trace-startup" {
+			options.trace_startup = true
+			continue
+		}
 		if i + 1 >= len(args) {return {}, false}
 		switch args[i] {
 		case "--adapter":
@@ -63,17 +119,29 @@ parse_options :: proc(args: []string) -> (options: Options, ok: bool) {
 
 // Returns an empty string on success, else what went wrong.
 run :: proc(options: Options) -> string {
+	trace := Startup_Trace {
+		start = platform.process_start_ns(),
+	}
+	trace.lap = trace.start
+	startup_lap(&trace, .Before_Main)
 	p: platform.Platform
 	if err := platform.init(&p, {app_name = "rects"}); err != .None {return fmt.tprint("platform.init:", err)}
 	defer platform.destroy(&p)
+	startup_lap(&trace, .Platform_Init)
 	window, window_err := platform.window_open(&p, {title = "Trellis rects", size = SCENE_SIZE, chrome = .System})
 	if window_err != .None {return fmt.tprint("platform.window_open:", window_err)}
+	startup_lap(&trace, .Window_Open)
 
 	device, device_err := gpu.device_create({adapter = options.adapter})
 	if device_err != .None {return fmt.tprint("gpu.device_create:", device_err)}
 	defer gpu.device_destroy(device)
+	for step in gpu.Device_Step {
+		trace.parts[Startup_Part(int(Startup_Part.Device) + int(step))] = i64(device.created_in[step] / time.Nanosecond)
+	}
+	trace.lap = platform.now_ns()
 	surface, surface_err := gpu.surface_create(device, platform.surface_target(&p, window), physical_size(&p, window))
 	if surface_err != .None {return fmt.tprint("gpu.surface_create:", surface_err)}
+	startup_lap(&trace, .Surface_Create)
 
 	list: draw.List
 	if draw.list_init(&list, 64) != nil {return "out of memory"}
@@ -82,6 +150,11 @@ run :: proc(options: Options) -> string {
 	defer delete(events)
 
 	if message := render_frame(&p, window, device, surface, &list); message != "" {return message}
+	startup_lap(&trace, .First_Frame)
+	if options.trace_startup {
+		print_startup(trace)
+		return ""
+	}
 	platform.window_show(&p, window, activate = options.capture == "")
 
 	if options.capture != "" {

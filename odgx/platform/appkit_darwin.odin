@@ -65,3 +65,7 @@ _pump_impl :: proc(p: ^Platform, timeout_ms: i64, waitables: []rawptr, out: ^[dy
 _now_ns_impl :: proc() -> i64 {
 	unimplemented()
 }
+
+_process_start_ns_impl :: proc() -> i64 {
+	unimplemented()
+}
