@@ -4,38 +4,38 @@ package gpu
 import "core:image"
 import "trellis:draw"
 
-_device_create :: proc(d: ^Device) -> Error {
+_device_create_impl :: proc(d: ^Device) -> Error {
 	unimplemented()
 }
 
-_device_destroy :: proc(d: ^Device) {
+_device_destroy_impl :: proc(d: ^Device) {
 	unimplemented()
 }
 
-_surface_create :: proc(d: ^Device, state: ^Surface_State) -> Error {
+_surface_create_impl :: proc(d: ^Device, state: ^Surface_State) -> Error {
 	unimplemented()
 }
 
-_surface_destroy :: proc(d: ^Device, state: ^Surface_State) {
+_surface_destroy_impl :: proc(d: ^Device, state: ^Surface_State) {
 	unimplemented()
 }
 
-_surface_resize :: proc(d: ^Device, state: ^Surface_State, size_px: [2]i32) -> Status {
+_surface_resize_impl :: proc(d: ^Device, state: ^Surface_State, size_px: [2]i32) -> Status {
 	unimplemented()
 }
 
-_surface_waitable :: proc(d: ^Device, state: ^Surface_State) -> rawptr {
+_surface_waitable_impl :: proc(d: ^Device, state: ^Surface_State) -> rawptr {
 	return nil
 }
 
-_upload :: proc(d: ^Device, list: ^draw.List) -> Status {
+_upload_impl :: proc(d: ^Device, list: ^draw.List) -> Status {
 	unimplemented()
 }
 
-_render :: proc(d: ^Device, state: ^Surface_State, list: ^draw.List) -> Status {
+_render_impl :: proc(d: ^Device, state: ^Surface_State, list: ^draw.List) -> Status {
 	unimplemented()
 }
 
-_capture :: proc(d: ^Device, state: ^Surface_State, allocator := context.allocator) -> (image.Image, Error) {
+_capture_impl :: proc(d: ^Device, state: ^Surface_State, allocator := context.allocator) -> (image.Image, Error) {
 	unimplemented()
 }

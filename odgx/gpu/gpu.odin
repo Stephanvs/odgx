@@ -160,7 +160,7 @@ device_create :: proc(desc: Device_Desc) -> (^Device, Error) {
 	if d.desc.color_page_size == 0 {d.desc.color_page_size = DEVICE_DEFAULTS.color_page_size}
 	if d.desc.color_pages == 0 {d.desc.color_pages = DEVICE_DEFAULTS.color_pages}
 	if d.desc.max_instances == 0 {d.desc.max_instances = DEVICE_DEFAULTS.max_instances}
-	if err := _device_create(d); err != .None {
+	if err := _device_create_impl(d); err != .None {
 		free(d)
 		return nil, err
 	}
@@ -170,10 +170,10 @@ device_create :: proc(desc: Device_Desc) -> (^Device, Error) {
 // Destroys every surface still alive, then the device.
 device_destroy :: proc(d: ^Device) {
 	for &state in d.surfaces {
-		if state.alive {_surface_destroy(d, &state)}
+		if state.alive {_surface_destroy_impl(d, &state)}
 		state = {}
 	}
-	_device_destroy(d)
+	_device_destroy_impl(d)
 	free(d)
 }
 
@@ -181,7 +181,7 @@ surface_create :: proc(d: ^Device, target: Target, size_px: [2]i32) -> (Surface,
 	for &state, i in d.surfaces {
 		if state.alive {continue}
 		state = {target = target, size_px = {max(size_px.x, 1), max(size_px.y, 1)}}
-		if err := _surface_create(d, &state); err != .None {
+		if err := _surface_create_impl(d, &state); err != .None {
 			state = {}
 			return 0, err
 		}
@@ -193,7 +193,7 @@ surface_create :: proc(d: ^Device, target: Target, size_px: [2]i32) -> (Surface,
 
 surface_destroy :: proc(d: ^Device, s: Surface) {
 	state := surface_state(d, s)
-	_surface_destroy(d, state)
+	_surface_destroy_impl(d, state)
 	state^ = {}
 }
 
@@ -204,7 +204,7 @@ surface_resize :: proc(d: ^Device, s: Surface, size_px: [2]i32) -> Status {
 	state := surface_state(d, s)
 	if size_px.x <= 0 || size_px.y <= 0 {return .Occluded}
 	if size_px == state.size_px {return .Ok}
-	status := _surface_resize(d, state, size_px)
+	status := _surface_resize_impl(d, state, size_px)
 	if status == .Ok {state.size_px = size_px}
 	return status
 }
@@ -212,7 +212,7 @@ surface_resize :: proc(d: ^Device, s: Surface, size_px: [2]i32) -> Status {
 // The OS object that signals when this surface can accept a new frame
 // (Windows: the swap chain's frame-latency waitable). nil elsewhere.
 surface_waitable :: proc(d: ^Device, s: Surface) -> rawptr {
-	return _surface_waitable(d, surface_state(d, s))
+	return _surface_waitable_impl(d, surface_state(d, s))
 }
 
 // Applies list.uploads to the atlas arrays. Device-global and always applied,
@@ -229,7 +229,7 @@ upload :: proc(d: ^Device, list: ^draw.List) -> Status {
 		assert(u.stride >= int(u.rect.z) * ATLAS_TEXEL_BYTES[u.atlas], "gpu.upload: stride shorter than a row")
 		assert(u.rect.w == 0 || len(u.pixels) >= u.stride * int(u.rect.w - 1) + int(u.rect.z) * ATLAS_TEXEL_BYTES[u.atlas], "gpu.upload: too few pixels")
 	}
-	return _upload(d, list)
+	return _upload_impl(d, list)
 }
 
 // Brings every layer's GPU buffer up to date: uploads dirty ranges, creates
@@ -244,12 +244,12 @@ retained_sync :: proc(d: ^Device, store: ^draw.Retained_Store) -> Status {
 // max_instances are not drawn. Until retained_sync exists, Cmd_Retained draws
 // nothing.
 render :: proc(d: ^Device, s: Surface, list: ^draw.List) -> Status {
-	return _render(d, surface_state(d, s), list)
+	return _render_impl(d, surface_state(d, s), list)
 }
 
 // Reads back the surface's last rendered frame as RGBA8.
 capture :: proc(d: ^Device, s: Surface, allocator := context.allocator) -> (image.Image, Error) {
-	return _capture(d, surface_state(d, s), allocator)
+	return _capture_impl(d, surface_state(d, s), allocator)
 }
 
 // For tests and agents: renders a self-contained list (every atlas page in its

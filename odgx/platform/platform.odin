@@ -89,7 +89,7 @@ Error :: enum u8 {
 
 init :: proc(p: ^Platform, desc: Desc) -> Error {
 	p^ = {desc = desc}
-	return _init(p)
+	return _init_impl(p)
 }
 
 // Closes every window still open.
@@ -97,7 +97,7 @@ destroy :: proc(p: ^Platform) {
 	for state, i in p.windows {
 		if state.alive {window_close(p, Window(i + 1))}
 	}
-	_destroy(p)
+	_destroy_impl(p)
 	p^ = {}
 }
 
@@ -106,7 +106,7 @@ destroy :: proc(p: ^Platform) {
 window_open :: proc(p: ^Platform, desc: ui.Window_Desc) -> (Window, Error) {
 	for &state, i in p.windows {
 		if state.alive {continue}
-		if err := _window_open(p, i, desc); err != .None {
+		if err := _window_open_impl(p, i, desc); err != .None {
 			state = {}
 			return 0, err
 		}
@@ -119,12 +119,12 @@ window_open :: proc(p: ^Platform, desc: ui.Window_Desc) -> (Window, Error) {
 // Shows the window. With activate = false it appears without taking focus from
 // the window the user is working in, as a capture run needs.
 window_show :: proc(p: ^Platform, w: Window, activate := true) {
-	_window_show(p, window_state(p, w), activate)
+	_window_show_impl(p, window_state(p, w), activate)
 }
 
 window_close :: proc(p: ^Platform, w: Window) {
 	state := window_state(p, w)
-	_window_close(p, w)
+	_window_close_impl(p, w)
 	state^ = {}
 }
 
@@ -146,7 +146,7 @@ window_act :: proc(p: ^Platform, w: Window, action: ui.Window_Action) {
 
 // What the GPU backend renders into for this window.
 surface_target :: proc(p: ^Platform, w: Window) -> gpu.Target {
-	return _surface_target(window_state(p, w))
+	return _surface_target_impl(window_state(p, w))
 }
 
 // Waits for OS events, a wake, a waitable, or the timeout, then drains every
@@ -155,7 +155,7 @@ surface_target :: proc(p: ^Platform, w: Window) -> gpu.Target {
 // timeout_ms: -1 waits forever, 0 polls.
 // waitables: OS objects to wake on as well (D3D11 frame-latency waitables).
 pump :: proc(p: ^Platform, timeout_ms: i64, waitables: []rawptr, out: ^[dynamic]Event_Out, event_allocator := context.allocator) {
-	_pump(p, timeout_ms, waitables, out, event_allocator)
+	_pump_impl(p, timeout_ms, waitables, out, event_allocator)
 }
 
 // Unblocks pump from any thread. Contextless and lock-free: SetEvent, CFRunLoopSourceSignal
@@ -179,7 +179,7 @@ os_settings :: proc(p: ^Platform) -> ui.OS_Settings {
 
 // A monotonic clock in nanoseconds: the only clock the host gives the UI.
 now_ns :: proc() -> i64 {
-	return _now_ns()
+	return _now_ns_impl()
 }
 
 @(private)

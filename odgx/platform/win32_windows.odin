@@ -29,7 +29,7 @@ Win32 :: struct {
 	ctx:           runtime.Context,
 }
 
-_init :: proc(p: ^Platform) -> Error {
+_init_impl :: proc(p: ^Platform) -> Error {
 	// Fails harmlessly when a manifest already declared the awareness.
 	win32.SetProcessDpiAwarenessContext(win32.DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)
 	b := new(Win32)
@@ -51,13 +51,13 @@ _init :: proc(p: ^Platform) -> Error {
 	return .None
 }
 
-_destroy :: proc(p: ^Platform) {
+_destroy_impl :: proc(p: ^Platform) {
 	b := (^Win32)(p.backend)
 	win32.UnregisterClassW(win32.L(WINDOW_CLASS), b.instance)
 	free(b)
 }
 
-_window_open :: proc(p: ^Platform, index: int, desc: ui.Window_Desc) -> Error {
+_window_open_impl :: proc(p: ^Platform, index: int, desc: ui.Window_Desc) -> Error {
 	b := (^Win32)(p.backend)
 	title := win32.utf8_to_wstring(desc.title, context.temp_allocator)
 	b.creating = index
@@ -90,12 +90,12 @@ _window_open :: proc(p: ^Platform, index: int, desc: ui.Window_Desc) -> Error {
 	return .None
 }
 
-_window_show :: proc(p: ^Platform, state: ^Window_State, activate: bool) {
+_window_show_impl :: proc(p: ^Platform, state: ^Window_State, activate: bool) {
 	win32.ShowWindow(win32.HWND(state.native), win32.SW_SHOW if activate else win32.SW_SHOWNOACTIVATE)
 	state.info.visible = true
 }
 
-_window_close :: proc(p: ^Platform, closed: Window) {
+_window_close_impl :: proc(p: ^Platform, closed: Window) {
 	win32.DestroyWindow(win32.HWND(p.windows[closed - 1].native))
 	b := (^Win32)(p.backend)
 	kept := 0
@@ -107,23 +107,24 @@ _window_close :: proc(p: ^Platform, closed: Window) {
 	b.pending_count = kept
 }
 
-_surface_target :: proc(state: ^Window_State) -> gpu.Target {
+_surface_target_impl :: proc(state: ^Window_State) -> gpu.Target {
 	return gpu.Hwnd_Target{hwnd = state.native}
 }
 
-_pump :: proc(p: ^Platform, timeout_ms: i64, waitables: []rawptr, out: ^[dynamic]Event_Out, event_allocator: runtime.Allocator) {
+_pump_impl :: proc(p: ^Platform, timeout_ms: i64, waitables: []rawptr, out: ^[dynamic]Event_Out, event_allocator: runtime.Allocator) {
 	assert(len(waitables) <= MAX_WAITABLES, "platform.pump waits on at most 63 objects")
 	b := (^Win32)(p.backend)
 	b.out = out
 	b.ctx = context
 	defer b.out = nil
+	had_pending := b.pending_count > 0
 	append(out, ..b.pending[:b.pending_count])
 	b.pending_count = 0
 
 	handles: [MAX_WAITABLES]win32.HANDLE
 	for waitable, i in waitables {handles[i] = win32.HANDLE(waitable)}
 	msg: win32.MSG
-	if !win32.PeekMessageW(&msg, nil, 0, 0, win32.PM_NOREMOVE) {
+	if !had_pending && !win32.PeekMessageW(&msg, nil, 0, 0, win32.PM_NOREMOVE) {
 		timeout := win32.INFINITE if timeout_ms < 0 else win32.DWORD(min(timeout_ms, i64(win32.INFINITE - 1)))
 		win32.MsgWaitForMultipleObjects(u32(len(waitables)), &handles[0], false, timeout, win32.QS_ALLINPUT)
 	}
@@ -133,7 +134,7 @@ _pump :: proc(p: ^Platform, timeout_ms: i64, waitables: []rawptr, out: ^[dynamic
 	}
 }
 
-_now_ns :: proc() -> i64 {
+_now_ns_impl :: proc() -> i64 {
 	frequency, counter: win32.LARGE_INTEGER
 	win32.QueryPerformanceFrequency(&frequency)
 	win32.QueryPerformanceCounter(&counter)

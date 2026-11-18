@@ -88,7 +88,7 @@ D3D11_Surface :: struct {
 	last_frame: ^d3d11.ITexture2D,
 }
 
-_device_create :: proc(d: ^Device) -> Error {
+_device_create_impl :: proc(d: ^Device) -> Error {
 	b := new(D3D11_Device)
 	if b == nil {return .Out_Of_Memory}
 	d.backend = b
@@ -98,11 +98,11 @@ _device_create :: proc(d: ^Device) -> Error {
 	for kind in draw.Atlas_Kind {
 		if err == .None {err = create_atlas(b, d, kind)}
 	}
-	if err != .None {_device_destroy(d)}
+	if err != .None {_device_destroy_impl(d)}
 	return err
 }
 
-_device_destroy :: proc(d: ^Device) {
+_device_destroy_impl :: proc(d: ^Device) {
 	b := (^D3D11_Device)(d.backend)
 	if b == nil {return}
 	if b.ctx != nil {b.ctx->ClearState()}
@@ -243,7 +243,7 @@ create_atlas :: proc(b: ^D3D11_Device, d: ^Device, kind: draw.Atlas_Kind) -> Err
 	return .None
 }
 
-_surface_create :: proc(d: ^Device, state: ^Surface_State) -> Error {
+_surface_create_impl :: proc(d: ^Device, state: ^Surface_State) -> Error {
 	b := (^D3D11_Device)(d.backend)
 	sb := new(D3D11_Surface)
 	if sb == nil {return .Out_Of_Memory}
@@ -257,11 +257,11 @@ _surface_create :: proc(d: ^Device, state: ^Surface_State) -> Error {
 	case Metal_Layer_Target, Gl_Target:
 		err = .Surface_Failed
 	}
-	if err != .None {_surface_destroy(d, state)}
+	if err != .None {_surface_destroy_impl(d, state)}
 	return err
 }
 
-_surface_destroy :: proc(d: ^Device, state: ^Surface_State) {
+_surface_destroy_impl :: proc(d: ^Device, state: ^Surface_State) {
 	b := (^D3D11_Device)(d.backend)
 	sb := (^D3D11_Surface)(state.backend)
 	if sb == nil {return}
@@ -273,7 +273,7 @@ _surface_destroy :: proc(d: ^Device, state: ^Surface_State) {
 	state.backend = nil
 }
 
-_surface_resize :: proc(d: ^Device, state: ^Surface_State, size_px: [2]i32) -> Status {
+_surface_resize_impl :: proc(d: ^Device, state: ^Surface_State, size_px: [2]i32) -> Status {
 	b := (^D3D11_Device)(d.backend)
 	sb := (^D3D11_Surface)(state.backend)
 	// ResizeBuffers fails while anything still refers to the old buffers.
@@ -288,7 +288,7 @@ _surface_resize :: proc(d: ^Device, state: ^Surface_State, size_px: [2]i32) -> S
 	return .Ok if create_back_buffer_views(b, sb, size_px) == .None else .Device_Lost
 }
 
-_surface_waitable :: proc(d: ^Device, state: ^Surface_State) -> rawptr {
+_surface_waitable_impl :: proc(d: ^Device, state: ^Surface_State) -> rawptr {
 	return (^D3D11_Surface)(state.backend).waitable
 }
 
@@ -356,7 +356,7 @@ release_frame_views :: proc(sb: ^D3D11_Surface) {
 	release(&sb.last_frame)
 }
 
-_upload :: proc(d: ^Device, list: ^draw.List) -> Status {
+_upload_impl :: proc(d: ^Device, list: ^draw.List) -> Status {
 	b := (^D3D11_Device)(d.backend)
 	for u in list.uploads {
 		if u.rect.z == 0 || u.rect.w == 0 {continue}
@@ -373,7 +373,7 @@ _upload :: proc(d: ^Device, list: ^draw.List) -> Status {
 	return .Ok
 }
 
-_render :: proc(d: ^Device, state: ^Surface_State, list: ^draw.List) -> Status {
+_render_impl :: proc(d: ^Device, state: ^Surface_State, list: ^draw.List) -> Status {
 	b := (^D3D11_Device)(d.backend)
 	sb := (^D3D11_Surface)(state.backend)
 	ctx := b.ctx
@@ -444,7 +444,7 @@ write_buffer :: proc(b: ^D3D11_Device, buffer: ^d3d11.IBuffer, bytes: []u8) -> S
 	return .Ok
 }
 
-_capture :: proc(d: ^Device, state: ^Surface_State, allocator := context.allocator) -> (image.Image, Error) {
+_capture_impl :: proc(d: ^Device, state: ^Surface_State, allocator := context.allocator) -> (image.Image, Error) {
 	b := (^D3D11_Device)(d.backend)
 	sb := (^D3D11_Surface)(state.backend)
 	source := sb.last_frame if sb.last_frame != nil else sb.target
