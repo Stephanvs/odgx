@@ -173,9 +173,11 @@ distribute :: proc(f: ^Frame, size: [][2]f32, i: Box_Index, axis: int, window: L
 	if count > 1 {used += b.style.gap * f32(count - 1)}
 	free := inner - used
 
-	// Each round either places all of `free` or pins at least one child at its
-	// limit, so a round per child is enough.
-	for _ in 0 ..= count {
+	// A growing round places all of `free` or pins a child at its maximum. A
+	// shrinking round fits the row, pins a child at its minimum, or brings the
+	// widest children down to the next width, which joins them with the
+	// children there. So two rounds per child are enough.
+	for _ in 0 ..= 2 * count {
 		if abs(free) < 0.001 {break}
 		if free > 0 {
 			weight: f32
@@ -206,10 +208,11 @@ distribute :: proc(f: ^Frame, size: [][2]f32, i: Box_Index, axis: int, window: L
 				}
 			}
 			if ties == 0 {break}
-			step := min(-free / f32(ties), widest - second)
+			// Exactly `second` when the step reaches it, so the children there tie.
+			level := max(widest + free / f32(ties), second)
 			for c := b.first; c != 0; c = f.boxes[c].next {
 				if size[c][axis] != widest || !can_shrink(&f.boxes[c], axis, widest) {continue}
-				shrunk := max(widest - step, axis_size(&f.boxes[c].style, axis).min)
+				shrunk := max(level, axis_size(&f.boxes[c].style, axis).min)
 				free += widest - shrunk
 				size[c][axis] = shrunk
 			}
