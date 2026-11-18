@@ -149,8 +149,10 @@ a_canvas_past_its_transform_table_reports_it_and_keeps_what_fit :: proc(t: ^test
 	when ODIN_DEBUG {testing.expect_assert(t, TRANSFORM_LIMIT_MESSAGE)}
 	r := ui.frame(&d.cx, {size = {200, 100}, scale = 1}, alternating_transforms, &s)
 	testing.expect_value(t, r.over_limit, ui.Limits_Hit{.Transforms})
-	// The canvas's table holds canvas coordinates and 65,534 transforms.
-	testing.expect_value(t, len(r.draw.instances), 65_534)
+	// The canvas's table holds canvas coordinates and the transforms of the
+	// first 65,534 rects. Of the 4,466 rects after them, the 2,233 whose
+	// transform equals the last one recorded share its entry.
+	testing.expect_value(t, len(r.draw.instances), 65_534 + 2_233)
 }
 
 @(test)
@@ -163,8 +165,9 @@ a_frame_past_the_draw_lists_transform_table_reports_it_and_draws_what_fit :: pro
 	when ODIN_DEBUG {testing.expect_assert(t, TRANSFORM_LIMIT_MESSAGE)}
 	r := ui.frame(&d.cx, {size = {200, 100}, scale = 1}, alternating_transforms, &s)
 	testing.expect_value(t, r.over_limit, ui.Limits_Hit{.Transforms})
-	// The list's table holds the identity and 65,534 transforms: the first
-	// canvas's 40,000 and 25,534 of the second's.
+	// The list's table holds 65,535 transforms. The first canvas's first rect
+	// draws under the identity at index 0 and its other 39,999 take 39,999
+	// more; the second canvas's first 25,535 rects take the rest.
 	testing.expect_value(t, len(r.draw.xforms), 65_535)
-	testing.expect_value(t, len(r.draw.instances), 65_534)
+	testing.expect_value(t, len(r.draw.instances), 40_000 + 25_535)
 }
