@@ -24,10 +24,6 @@ _surface_resize_impl :: proc(d: ^Device, state: ^Surface_State, size_px: [2]i32)
 	unimplemented()
 }
 
-_surface_waitable_impl :: proc(d: ^Device, state: ^Surface_State) -> rawptr {
-	return nil
-}
-
 _upload_impl :: proc(d: ^Device, list: ^draw.List) -> Status {
 	unimplemented()
 }

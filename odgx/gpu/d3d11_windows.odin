@@ -95,7 +95,6 @@ D3D11_Layer :: struct {
 
 D3D11_Surface :: struct {
 	swap_chain: ^dxgi.ISwapChain2, // nil for an offscreen target
-	waitable:   dxgi.HANDLE,
 	target:     ^d3d11.ITexture2D, // what render draws into: the back buffer or the offscreen texture
 	view:       ^d3d11.IRenderTargetView,
 	// Swap chains only. Presenting discards the back buffer, so render copies
@@ -328,7 +327,6 @@ _surface_destroy_impl :: proc(d: ^Device, state: ^Surface_State) {
 release_surface :: proc(b: ^D3D11_Device, sb: ^D3D11_Surface) {
 	b.ctx->OMSetRenderTargets(0, nil, nil)
 	release_frame_views(sb)
-	if sb.waitable != nil {win32.CloseHandle(sb.waitable)}
 	release(&sb.visual)
 	release(&sb.window)
 	release(&sb.swap_chain)
@@ -365,10 +363,6 @@ stretch_shown_frame :: proc(b: ^D3D11_Device, sb: ^D3D11_Surface, size_px: [2]i3
 	}
 	if hr := sb.visual->SetTransform(&scale); hr < 0 {return status_of(hr)}
 	return status_of(b.composition->Commit())
-}
-
-_surface_waitable_impl :: proc(d: ^Device, state: ^Surface_State) -> rawptr {
-	return (^D3D11_Surface)(state.backend).waitable
 }
 
 create_offscreen_target :: proc(b: ^D3D11_Device, sb: ^D3D11_Surface, size_px: [2]i32) -> Error {
@@ -422,7 +416,6 @@ create_swap_chain :: proc(b: ^D3D11_Device, sb: ^D3D11_Surface, target: Hwnd_Tar
 	defer swap_chain->Release()
 	if hr = swap_chain->QueryInterface(dxgi.ISwapChain2_UUID, (^rawptr)(&sb.swap_chain)); hr < 0 {return error_of(hr, .Surface_Failed)}
 	if hr = sb.swap_chain->SetMaximumFrameLatency(1); hr < 0 {return error_of(hr, .Surface_Failed)}
-	sb.waitable = sb.swap_chain->GetFrameLatencyWaitableObject()
 	if presentation == .Composition {
 		// Topmost: above anything GDI draws into the window.
 		if hr = b.composition->CreateTargetForHwnd(hwnd, true, &sb.window); hr < 0 {return error_of(hr, .Surface_Failed)}

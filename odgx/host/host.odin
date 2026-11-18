@@ -89,19 +89,19 @@ Wake_Cell :: struct {
 }
 
 Window_Slot :: struct {
-	alive:      bool,
-	generation: u32,
-	os:         platform.Window,
-	surface:    gpu.Surface,
-	cx:         ui.Context,
-	build:      ui.Build_Proc,
-	user:       rawptr,
-	events:     [dynamic]ui.Event, // queued, oldest first
-	next:       ui.Next_Frame,
-	presented:  u64, // hash of the last frame actually presented in this window
-	last_ns:    i64, // when the window's last frame started
-	pending:    Frame_Reasons, // First, Window, Wake: why the window wants a frame besides its events and its last Next_Frame
-	shown:      bool, // shown after its first presented frame, unless TRELLIS_HIDDEN is set
+	alive:       bool,
+	generation:  u32,
+	os:          platform.Window,
+	surface:     gpu.Surface,
+	cx:          ui.Context,
+	build:       ui.Build_Proc,
+	user:        rawptr,
+	events:      [dynamic]ui.Event, // queued, oldest first
+	next:        ui.Next_Frame,
+	presented:   u64, // hash of the last frame actually presented in this window
+	finished_ns: i64, // when the window's last frame was presented or dropped
+	pending:     Frame_Reasons, // First, Window, Wake: why the window wants a frame besides its events and its last Next_Frame
+	shown:       bool, // shown after its first presented frame, unless TRELLIS_HIDDEN is set
 }
 
 Desc :: struct {
@@ -292,8 +292,8 @@ run :: proc(h: ^Host) -> Error {
 		waitables: [MAX_WINDOWS]rawptr
 		count := 0
 		for i in wait.paced {
-			if waitable := gpu.surface_waitable(h.device, h.windows[i].surface); waitable != nil {
-				waitables[count] = waitable
+			if signal := platform.window_refresh(&h.platform_layer, h.windows[i].os); signal != nil {
+				waitables[count] = signal
 				count += 1
 			}
 		}
@@ -321,7 +321,7 @@ schedule_of :: proc(h: ^Host, slot: ^Window_Slot) -> Schedule {
 		pending = slot.pending,
 		queued = len(slot.events),
 		next = slot.next,
-		last_ns = slot.last_ns,
+		finished_ns = slot.finished_ns,
 	}
 }
 
@@ -492,7 +492,6 @@ run_frame :: proc(h: ^Host, slot: ^Window_Slot, reasons: Frame_Reasons) {
 	)
 	remove_range(&slot.events, 0, r.taken)
 	slot.next = r.next
-	slot.last_ns = start_ns
 
 	// The atlas is shared by every window, so its uploads are applied even when
 	// this window draws nothing.
@@ -512,6 +511,7 @@ run_frame :: proc(h: ^Host, slot: ^Window_Slot, reasons: Frame_Reasons) {
 		}
 	}
 	done_ns := platform.now_ns()
+	slot.finished_ns = done_ns
 	if lost {
 		lost_device(h)
 		return

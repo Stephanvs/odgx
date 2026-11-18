@@ -59,25 +59,27 @@ the_earliest_deadline_wins_and_the_hosts_own_deadline_counts :: proc(t: ^testing
 	testing.expect_value(t, host.wait_for([]host.Schedule{{drawable = true}}, 300 * MS, host_deadline_ns = 250 * MS), host.Wait{timeout_ms = 0})
 }
 
+// The last frame finished at 1000 ms. A wake half a millisecond later runs no
+// frame; the display's refresh 4 ms later (240 Hz) does. Until then the loop
+// waits for the refresh, and for at most 50 ms if none comes.
 @(test)
-an_animating_window_runs_at_most_once_per_interval_and_waits_on_its_waitable :: proc(t: ^testing.T) {
-	// ANIMATION_INTERVAL_NS is 8.33 ms: 120 frames a second at most.
+an_animating_window_waits_for_its_displays_refresh_and_not_for_a_timer :: proc(t: ^testing.T) {
 	fading := host.Schedule {
-		drawable = true,
-		next     = {asap = true},
-		last_ns  = 1_000 * MS,
+		drawable    = true,
+		next        = {asap = true},
+		finished_ns = 1_000 * MS,
 	}
-	testing.expect_value(t, host.frame_reasons(fading, 1_002 * MS), host.Frame_Reasons{})
-	testing.expect_value(t, host.frame_reasons(fading, 1_009 * MS), host.Frame_Reasons{.Animation})
+	testing.expect_value(t, host.frame_reasons(fading, 1_000 * MS + MS / 2), host.Frame_Reasons{})
+	testing.expect_value(t, host.frame_reasons(fading, 1_004 * MS), host.Frame_Reasons{.Animation})
 	windows := []host.Schedule{{drawable = true}, fading, fading}
-	testing.expect_value(t, host.wait_for(windows, 1_002 * MS), host.Wait{timeout_ms = 7, paced = {1, 2}})
-	testing.expect_value(t, host.wait_for(windows, 1_009 * MS), host.Wait{timeout_ms = 0})
+	testing.expect_value(t, host.wait_for(windows, 1_000 * MS + MS / 2), host.Wait{timeout_ms = 50, paced = {1, 2}})
+	testing.expect_value(t, host.wait_for(windows, 1_004 * MS), host.Wait{timeout_ms = 0})
 
 	timer_soon := host.Schedule {
 		drawable = true,
 		next     = {deadline_ns = 1_005 * MS},
 	}
-	testing.expect_value(t, host.wait_for([]host.Schedule{fading, timer_soon}, 1_002 * MS), host.Wait{timeout_ms = 3, paced = {0}})
+	testing.expect_value(t, host.wait_for([]host.Schedule{fading, timer_soon}, 1_000 * MS + MS / 2), host.Wait{timeout_ms = 5, paced = {0}})
 }
 
 @(test)

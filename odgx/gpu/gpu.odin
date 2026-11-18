@@ -308,12 +308,6 @@ surface_resize :: proc(d: ^Device, s: Surface, size_px: [2]i32) -> Status {
 	return status
 }
 
-// The OS object that signals when this surface can accept a new frame
-// (Windows: the swap chain's frame-latency waitable). nil elsewhere.
-surface_waitable :: proc(d: ^Device, s: Surface) -> rawptr {
-	return _surface_waitable_impl(d, surface_state(d, s))
-}
-
 // Applies list.uploads to the atlas arrays. Device-global and always applied,
 // even for a frame that is not presented, because the atlas is shared by windows.
 // An upload outside its atlas page is a programmer error. Every failure is
