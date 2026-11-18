@@ -66,6 +66,10 @@ merged_repeats_arrive_one_event_each :: proc(t: ^testing.T) {
 		ui.Key_Event{key = .Space, down = true, repeat = true, text = " "},
 		ui.Key_Event{key = .Space, down = true, repeat = true, text = " "},
 	})
+
+	// Outside a pump the copies wait for the next one.
+	win32.SendMessageW(f.hwnd, win32.WM_CHAR, 'x', key_lparam(0, repeats = 2))
+	expect_events(t, pump_events(&f), {ui.Text_Event{text = "x"}, ui.Text_Event{text = "x"}})
 }
 
 // Keys whose text is the same on every layout, so the test holds wherever it runs.

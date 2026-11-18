@@ -189,6 +189,24 @@ typed_text :: proc(b: ^Win32, hwnd: win32.HWND, lparam: win32.LPARAM) -> string 
 	return typed_string(units[:n], b)
 }
 
+// Emits `event` once for each press a key or character message stands for:
+// Windows merges repeats the program has not read yet into one message and
+// counts them in the low word of lParam. Every press after the first is a
+// repeat. Each copy owns its text, because an event held for the next pump is
+// freed on its own.
+emit_presses :: proc(b: ^Win32, w: Window, event: ui.Event, lparam: win32.LPARAM) {
+	emit_input(b, w, event)
+	for _ in 1 ..< int(lparam & 0xFFFF) {
+		again := event
+		#partial switch &e in again {
+		case ui.Key_Event:
+			e.repeat = true
+		}
+		if text := event_text(&again); text != nil && text^ != "" {text^ = strings.clone(text^, text_allocator(b))}
+		emit_input(b, w, again)
+	}
+}
+
 // One string of the input method's composition (GCS_COMPSTR, GCS_RESULTSTR)
 // as UTF-8, and the byte offset of its caret.
 composition_string :: proc(b: ^Win32, himc: HIMC, index: u32) -> (text: string, caret: int) {
@@ -319,13 +337,13 @@ input_message :: proc(p: ^Platform, w: Window, hwnd: win32.HWND, msg: win32.UINT
 		text := typed_text(b, hwnd, lparam)
 		if wparam == win32.VK_PACKET {
 			// Characters sent as keystrokes by an emoji picker or another program.
-			if text != "" {emit_input(b, w, ui.Text_Event{text = text})}
+			if text != "" {emit_presses(b, w, ui.Text_Event{text = text}, lparam)}
 			return 0, true
 		}
 		key := key_from_message(wparam, lparam)
 		if key != .None || text != "" {
 			repeat := lparam & (1 << 30) != 0
-			emit_input(b, w, ui.Key_Event{key = key, mods = key_mods(), down = true, repeat = repeat, text = text, time_ns = _now_ns_impl()})
+			emit_presses(b, w, ui.Key_Event{key = key, mods = key_mods(), down = true, repeat = repeat, text = text, time_ns = _now_ns_impl()}, lparam)
 		}
 		// Alt+F4 and Alt+Space still reach DefWindowProc.
 		return 0, msg == win32.WM_KEYDOWN
@@ -348,7 +366,7 @@ input_message :: proc(p: ^Platform, w: Window, hwnd: win32.HWND, msg: win32.UINT
 		units := [2]u16{win.high_surrogate, unit}
 		pair := units[:] if win.high_surrogate != 0 && unit >= 0xDC00 && unit < 0xE000 else units[1:]
 		win.high_surrogate = 0
-		if text := typed_string(pair, b); text != "" {emit_input(b, w, ui.Text_Event{text = text})}
+		if text := typed_string(pair, b); text != "" {emit_presses(b, w, ui.Text_Event{text = text}, lparam)}
 		return 0, true
 
 	case win32.WM_UNICHAR:
@@ -361,7 +379,7 @@ input_message :: proc(p: ^Platform, w: Window, hwnd: win32.HWND, msg: win32.UINT
 		} else {
 			units[0] = u16(c)
 		}
-		if text := typed_string(units[:n], b); text != "" {emit_input(b, w, ui.Text_Event{text = text})}
+		if text := typed_string(units[:n], b); text != "" {emit_presses(b, w, ui.Text_Event{text = text}, lparam)}
 		return 0, true
 
 	case win32.WM_MOUSEMOVE:
