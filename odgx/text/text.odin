@@ -164,7 +164,7 @@ Glyph_Key :: struct {
 
 Atlas_Slot :: struct {
 	atlas:  draw.Atlas_Kind,
-	page:   u16,
+	page:   draw.Page_Index,
 	uv:     [4]f32, // normalized u0, v0, u1, v1
 	size:   [2]f32, // bitmap size: physical px (Coverage, Color) or em (Sdf)
 	offset: [2]f32, // bearing from the pen position, same units as size

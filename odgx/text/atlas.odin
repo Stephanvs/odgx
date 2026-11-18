@@ -63,15 +63,15 @@ atlas_texel_bytes :: proc(kind: draw.Atlas_Kind) -> int {
 // Never evicts: on failure the caller (text.glyph) decides whether the next
 // frame can evict a page, and the glyph is skipped this frame.
 @(private)
-atlas_alloc :: proc(a: ^Atlas, size: [2]i32, frame: u64) -> (page: u16, origin: [2]i32, ok: bool) {
-	order: [MAX_PAGES]u16
+atlas_alloc :: proc(a: ^Atlas, size: [2]i32, frame: u64) -> (page: draw.Page_Index, origin: [2]i32, ok: bool) {
+	order: [MAX_PAGES]draw.Page_Index
 	for i in 0 ..< len(a.pages) {
 		j := i
 		for j > 0 && a.pages[order[j - 1]].last_used < a.pages[i].last_used {
 			order[j] = order[j - 1]
 			j -= 1
 		}
-		order[j] = u16(i)
+		order[j] = draw.Page_Index(i)
 	}
 	for index in order[:len(a.pages)] {
 		if origin, ok = skyline_fit(&a.pages[index], size, a.page_size); ok {
@@ -80,7 +80,7 @@ atlas_alloc :: proc(a: ^Atlas, size: [2]i32, frame: u64) -> (page: u16, origin: 
 		}
 	}
 	if len(a.pages) == a.pages_max || !atlas_add_page(a) {return}
-	index := u16(len(a.pages) - 1)
+	index := draw.Page_Index(len(a.pages) - 1)
 	origin, ok = skyline_fit(&a.pages[index], size, a.page_size)
 	if ok {a.pages[index].last_used = frame}
 	return index, origin, ok
@@ -158,7 +158,7 @@ atlas_evict_oldest :: proc(a: ^Atlas, frame: u64) -> bool {
 // Copies a bitmap into a page at `at` and widens the page's dirty rectangle to
 // cover it and its padding.
 @(private)
-atlas_write :: proc(a: ^Atlas, page: u16, at: [2]i32, bitmap: Raster_Bitmap) {
+atlas_write :: proc(a: ^Atlas, page: draw.Page_Index, at: [2]i32, bitmap: Raster_Bitmap) {
 	p := &a.pages[page]
 	texel := atlas_texel_bytes(a.kind)
 	row := int(bitmap.size.x) * texel
