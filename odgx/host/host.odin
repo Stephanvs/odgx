@@ -325,6 +325,16 @@ schedule_of :: proc(h: ^Host, slot: ^Window_Slot) -> Schedule {
 	}
 }
 
+// The open window whose frames `cx` builds. A window that a frame opened with
+// ui.open_window has no other name: its build reaches its own waker with
+// `waker(h, window_of(h, cx))`.
+window_of :: proc(h: ^Host, cx: ^ui.Context) -> Window {
+	for &slot, i in h.windows {
+		if slot.alive && &slot.cx == cx {return Window(slot.generation << 8 | u32(i))}
+	}
+	panic("the context builds no open window of this host")
+}
+
 // A doorbell for `w` that any thread may ring.
 waker :: proc(h: ^Host, w: Window) -> ui.Waker {
 	return {data = &h.wake_cells[slot_index(h, window_slot(h, w))], ring = ring}
