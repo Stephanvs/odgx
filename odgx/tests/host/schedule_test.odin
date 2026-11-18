@@ -60,20 +60,24 @@ the_earliest_deadline_wins_and_the_hosts_own_deadline_counts :: proc(t: ^testing
 }
 
 @(test)
-an_animating_window_waits_for_its_waitable_or_one_pace :: proc(t: ^testing.T) {
+an_animating_window_runs_at_most_once_per_interval_and_waits_on_its_waitable :: proc(t: ^testing.T) {
+	// ANIMATION_INTERVAL_NS is 8.33 ms: 120 frames a second at most.
 	fading := host.Schedule {
 		drawable = true,
 		next     = {asap = true},
+		last_ns  = 1_000 * MS,
 	}
-	testing.expect_value(t, host.frame_reasons(fading, 0), host.Frame_Reasons{.Animation})
+	testing.expect_value(t, host.frame_reasons(fading, 1_002 * MS), host.Frame_Reasons{})
+	testing.expect_value(t, host.frame_reasons(fading, 1_009 * MS), host.Frame_Reasons{.Animation})
 	windows := []host.Schedule{{drawable = true}, fading, fading}
-	testing.expect_value(t, host.wait_for(windows, 0), host.Wait{timeout_ms = 16, paced = {1, 2}})
+	testing.expect_value(t, host.wait_for(windows, 1_002 * MS), host.Wait{timeout_ms = 7, paced = {1, 2}})
+	testing.expect_value(t, host.wait_for(windows, 1_009 * MS), host.Wait{timeout_ms = 0})
 
 	timer_soon := host.Schedule {
 		drawable = true,
-		next     = {deadline_ns = 5 * MS},
+		next     = {deadline_ns = 1_005 * MS},
 	}
-	testing.expect_value(t, host.wait_for([]host.Schedule{fading, timer_soon}, 0), host.Wait{timeout_ms = 5, paced = {0}})
+	testing.expect_value(t, host.wait_for([]host.Schedule{fading, timer_soon}, 1_002 * MS), host.Wait{timeout_ms = 3, paced = {0}})
 }
 
 @(test)

@@ -1,0 +1,316 @@
+package host
+
+import "base:runtime"
+import "core:fmt"
+import "core:image/png"
+import "core:os"
+import "core:path/filepath"
+import "core:strings"
+import "core:time"
+import "core:unicode/utf8"
+import "trellis:gpu"
+import "trellis:platform"
+import "trellis:ui"
+
+// Seeing and driving a running program, switched on by environment variables:
+//   TRELLIS_TRACE=1        one line per frame on stderr: why it ran, build passes,
+//                          CPU time, and whether it presented
+//   TRELLIS_CAPTURE=<dir>  every presented frame of each window as <dir>/<window>-<frame>.png
+//   TRELLIS_SCRIPT=<file>  events the host injects, in the format of script.odin; the
+//                          window is shown without taking focus
+//   TRELLIS_RECORD=<file>  the real input the host receives, in that same format
+
+// A script being played.
+Script_Run :: struct {
+	source:    []u8, // the file; command text points into it
+	commands:  [dynamic]Script_Command,
+	next:      int, // the next command to run
+	resume_ns: i64, // a wait holds the script until then; 0 = not started
+}
+
+Recorder :: struct {
+	file:    ^os.File,
+	last_ns: i64, // the time of the last recorded event, for the waits between them
+}
+
+// Call sites whose finding was printed. Printing stops when the table is full.
+MAX_FINDING_SITES :: 64
+
+Observe :: struct {
+	started_ns:    i64, // host.init: trace times count from here
+	capture_all:   bool, // TRELLIS_CAPTURE: write every presented frame
+	captures_dir:  string, // owned copy of TRELLIS_CAPTURE
+	script:        Script_Run,
+	recorder:      Recorder,
+	finding_sites: [MAX_FINDING_SITES]runtime.Source_Code_Location,
+	finding_count: int,
+	first_present: bool, // the first present has been traced
+}
+
+// Reads the environment. A script that cannot be read or parsed stops init,
+// with the line at fault on stderr.
+@(private)
+observe_init :: proc(h: ^Host) -> Script_Error {
+	o := &h.observe
+	o.started_ns = platform.now_ns()
+	if value, found := os.lookup_env("TRELLIS_TRACE", context.temp_allocator); found && value != "" && value != "0" {h.trace = true}
+	if dir, found := os.lookup_env("TRELLIS_CAPTURE", context.temp_allocator); found && dir != "" {
+		o.captures_dir = strings.clone(dir)
+		o.capture_all = true
+		h.capture_dir = o.captures_dir
+	}
+	if h.capture_dir != "" {_ = os.make_directory_all(h.capture_dir)}
+	if path, found := os.lookup_env("TRELLIS_SCRIPT", context.temp_allocator); found && path != "" {
+		source, read_err := os.read_entire_file(path, context.allocator)
+		if read_err != nil {
+			fmt.eprintfln("trellis: TRELLIS_SCRIPT: cannot read %s: %v", path, read_err)
+			return .Unreadable
+		}
+		o.script.source = source
+		commands, err, line := script_parse(string(source))
+		o.script.commands = commands
+		if err != .None {
+			fmt.eprintfln("trellis: TRELLIS_SCRIPT: %s:%d: %v", path, line, err)
+			return err
+		}
+	}
+	if path, found := os.lookup_env("TRELLIS_RECORD", context.temp_allocator); found && path != "" {
+		file, err := os.create(path)
+		if err != nil {
+			fmt.eprintfln("trellis: TRELLIS_RECORD: cannot create %s: %v", path, err)
+		} else {
+			o.recorder.file = file
+		}
+	}
+	return .None
+}
+
+@(private)
+observe_destroy :: proc(h: ^Host) {
+	o := &h.observe
+	if o.recorder.file != nil {os.close(o.recorder.file)}
+	delete(o.script.commands)
+	delete(o.script.source)
+	delete(o.captures_dir)
+}
+
+@(private)
+scripted :: proc(h: ^Host) -> bool {
+	return len(h.observe.script.commands) > 0
+}
+
+// A script has commands left to run.
+@(private)
+script_playing :: proc(h: ^Host) -> bool {
+	s := &h.observe.script
+	return s.next < len(s.commands)
+}
+
+// "Input+Animation": compact, and one token for a reader that splits on spaces.
+@(private)
+reasons_text :: proc(reasons: Frame_Reasons) -> string {
+	b := strings.builder_make(context.temp_allocator)
+	for reason in Frame_Reason {
+		if reason not_in reasons {continue}
+		if strings.builder_len(b) > 0 {strings.write_byte(&b, '+')}
+		fmt.sbprint(&b, reason)
+	}
+	return strings.to_string(b)
+}
+
+// Starts the script's clock and the recording's when the loop starts.
+@(private)
+observe_start :: proc(h: ^Host, now_ns: i64) {
+	o := &h.observe
+	if o.script.resume_ns == 0 {o.script.resume_ns = now_ns}
+	if o.recorder.last_ns == 0 {o.recorder.last_ns = now_ns}
+}
+
+// When the script next has something to do; 0 = never.
+@(private)
+script_deadline :: proc(h: ^Host) -> i64 {
+	s := &h.observe.script
+	return s.resume_ns if script_playing(h) else 0
+}
+
+@(private)
+ms_since :: proc(h: ^Host, now_ns: i64) -> f64 {
+	return f64(now_ns - h.observe.started_ns) / 1e6
+}
+
+// Runs the script's commands that are due. Called at the end of a tick, after
+// the frames, so a capture sees the events queued before it already drawn.
+@(private)
+script_step :: proc(h: ^Host, now_ns: i64) {
+	s := &h.observe.script
+	for s.next < len(s.commands) && now_ns >= s.resume_ns {
+		slot := first_window(h)
+		if slot == nil {return}
+		// A burst cut short at MAX_BURST_FRAMES: the next tick draws the rest first.
+		if s.commands[s.next].op == .Capture && len(slot.events) > 0 {return}
+		c := s.commands[s.next]
+		s.next += 1
+		if h.trace {fmt.eprintfln("trellis: script at=%.1fms %s", ms_since(h, platform.now_ns()), script_format(c))}
+		switch c.op {
+		case .Wait:
+			// From now, not from the tick: a capture before it may have taken a while.
+			s.resume_ns = platform.now_ns() + c.ms * 1_000_000
+		case .Move:
+			append(&slot.events, ui.Pointer_Event{kind = .Move, pos = c.pos, time_ns = now_ns})
+		case .Click, .Down, .Up:
+			append(&slot.events, ui.Pointer_Event{kind = .Move, pos = c.pos, time_ns = now_ns})
+			if c.op != .Up {append(&slot.events, ui.Pointer_Event{kind = .Down, pos = c.pos, button = .Left, time_ns = now_ns})}
+			if c.op != .Down {append(&slot.events, ui.Pointer_Event{kind = .Up, pos = c.pos, button = .Left, time_ns = now_ns})}
+		case .Scroll:
+			append(&slot.events, ui.Scroll_Event{pos = c.pos, delta = c.delta})
+		case .Type:
+			queue_typing(slot, c.text, now_ns)
+		case .Key:
+			queue_chord(h, slot, c.text, now_ns)
+		case .Capture:
+			path := c.text
+			if h.observe.captures_dir != "" && !filepath.is_abs(path) {
+				path, _ = filepath.join({h.observe.captures_dir, path}, context.temp_allocator)
+			}
+			capture_window(h, slot, path)
+		case .Quit:
+			h.quit = true
+			return
+		}
+	}
+}
+
+@(private)
+first_window :: proc(h: ^Host) -> ^Window_Slot {
+	for &slot in h.windows {
+		if slot.alive {return &slot}
+	}
+	return nil
+}
+
+// One press per character, as a US keyboard types it. Each event's text is a
+// slice of `s`, which lives as long as the script.
+@(private)
+queue_typing :: proc(slot: ^Window_Slot, s: string, now_ns: i64) {
+	for r, i in s {
+		character := s[i:][:utf8.rune_size(r)]
+		key, shift, found := us_key_of(r)
+		if !found {
+			append(&slot.events, ui.Text_Event{text = character})
+			continue
+		}
+		mods := ui.Mods{.Shift} if shift else {}
+		append(&slot.events, ui.Key_Event{key = key, mods = mods, down = true, text = character, time_ns = now_ns})
+		append(&slot.events, ui.Key_Event{key = key, mods = mods, time_ns = now_ns})
+	}
+}
+
+// Down and up for each keystroke. A character key with no Ctrl, Alt, or Super
+// carries the character it types, as a real press would.
+@(private)
+queue_chord :: proc(h: ^Host, slot: ^Window_Slot, chord: string, now_ns: i64) {
+	keys, n, err := ui.parse_chord(chord, ui.DEFAULT_OS)
+	if err != .None {
+		fmt.eprintfln("trellis: TRELLIS_SCRIPT: key %s: %v", chord, err)
+		return
+	}
+	for stroke in keys[:n] {
+		typed := ""
+		us := US_KEYS[stroke.key]
+		if stroke.mods <= {.Shift} {
+			r := us.shifted if .Shift in stroke.mods else us.plain
+			if r != 0 {typed = utf8.runes_to_string({r}, event_allocator(h))}
+		}
+		append(&slot.events, ui.Key_Event{key = stroke.key, mods = stroke.mods, down = true, text = typed, time_ns = now_ns})
+		append(&slot.events, ui.Key_Event{key = stroke.key, mods = stroke.mods, time_ns = now_ns})
+	}
+}
+
+// Writes the window's presented frame as a PNG. A failure is reported on
+// stderr and changes nothing else.
+@(private)
+capture_window :: proc(h: ^Host, slot: ^Window_Slot, path: string) {
+	if !slot.shown {
+		fmt.eprintfln("trellis: capture %s: the window has not presented a frame yet", path)
+		return
+	}
+	img, err := gpu.capture(h.device, slot.surface)
+	if err != .None {
+		fmt.eprintfln("trellis: capture %s: %v", path, err)
+		return
+	}
+	defer delete(img.pixels)
+	if dir := filepath.dir(path); dir != "" {_ = os.make_directory_all(dir)}
+	if save_err := png.save_to_file(path, &img); save_err != nil {
+		fmt.eprintfln("trellis: capture %s: %v", path, save_err)
+	}
+}
+
+// What the host does after a frame for an agent watching: the trace line, the
+// first findings of each call site, and with TRELLIS_CAPTURE the PNG.
+@(private)
+observe_frame :: proc(h: ^Host, slot: ^Window_Slot, reasons: Frame_Reasons, r: ui.Frame_Result, start_ns, built_ns, done_ns: i64, presented: bool) {
+	o := &h.observe
+	index := slot.cell.index + 1
+	for finding in r.findings {
+		loc: runtime.Source_Code_Location
+		switch f in finding {
+		case ui.Unsettled:
+			loc = f.loc
+		case ui.Unnamed_Control:
+			loc = f.loc
+		}
+		seen := false
+		for site in o.finding_sites[:o.finding_count] {
+			if site == loc {seen = true}
+		}
+		if seen || o.finding_count == MAX_FINDING_SITES {continue}
+		o.finding_sites[o.finding_count] = loc
+		o.finding_count += 1
+		fmt.eprintfln("trellis: window %d: finding: %v", index, finding)
+	}
+	if h.trace {
+		present := fmt.tprintf("%.2fms", f64(done_ns - built_ns) / 1e6) if presented else "no"
+		fmt.eprintfln(
+			"trellis: frame window=%d n=%d at=%.1fms why=%s passes=%d cpu=%.2fms present=%s asap=%v findings=%d",
+			index,
+			slot.cx.frame,
+			ms_since(h, start_ns),
+			reasons_text(reasons),
+			slot.cx.pass + 1,
+			f64(built_ns - start_ns) / 1e6,
+			present,
+			r.next.asap,
+			len(r.findings),
+		)
+		if presented && !o.first_present {
+			o.first_present = true
+			wall := time.time_to_unix_nano(time.now())
+			fmt.eprintfln("trellis: first present at=%.1fms after host.init, wall clock %d ms since 1970 UTC", ms_since(h, done_ns), wall / 1_000_000)
+		}
+	}
+	if presented && o.capture_all {
+		capture_window(h, slot, fmt.tprintf("%s/%d-%05d.png", o.captures_dir, index, slot.cx.frame))
+	}
+}
+
+// Writes real input to TRELLIS_RECORD, with a wait for the time between events.
+@(private)
+record_event :: proc(h: ^Host, event: ui.Event, now_ns: i64) {
+	rec := &h.observe.recorder
+	if rec.file == nil {return}
+	c, found := record_command(event)
+	if !found {return}
+	at := now_ns
+	#partial switch e in event {
+	case ui.Pointer_Event:
+		at = e.time_ns
+	case ui.Key_Event:
+		at = e.time_ns
+	}
+	if ms := (at - rec.last_ns) / 1_000_000; ms > 0 {
+		fmt.fprintfln(rec.file, "wait %d", ms)
+		rec.last_ns += ms * 1_000_000
+	}
+	fmt.fprintln(rec.file, script_format(c))
+}

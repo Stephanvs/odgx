@@ -17,11 +17,14 @@
 //   host.odin      Host, the loop, windows, wakers, window actions, device-loss recovery
 //   schedule.odin  the loop's decisions as pure procedures: which windows are due,
 //                  how long to wait, whether to present
+//   script.odin    the line format of TRELLIS_SCRIPT and TRELLIS_RECORD
+//   observe.odin   TRELLIS_TRACE, TRELLIS_CAPTURE, TRELLIS_SCRIPT, and TRELLIS_RECORD at run time
 package host
 
 import "base:intrinsics"
 import "core:fmt"
 import "core:math"
+import "core:mem"
 import "core:mem/virtual"
 import "trellis:draw"
 import "trellis:gpu"
@@ -65,6 +68,7 @@ Host :: struct {
 	recoveries:     int, // device-loss recoveries in a row without a successful present
 	capture_dir:    string,
 	trace:          bool, // TRELLIS_TRACE: one line per frame with its reason and timings
+	observe:        Observe, // what TRELLIS_CAPTURE, TRELLIS_SCRIPT, and TRELLIS_RECORD asked for
 }
 
 Window :: distinct u32 // (generation << 8) | slot index; 0 = invalid
@@ -89,6 +93,7 @@ Window_Slot :: struct {
 	events:     [dynamic]ui.Event, // queued, oldest first
 	next:       ui.Next_Frame,
 	presented:  u64, // hash of the last frame actually presented in this window
+	last_ns:    i64, // when the window's last frame started
 	pending:    Frame_Reasons, // First, Window, Wake: why the window wants a frame besides its events and its last Next_Frame
 	shown:      bool, // shown after its first presented frame
 	cell:       Wake_Cell,
@@ -111,6 +116,7 @@ Error :: union #shared_nil {
 	gpu.Error,
 	text.Error,
 	ui.Error,
+	Script_Error,
 }
 
 // Starts the platform, the GPU device (hardware, else software), and the text
@@ -120,8 +126,14 @@ init :: proc(h: ^Host, desc: Desc) -> (err: Error) {
 		limits      = desc.limits,
 		capture_dir = desc.capture_dir,
 	}
+	if e := observe_init(h); e != .None {
+		observe_destroy(h)
+		h^ = {}
+		return e
+	}
 	if e := platform.init(&h.platform_layer, {app_name = desc.app_name, on_modal_tick = modal_tick, user = h}); e != .None {
-		h.platform_layer = {}
+		observe_destroy(h)
+		h^ = {}
 		return e
 	}
 	defer if err != nil {destroy(h)}
@@ -176,6 +188,7 @@ destroy :: proc(h: ^Host) {
 	if h.platform_layer.backend != nil {platform.destroy(&h.platform_layer)}
 	delete(h.inbox)
 	virtual.arena_destroy(&h.event_arena)
+	observe_destroy(h)
 	h^ = {}
 }
 
@@ -261,7 +274,9 @@ run :: proc(h: ^Host) -> Error {
 	for !h.quit && any_window_alive(h) {
 		schedules: [MAX_WINDOWS]Schedule
 		for &slot, i in h.windows {schedules[i] = schedule_of(h, &slot)}
-		wait := wait_for(schedules[:], platform.now_ns())
+		now := platform.now_ns()
+		observe_start(h, now)
+		wait := wait_for(schedules[:], now, script_deadline(h))
 		waitables: [MAX_WINDOWS]rawptr
 		count := 0
 		for i in wait.paced {
@@ -270,7 +285,7 @@ run :: proc(h: ^Host) -> Error {
 				count += 1
 			}
 		}
-		platform.pump(&h.platform_layer, wait.timeout_ms, waitables[:count], &h.inbox, virtual.arena_allocator(&h.event_arena))
+		platform.pump(&h.platform_layer, wait.timeout_ms, waitables[:count], &h.inbox, event_allocator(h))
 		tick(h)
 	}
 	return h.failure
@@ -294,6 +309,7 @@ schedule_of :: proc(h: ^Host, slot: ^Window_Slot) -> Schedule {
 		pending = slot.pending,
 		queued = len(slot.events),
 		next = slot.next,
+		last_ns = slot.last_ns,
 	}
 }
 
@@ -347,18 +363,32 @@ tick :: proc(h: ^Host) {
 	for &slot in h.windows {
 		if slot.alive {run_due(h, &slot, now)}
 	}
-	if !any_event_queued(h) {free_all(virtual.arena_allocator(&h.event_arena))}
+	script_step(h, platform.now_ns())
+	if !any_event_queued(h) {free_all(event_allocator(h))}
 	free_all(context.temp_allocator)
 }
 
 // Moves each event the pump delivered into its window's queue. A close request
-// closes the window: closing is the host's decision.
+// closes the window: closing is the host's decision. With a capture directory,
+// F12 writes the window's presented frame there instead of reaching the UI.
 @(private)
 deliver_inbox :: proc(h: ^Host) {
+	now := platform.now_ns()
 	for item in h.inbox {
 		slot := slot_of_os_window(h, item.window)
 		if slot == nil {continue}
-		if e, is_window_event := item.event.(ui.Window_Event); is_window_event {
+		if key, is_key := item.event.(ui.Key_Event); is_key && key.key == .F12 && h.capture_dir != "" {
+			if key.down && !key.repeat {
+				capture_window(h, slot, fmt.tprintf("%s/%d-%05d.png", h.capture_dir, slot.cell.index + 1, slot.cx.frame))
+			}
+			continue
+		}
+		record_event(h, item.event, now)
+		e, is_window_event := item.event.(ui.Window_Event)
+		// While a script plays, it is the only input: a person's pointer
+		// crossing the window must not change what the script sees.
+		if !is_window_event && script_playing(h) {continue}
+		if is_window_event {
 			switch e.kind {
 			case .Close_Requested:
 				close_window(h, slot)
@@ -380,6 +410,12 @@ slot_of_os_window :: proc(h: ^Host, w: platform.Window) -> ^Window_Slot {
 		if slot.alive && slot.os == w {return &slot}
 	}
 	return nil
+}
+
+// Event strings live here until every queued event is consumed.
+@(private)
+event_allocator :: proc(h: ^Host) -> mem.Allocator {
+	return virtual.arena_allocator(&h.event_arena)
 }
 
 @(private)
@@ -410,10 +446,11 @@ run_due :: proc(h: ^Host, slot: ^Window_Slot, now_ns: i64) {
 @(private)
 run_frame :: proc(h: ^Host, slot: ^Window_Slot, reasons: Frame_Reasons) {
 	info := platform.window_info(&h.platform_layer, slot.os)
+	start_ns := platform.now_ns()
 	r := ui.frame(
 		&slot.cx,
 		{
-			time_ns = platform.now_ns(),
+			time_ns = start_ns,
 			events = slot.events[:],
 			size = info.size,
 			scale = info.scale,
@@ -426,11 +463,13 @@ run_frame :: proc(h: ^Host, slot: ^Window_Slot, reasons: Frame_Reasons) {
 	)
 	remove_range(&slot.events, 0, r.taken)
 	slot.next = r.next
+	slot.last_ns = start_ns
 	slot.pending = {}
 
 	status := gpu.surface_resize(h.device, slot.surface, r.draw.size_px)
 	if status != .Device_Lost {status = gpu.upload(h.device, r.draw)}
 	if status != .Device_Lost {status = gpu.retained_sync(h.device, h.store)}
+	built_ns := platform.now_ns()
 	presented := false
 	if status != .Device_Lost && should_present(r.present, len(slot.events)) {
 		status = gpu.render(h.device, slot.surface, r.draw)
@@ -440,17 +479,19 @@ run_frame :: proc(h: ^Host, slot: ^Window_Slot, reasons: Frame_Reasons) {
 			presented = true
 		}
 	}
+	done_ns := platform.now_ns()
 	if status == .Device_Lost {
 		lost_device(h)
 		return
 	}
 
 	platform.window_publish(&h.platform_layer, slot.os, r.out)
-	for finding in r.findings {fmt.eprintln("trellis: finding:", finding)}
 	if presented && !slot.shown {
-		platform.window_show(&h.platform_layer, slot.os)
+		// A scripted run leaves the focus with the window the user is working in.
+		platform.window_show(&h.platform_layer, slot.os, activate = !scripted(h))
 		slot.shown = true
 	}
+	observe_frame(h, slot, reasons, r, start_ns, built_ns, done_ns, presented)
 }
 
 @(private)
