@@ -22,7 +22,8 @@ EDGE :: 0xE5A50AFF
 EDGE_WIDTH :: 8
 
 // A window with no frame, so its client area is the whole window. It is not
-// activated and stays off the taskbar. Shown, so the compositor draws it.
+// activated and stays off the taskbar. With `shown`, the compositor draws it,
+// but it is cloaked before it is shown, so nobody at the desk sees it.
 open_test_window :: proc(size: [2]i32, shown: bool) -> win32.HWND {
 	win32.SetThreadDpiAwarenessContext(win32.DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)
 	instance := win32.HINSTANCE(win32.GetModuleHandleW(nil))
@@ -34,9 +35,14 @@ open_test_window :: proc(size: [2]i32, shown: bool) -> win32.HWND {
 	}
 	// A second test finds the class registered already.
 	win32.RegisterClassExW(&class)
-	style := win32.WS_POPUP | (win32.WS_VISIBLE if shown else 0)
 	exstyle := win32.WS_EX_NOACTIVATE | win32.WS_EX_TOOLWINDOW
-	return win32.CreateWindowExW(exstyle, win32.L("TrellisGpuTest"), win32.L("gpu_test"), style, 64, 64, size.x, size.y, nil, nil, instance, nil)
+	hwnd := win32.CreateWindowExW(exstyle, win32.L("TrellisGpuTest"), win32.L("gpu_test"), win32.WS_POPUP, 64, 64, size.x, size.y, nil, nil, instance, nil)
+	if hwnd != nil && shown {
+		cloak := win32.BOOL(true)
+		win32.DwmSetWindowAttribute(hwnd, u32(win32.DWMWINDOWATTRIBUTE.DWMWA_CLOAK), &cloak, size_of(cloak))
+		win32.ShowWindow(hwnd, win32.SW_SHOWNA)
+	}
+	return hwnd
 }
 
 // The test frame: FILL with EDGE along the right and bottom edges, so a stretch
