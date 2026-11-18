@@ -11,17 +11,30 @@ Page :: struct {
 	pixels:     []u8,
 	skyline:    [dynamic][2]i32, // skyline packer: (x, y) of each step, left to right; fixed capacity
 	last_used:  u64, // frame of the last glyph lookup that hit this page
-	generation: u32, // bumps on reset; cached glyphs with an older generation are stale
+	generation: u32, // counts the page's resets
 	dirty:      [4]i32, // x, y, w, h written since the last flush; w == 0 means clean
 }
 
+// An atlas owns its glyphs twice over: their pixels on the pages, and the table
+// that finds them. Both make room together, a page at a time.
 Atlas :: struct {
 	kind:      draw.Atlas_Kind,
 	page_size: i32,
 	pages:     [dynamic]Page, // grows to pages_max, never beyond
 	pages_max: int,
 	memory:    virtual.Arena, // reserved for pages_max pages, committed as pages are added
-	pressure:  bool, // an allocation failed this frame: evict at the next begin_frame
+	glyphs:    Glyph_Cache, // every glyph on the pages, and nothing else
+	shortfall: Shortfall, // the worst way this frame has left one of its glyphs out
+	refilling: bool, // no frame has drawn all of its glyphs since it was last empty
+}
+
+// The worst way the current frame has left one of an atlas's glyphs out. The
+// next begin_frame acts on it.
+Shortfall :: enum u8 {
+	None,
+	Budget, // the raster budget ran out: the next frame goes on rasterizing
+	Room, // no space on a page or in the table: the next frame evicts
+	Full, // no room while every page is in use and the atlas is refilling: Failed, and the next frame still evicts
 }
 
 // The most pages one atlas may hold, so the page order fits a fixed array.
@@ -33,15 +46,18 @@ atlas_init :: proc(a: ^Atlas, kind: draw.Atlas_Kind, page_size: i32, pages_max: 
 		kind      = kind,
 		page_size = page_size,
 		pages_max = pages_max,
+		refilling = true,
 	}
 	err: mem.Allocator_Error
 	a.pages, err = make([dynamic]Page, 0, pages_max, allocator)
 	if err == nil {err = virtual.arena_init_static(&a.memory, uint(pages_max * atlas_page_bytes(kind, page_size)), 0)}
-	return .None if err == nil else .Out_Of_Memory
+	if err != nil {return .Out_Of_Memory}
+	return glyph_cache_init(&a.glyphs, GLYPH_CACHE_CAPACITY, allocator)
 }
 
 @(private)
-atlas_destroy :: proc(a: ^Atlas) {
+atlas_destroy :: proc(a: ^Atlas, allocator: mem.Allocator) {
+	glyph_cache_destroy(&a.glyphs, allocator)
 	if a.memory.curr_block != nil {virtual.arena_destroy(&a.memory)}
 	delete(a.pages)
 	a^ = {}
@@ -76,8 +92,8 @@ atlas_page_bytes :: proc(kind: draw.Atlas_Kind, page_size: i32) -> int {
 
 // Packs a `size` rectangle (glyph plus one texel of padding on each side).
 // Tries pages most recently used first, then adds a page while under the limit.
-// Never evicts: on failure the caller (text.glyph) decides whether the next
-// frame can evict a page, and the glyph is skipped this frame.
+// Never evicts: on failure the caller records the shortfall (atlas_short), and
+// the next begin_frame evicts.
 @(private)
 atlas_alloc :: proc(a: ^Atlas, size: [2]i32, frame: u64) -> (page: draw.Page_Index, origin: [2]i32, ok: bool) {
 	order: [MAX_PAGES]draw.Page_Index
@@ -147,28 +163,78 @@ skyline_fit :: proc(p: ^Page, size: [2]i32, page_size: i32) -> (origin: [2]i32, 
 	return {x, best_y}, true
 }
 
-// Resets the least recently used page that `frame` has not touched: clears its
-// skyline, bumps its generation (which invalidates its cache entries lazily),
-// and marks it fully dirty. Returns false when every page was used this frame,
-// which means one frame's text needs more than the whole atlas: the limit is
-// too low for this window, and the frame draws what fit.
-//
-// Running it twice evicts two pages; running it with no pressure is never done.
+// Records that the current frame left a glyph of `a` out, and answers for it.
+// A glyph that found no room is Deferred, and the next begin_frame evicts. It
+// is Failed when every page is in use by this frame and no frame has drawn all
+// of the atlas's glyphs since it was last empty: then the frame's text alone
+// most likely fills it, and asking for another frame would repeat this one.
+// From then on the frame's other glyphs that the atlas leaves out are Failed
+// too, so that none of them asks for another frame.
 @(private)
-atlas_evict_oldest :: proc(a: ^Atlas, frame: u64) -> bool {
+atlas_short :: proc(a: ^Atlas, cause: Shortfall, frame: u64) -> Glyph_Status {
+	cause := cause
+	if cause == .Room && a.refilling && atlas_all_used(a, frame) {cause = .Full}
+	if cause > a.shortfall {a.shortfall = cause}
+	return .Failed if a.shortfall == .Full else .Deferred
+}
+
+@(private = "file")
+atlas_all_used :: proc(a: ^Atlas, frame: u64) -> bool {
+	for page in a.pages {
+		if page.last_used < frame {return false}
+	}
+	return true
+}
+
+// Acts on how `frame`, the frame that just ended, left the atlas's glyphs out.
+// After no room, it evicts. After a frame that used the atlas and left nothing
+// out, the atlas is no longer refilling. Returns whether pages were reset.
+@(private)
+atlas_settle :: proc(a: ^Atlas, frame: u64) -> (reset: bool) {
+	switch a.shortfall {
+	case .None:
+		for page in a.pages {
+			if page.last_used == frame {a.refilling = false}
+		}
+	case .Budget:
+	case .Room, .Full:
+		atlas_evict(a, frame)
+		reset = true
+	}
+	a.shortfall = .None
+	return reset
+}
+
+// Makes room after a frame that left a glyph out for lack of it. Resets the
+// least recently used page that `frame` did not use. When it used every page,
+// its glyphs share each page with older ones, and only emptying the atlas is
+// sure to make room: the next frames pack their glyphs afresh in the order
+// they ask for them. A page's glyphs leave the table with its pixels.
+@(private = "file")
+atlas_evict :: proc(a: ^Atlas, frame: u64) {
 	oldest := -1
 	for page, i in a.pages {
 		if page.last_used >= frame {continue}
 		if oldest < 0 || page.last_used < a.pages[oldest].last_used {oldest = i}
 	}
-	if oldest < 0 {return false}
-	page := &a.pages[oldest]
+	if oldest >= 0 {
+		atlas_reset_page(a, oldest)
+		glyph_cache_remove_page(&a.glyphs, draw.Page_Index(oldest))
+		return
+	}
+	for i in 0 ..< len(a.pages) {atlas_reset_page(a, i)}
+	glyph_cache_clear(&a.glyphs)
+	a.refilling = true
+}
+
+@(private = "file")
+atlas_reset_page :: proc(a: ^Atlas, index: int) {
+	page := &a.pages[index]
 	mem.zero_slice(page.pixels)
 	clear(&page.skyline)
 	append(&page.skyline, [2]i32{0, 0})
 	page.generation += 1
 	page.dirty = {0, 0, a.page_size, a.page_size}
-	return true
 }
 
 // Copies a bitmap into a page at `at` and widens the page's dirty rectangle to

@@ -12,7 +12,9 @@
 //                OS only if a side-by-side capture shows crisper text.
 //   Atlas        R8 pages (coverage and SDF) and RGBA8 pages (color), packed with
 //                a skyline packer, evicted a whole page at a time, least recently
-//                used first. Each page keeps a CPU copy, so a lost GPU device
+//                used first, or all at once when one frame uses every page. Each
+//                atlas keeps the table of its glyphs, and a page leaves it with
+//                its pixels. Each page keeps a CPU copy, so a lost GPU device
 //                re-uploads instead of re-rasterizing.
 //
 // Threads. Font_Set is immutable after loading: share it freely. A Shaper holds
@@ -28,7 +30,7 @@
 //   shape.odin                  Shaper over kb_text_shape and the icon cmap, break opportunities, shape cache
 //   lines.odin                  wrap, measure, caret and hit positions (pure)
 //   glyph_cache.odin            Glyph_Key table, per-frame raster budget
-//   atlas.odin                  pages, skyline packer, eviction, uploads
+//   atlas.odin                  pages, skyline packer, shortfalls, eviction, uploads
 //   raster_stb.odin             portable rasterizer: coverage and SDF
 //   raster_dwrite_windows.odin  later: IDWriteGlyphRunAnalysis over in-memory font files
 //   raster_coretext_darwin.odin later: CTFontDrawGlyphs into a CGBitmapContext
@@ -177,15 +179,18 @@ Atlas_Slot :: struct {
 Glyph_Status :: enum u8 {
 	Ready,
 	Empty, // nothing to draw (spaces)
-	// Not drawn this frame, and will be on the next: either this frame's raster
-	// budget is spent, or the atlas is full and a page this frame has not used
-	// will be evicted before the next one. The frame asks for another frame.
+	// Not drawn this frame, and will be on a later one: either this frame's
+	// raster budget is spent, or the glyph found no room on a page or in its
+	// atlas's glyph table, and the next frame evicts to make some. The frame asks
+	// for another frame.
 	Deferred,
-	// Cannot be drawn: every atlas page is already in use by this very frame, so
-	// one frame's text needs more than the whole atlas, or this frame's glyphs
-	// fill the glyph table, or the glyph's bitmap is larger than an atlas page.
-	// Not retried, so a window never spins on it; the frame trace names the
-	// limit to raise.
+	// Not drawn this frame, and the frame asks for no other frame for it: the
+	// glyph's bitmap is larger than an atlas page, or it found no room while
+	// every page of its atlas is in use by this frame and no frame has drawn all
+	// of that atlas's glyphs since it was last empty. Then one frame's text most
+	// likely needs more than the whole atlas or its table, and a window does not
+	// spin on it; the frame trace names the limit to raise. The next frame that
+	// runs still evicts, so text that fits is drawn again whatever came before.
 	Failed,
 }
 
@@ -240,17 +245,15 @@ Shape_Key :: struct {
 	font: Font,
 }
 
-// Fixed-capacity open-addressing table. An entry is valid only while its
-// page's generation matches, so a page reset invalidates its glyphs lazily.
-// When it fills, it evicts by last use (glyph_cache.odin).
+// Fixed-capacity open-addressing table of one atlas's glyphs. Every entry
+// points at pixels on a page of that atlas: resetting a page removes its
+// entries, so a lookup never checks whether its pixels are still there, and a
+// hit writes nothing to the table.
 Glyph_Cache :: struct {
-	keys:       []Glyph_Key,
-	slots:      []Atlas_Slot,
-	gens:       []u32,
-	used:       []bool,
-	frames:     []u64, // the frame that last used each entry
-	count:      int,
-	full_frame: u64, // a frame whose own glyphs fill the table: it evicts nothing more
+	keys:  []Glyph_Key,
+	slots: []Atlas_Slot,
+	used:  []bool,
+	count: int,
 }
 
 // The rasterizer port. A tagged union, dispatched with a switch: no vtables.
@@ -279,13 +282,12 @@ System :: struct {
 	desc:         System_Desc,
 	shaper:       Shaper,
 	shapes:       Shape_Cache,
-	glyphs:       Glyph_Cache,
 	mono:         Atlas,
 	color:        Atlas,
 	raster:       Rasterizer,
 	frame:        u64,
 	raster_spent: int,
-	generation:   u64, // bumps when any page resets
+	generation:   u64, // bumps when begin_frame resets pages
 }
 
 // The allocation rule of text: a System takes memory from `allocator` here and
@@ -320,7 +322,6 @@ system_init :: proc(s: ^System, fonts: ^Font_Set, desc := System_Desc{}, allocat
 		err = stb_init(&s.raster.(Stb_Rasterizer), fonts, largest_bitmap)
 	}
 	if err == .None {err = shape_cache_init(&s.shapes, d.shape_cache_max, uint(d.shape_cache_mib) << 20, allocator)}
-	if err == .None {err = glyph_cache_init(&s.glyphs, GLYPH_CACHE_CAPACITY, allocator)}
 	if err == .None {err = atlas_init(&s.mono, .Mono, d.mono_page_size, d.mono_pages_max, allocator)}
 	if err == .None {err = atlas_init(&s.color, .Color, d.color_page_size, d.color_pages_max, allocator)}
 	if err != .None {system_destroy(s)}
@@ -329,9 +330,8 @@ system_init :: proc(s: ^System, fonts: ^Font_Set, desc := System_Desc{}, allocat
 
 system_destroy :: proc(s: ^System) {
 	allocator := s.shaper.allocator
-	atlas_destroy(&s.mono)
-	atlas_destroy(&s.color)
-	glyph_cache_destroy(&s.glyphs, allocator)
+	atlas_destroy(&s.mono, allocator)
+	atlas_destroy(&s.color, allocator)
 	shape_cache_destroy(&s.shapes, allocator)
 	switch &raster in s.raster {
 	case Stb_Rasterizer:
@@ -342,19 +342,17 @@ system_destroy :: proc(s: ^System) {
 }
 
 // Starts one window's frame. The system is shared by every window, so it
-// counts frames itself: s.frame += 1. Resets the raster budget and, if an
-// earlier frame ran out of atlas space, evicts the least recently used page not
-// touched by the previous frame. Eviction happens only here, never mid-frame, so instances
-// already emitted this frame never point at a reset page. A page evicted while
-// another window still shows its glyphs is harmless: that window's next frame
-// misses, re-rasterizes, and its new UVs change its hash, so it presents.
+// counts frames itself: s.frame += 1. Resets the raster budget, and acts on how
+// the previous frame left each atlas's glyphs out (atlas_settle). Eviction
+// happens only here, never mid-frame, so instances already
+// emitted this frame never point at a reset page. A page evicted while another
+// window still shows its glyphs is harmless: that window's next frame misses,
+// re-rasterizes, and its new UVs change its hash, so it presents.
 begin_frame :: proc(s: ^System) {
 	s.frame += 1
 	s.raster_spent = 0
 	for atlas in ([2]^Atlas{&s.mono, &s.color}) {
-		if !atlas.pressure {continue}
-		atlas.pressure = false
-		if atlas_evict_oldest(atlas, s.frame - 1) {s.generation += 1}
+		if atlas_settle(atlas, s.frame - 1) {s.generation += 1}
 	}
 }
 

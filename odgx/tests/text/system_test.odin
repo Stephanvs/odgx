@@ -135,13 +135,14 @@ a_frame_that_fills_the_only_page_fails_what_does_not_fit :: proc(t: ^testing.T) 
 	text.begin_frame(&s)
 
 	// a through f fill most of the page. g fails, and so do the next ones, but
-	// m is short enough for the gap left in the bottom right corner.
+	// m is short enough for the gap left in the bottom right corner. The next
+	// frame still empties the page, in case its text is smaller.
 	statuses := request_glyphs(&s, "abcdefghijklmnop")
 	R :: text.Glyph_Status.Ready
 	F :: text.Glyph_Status.Failed
 	expect_slice(t, statuses, []text.Glyph_Status{R, R, R, R, R, R, F, F, F, F, F, F, R, F, F, F})
 	testing.expect_value(t, len(s.mono.pages), 1)
-	testing.expect_value(t, s.mono.pressure, false)
+	testing.expect_value(t, s.mono.shortfall, text.Shortfall.Full)
 }
 
 @(test)
@@ -153,8 +154,11 @@ a_full_atlas_defers_the_glyph_and_evicts_the_oldest_page_next_frame :: proc(t: ^
 	testing.expect_value(t, text.system_init(&s, &fs, {mono_page_size = 32, mono_pages_max = 1}), text.Error.None)
 	defer text.system_destroy(&s)
 
+	// The glyphs that fit the page, as a_frame_that_fills_the_only_page_fails_
+	// what_does_not_fit found them.
 	text.begin_frame(&s)
-	request_glyphs(&s, "abcdefghijklmnop")
+	R :: text.Glyph_Status.Ready
+	expect_slice(t, request_glyphs(&s, "abcdefm"), []text.Glyph_Status{R, R, R, R, R, R, R})
 	text.end_frame(&s)
 
 	// The page is full and this frame has not used it: defer, and evict it
@@ -162,11 +166,11 @@ a_full_atlas_defers_the_glyph_and_evicts_the_oldest_page_next_frame :: proc(t: ^
 	text.begin_frame(&s)
 	_, status := glyph_at_14(&s, "z")
 	testing.expect_value(t, status, text.Glyph_Status.Deferred)
-	testing.expect_value(t, s.mono.pressure, true)
+	testing.expect_value(t, s.mono.shortfall, text.Shortfall.Room)
 	text.end_frame(&s)
 
 	text.begin_frame(&s)
-	testing.expect_value(t, s.mono.pressure, false)
+	testing.expect_value(t, s.mono.shortfall, text.Shortfall.None)
 	testing.expect_value(t, s.generation, 1)
 	testing.expect_value(t, s.mono.pages[0].generation, 1)
 	z, z_status := glyph_at_14(&s, "z")

@@ -63,31 +63,36 @@ a_full_glyph_table_makes_room_for_new_glyphs :: proc(t: ^testing.T) {
 	defer text.system_destroy(&s)
 
 	text.begin_frame(&s)
-	h, _ := glyph_at_14(&s, "H")
+	glyph_at_14(&s, "H")
 	text.end_frame(&s)
 
 	// 40,000 new glyphs over 40 frames, more than the glyph table holds. Every
-	// frame also draws "H", which keeps its place throughout.
+	// frame also draws "H". The frame that finds the table full defers the rest
+	// of its glyphs, the next frame empties the page, and the deferred glyph is
+	// drawn then. No glyph waits two frames, and none fails.
 	n := 0
-	refused := text.Glyph_Status.Ready
+	deferred_at := -1
 	fill: for _ in 0 ..< 40 {
 		text.begin_frame(&s)
 		defer text.end_frame(&s)
-		again, again_status := glyph_at_14(&s, "H")
-		testing.expect_value(t, again_status, text.Glyph_Status.Ready)
-		testing.expect_value(t, again, h)
+		_, h_status := glyph_at_14(&s, "H")
+		testing.expect_value(t, h_status, text.Glyph_Status.Ready)
 		for placed := 0; placed < 1000; n += 1 {
 			_, status := text.glyph(&s, tiny_glyph_key(n))
 			#partial switch status {
 			case .Ready:
 				placed += 1
-			case .Deferred, .Failed:
-				refused = status
+			case .Deferred:
+				testing.expectf(t, deferred_at != n, "new glyph %d was deferred twice", n)
+				deferred_at = n
+				continue fill
+			case .Failed:
+				testing.expectf(t, false, "new glyph %d failed", n)
 				break fill
 			}
 		}
 	}
-	testing.expectf(t, refused == .Ready, "new glyph %d came back %v", n, refused)
+	testing.expectf(t, deferred_at >= 0 && n >= 39_000, "the frames drew new glyphs up to %d and deferred the last at %d", n, deferred_at)
 
 	// As the report found it: one glyph of the other atlas, in a new frame.
 	text.begin_frame(&s)
@@ -239,14 +244,14 @@ a_frame_of_cached_lookups_writes_nothing_to_the_glyph_table :: proc(t: ^testing.
 	before, after: [dynamic]u8
 	defer delete(before)
 	defer delete(after)
-	held_bytes(s.glyphs, &before)
+	held_bytes(s.mono.glyphs, &before)
 	tally: Tally
 	for _ in 0 ..< 4 {
 		cycle := ask_tiny(&s, 0, 2500)
 		tally.ready += cycle.ready
 		tally.empty += cycle.empty
 	}
-	held_bytes(s.glyphs, &after)
+	held_bytes(s.mono.glyphs, &after)
 	text.end_frame(&s)
 	testing.expect_value(t, tally.ready + tally.empty, 10_000)
 	testing.expect(t, slice.equal(before[:], after[:]), "a frame of cached lookups wrote to the glyph table")
@@ -328,7 +333,7 @@ two_sets_that_alternate_never_fail_for_good :: proc(t: ^testing.T) {
 		for frame in 1 ..= TURNS {
 			text.begin_frame(&s)
 			last = ask_tiny(&s, SET * (frame % 2), SET)
-			if frame > TURNS - 20 {
+			if frame > TURNS - 100 {
 				rasterized += s.raster_spent
 				ready += last.ready + last.empty
 				deferred += last.deferred
@@ -336,7 +341,7 @@ two_sets_that_alternate_never_fail_for_good :: proc(t: ^testing.T) {
 			}
 			text.end_frame(&s)
 		}
-		log.infof("budget %d, frames %d to %d: %d rasterized, %d ready, %d deferred, %d failed a frame on average; frame %d: %v", budget, TURNS - 19, TURNS, rasterized / 20, ready / 20, deferred / 20, failed / 20, TURNS, last)
+		log.infof("budget %d, frames %d to %d: %d rasterized, %d ready, %d deferred, %d failed a frame on average; frame %d: %v", budget, TURNS - 99, TURNS, rasterized / 100, ready / 100, deferred / 100, failed / 100, TURNS, last)
 
 		bound := 1 + 1 + (2 * SET + budget - 1) / budget
 		for _ in 1 ..= bound {
