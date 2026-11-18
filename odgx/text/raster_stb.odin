@@ -44,7 +44,8 @@ stb_rasterize :: proc(r: ^Stb_Rasterizer, fonts: ^Font_Set, key: Glyph_Key, sdf_
 }
 
 // Coverage at the key's size and quarter-pixel phase. Color mode spreads the
-// same coverage into white RGBA texels with straight alpha.
+// same coverage into white RGBA texels, premultiplied as the GPU contract takes
+// them: every channel holds the coverage.
 @(private = "file")
 stb_coverage :: proc(r: ^Stb_Rasterizer, info: ^stbtt.fontinfo, key: Glyph_Key, max_size: i32) -> Raster_Bitmap {
 	glyph := c.int(key.id)
@@ -66,10 +67,11 @@ stb_coverage :: proc(r: ^Stb_Rasterizer, info: ^stbtt.fontinfo, key: Glyph_Key, 
 	if bitmap.format == .Color {
 		// Back to front, so each coverage byte is read before its texel overwrites it.
 		for i := texels - 1; i >= 0; i -= 1 {
-			r.scratch[4 * i + 3] = r.scratch[i]
-			r.scratch[4 * i + 0] = 255
-			r.scratch[4 * i + 1] = 255
-			r.scratch[4 * i + 2] = 255
+			coverage := r.scratch[i]
+			r.scratch[4 * i + 0] = coverage
+			r.scratch[4 * i + 1] = coverage
+			r.scratch[4 * i + 2] = coverage
+			r.scratch[4 * i + 3] = coverage
 		}
 	}
 	bitmap.pixels = r.scratch[:]

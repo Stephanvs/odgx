@@ -35,8 +35,11 @@ a_color_glyph_over_black_is_white_ink_on_black :: proc(t: ^testing.T) {
 	testing.expect_value(t, err, gpu.Error.None)
 	defer delete(img.pixels)
 
-	testing.expect_value(t, pixel_at(img, 7, 10), [4]u8{255, 255, 255, 255}) // the left stem
-	testing.expect_value(t, pixel_at(img, 12, 10), [4]u8{0, 0, 0, 255}) // between the stems
-	testing.expect_value(t, pixel_at(img, 12, 22), [4]u8{0, 0, 0, 255}) // under the crossbar
+	// The bitmap starts at pixel 4, 4: its column 1 is the left stem, its row 10
+	// the crossbar, and column 8 is clear above and below the crossbar.
+	testing.expect_value(t, pixel_at(img, 5, 9), [4]u8{255, 255, 255, 255}) // the left stem
+	testing.expect_value(t, pixel_at(img, 12, 14), [4]u8{255, 255, 255, 255}) // the crossbar
+	testing.expect_value(t, pixel_at(img, 12, 8), [4]u8{0, 0, 0, 255}) // between the stems, above
+	testing.expect_value(t, pixel_at(img, 12, 19), [4]u8{0, 0, 0, 255}) // between the stems, below
 	testing.expect_value(t, pixel_at(img, 2, 2), [4]u8{0, 0, 0, 255}) // outside the glyph's rectangle
 }
