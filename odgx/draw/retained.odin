@@ -30,11 +30,17 @@ RETAINED_COORD_LIMIT :: f32(1 << 21) // largest |world coordinate| * transform s
 
 // A handle: slot index in the low 16 bits, slot generation in the high 16.
 // A handle to a destroyed layer is stale: lookups return nil and writes assert.
-// Slot generations start at 1 and skip 0 when they wrap, so a live handle is never 0.
+//
+// A slot's generations run from 1 to 65,535 and never repeat. When they run
+// out, the slot is retired. So a stale handle stays stale for the life of the
+// store, and no two layers ever share a handle, which is what lets a frame hash
+// name a layer by its handle and version. The price is a limit: a store creates
+// at most RETAINED_MAX_LAYERS * 65,535 layers, and then retained_create
+// reports Too_Many_Layers.
 Retained :: distinct u32 // 0 = none
 
 Retained_Layer :: struct {
-	generation: u16,
+	generation: u16, // 0 = retired: this slot has used every generation
 	alive:      bool,
 	instances:  []Instance, // capacity fixed at create
 	count:      int, // instances in use: [0, count)
@@ -67,12 +73,12 @@ retained_store_destroy :: proc(s: ^Retained_Store) {
 // Allocates `capacity` instances up front. Capacity never grows: a layer is a
 // declared limit, and a graph larger than its layer is the application's call.
 // A new layer holds no instances, is clean, and has version 0. Returns
-// Too_Many_Layers when every slot is live and Out_Of_Memory when the allocation
-// fails; the handle is 0 in both cases.
+// Too_Many_Layers when every slot is live or retired and Out_Of_Memory when the
+// allocation fails; the handle is 0 in both cases.
 retained_create :: proc(s: ^Retained_Store, capacity: int) -> (Retained, Error) {
 	ensure(capacity > 0, "a retained layer holds at least one instance")
 	for &layer, slot in s.layers {
-		if layer.alive {continue}
+		if layer.alive || layer.generation == 0 {continue}
 		instances, err := make([]Instance, capacity, s.allocator)
 		if err != nil {return 0, .Out_Of_Memory}
 		layer = {generation = layer.generation, alive = true, instances = instances}
@@ -125,15 +131,17 @@ retained_truncate :: proc(s: ^Retained_Store, layer: Retained, count: int) {
 	l.version += 1
 }
 
-// Frees the CPU copy and bumps the slot generation. The GPU buffer is freed by
-// the next gpu.retained_sync, which sees the generation change. Destroying 0
-// does nothing; destroying a stale handle is a programmer error.
+// Frees the CPU copy and moves the slot to its next generation, or retires the
+// slot after its last one. The GPU buffer is freed by the next
+// gpu.retained_sync, which sees the generation change. Destroying 0 does
+// nothing; destroying a stale handle is a programmer error.
 retained_destroy :: proc(s: ^Retained_Store, layer: Retained) {
 	if layer == 0 {return}
 	l := retained_layer(s, layer)
 	ensure(l != nil, "stale retained handle")
 	delete(l.instances, s.allocator)
-	l^ = {generation = max(l.generation + 1, 1)}
+	// 65,535 + 1 wraps to 0, the retired mark.
+	l^ = {generation = l.generation + 1}
 }
 
 // nil for 0 or a stale handle.
