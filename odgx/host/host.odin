@@ -1,7 +1,7 @@
 // Package host is the imperative shell. It owns the loop, the OS windows, the
 // GPU device, and the shared services, and it runs ui.frame for a window only
-// when that window needs one. Applications call init, open_window, run, and
-// waker; the rest of this package is wiring.
+// when that window needs one. Applications call init, open_window, run, waker,
+// and window_of; the rest of this package is wiring.
 //
 // The path from an OS event to pixels:
 //   platform.pump            OS message -> ui.Event, tagged with its window
