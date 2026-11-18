@@ -110,7 +110,7 @@ a_retained_draw_splits_the_immediate_runs_in_paint_order :: proc(t: ^testing.T) 
 }
 
 @(test)
-pushing_an_instance_allocates_nothing :: proc(t: ^testing.T) {
+building_a_frame_allocates_nothing :: proc(t: ^testing.T) {
 	track: mem.Tracking_Allocator
 	mem.tracking_allocator_init(&track, context.allocator)
 	defer mem.tracking_allocator_destroy(&track)
@@ -125,17 +125,13 @@ pushing_an_instance_allocates_nothing :: proc(t: ^testing.T) {
 	defer draw.list_destroy(&l)
 	draw.list_reset(&l, {800, 600}, {})
 
-	// More retained draws than the command table starts with, so the runs they
-	// split must open in slots that push_retained set aside.
-	pushes_that_allocated := 0
+	allocations_after_init := track.total_allocation_count
 	for _ in 0 ..< 500 {
 		draw.push_retained(&l, &store, layer, 0, 0)
-		before := track.total_allocation_count
 		draw.push(&l, DOT)
 		draw.push(&l, DOT)
-		if track.total_allocation_count != before {pushes_that_allocated += 1}
 	}
-	testing.expect_value(t, pushes_that_allocated, 0)
+	testing.expect_value(t, track.total_allocation_count, allocations_after_init)
 	testing.expect_value(t, len(l.cmds), 1_000)
 	testing.expect_value(t, len(l.instances), 1_000)
 }

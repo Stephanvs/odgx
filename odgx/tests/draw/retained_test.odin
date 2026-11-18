@@ -140,6 +140,30 @@ destroy_makes_the_handle_stale_and_frees_the_slot :: proc(t: ^testing.T) {
 	testing.expect_value(t, draw.retained_layer(&store, second), l)
 }
 
+// A generation that came around again would revive every stale handle to the
+// slot, and a frame drawing the new layer could hash equal to one drawing the old.
+@(test)
+a_slot_is_retired_when_its_generations_run_out :: proc(t: ^testing.T) {
+	store: draw.Retained_Store
+	draw.retained_store_init(&store)
+	defer draw.retained_store_destroy(&store)
+
+	first, _ := draw.retained_create(&store, 1)
+	testing.expect_value(t, first, draw.Retained(0x0001_0000))
+	draw.retained_destroy(&store, first)
+	last: draw.Retained
+	for _ in 0 ..< 65_534 {
+		last, _ = draw.retained_create(&store, 1)
+		draw.retained_destroy(&store, last)
+	}
+	testing.expect_value(t, last, draw.Retained(0xFFFF_0000)) // slot 0, its last generation
+
+	next, err := draw.retained_create(&store, 1)
+	testing.expect_value(t, err, draw.Error.None)
+	testing.expect_value(t, next, draw.Retained(0x0001_0001)) // slot 1: slot 0 is retired
+	testing.expect_value(t, draw.retained_layer(&store, first), (^draw.Retained_Layer)(nil))
+}
+
 @(test)
 create_reports_full_store_and_failed_allocation :: proc(t: ^testing.T) {
 	store: draw.Retained_Store
