@@ -192,6 +192,9 @@ graph_build :: proc(cx: ^ui.Context, v: ^View) {
 			for id in grid_next(&it) {
 				if drawn == MAX_LABELS {break}
 				n := &v.graph.nodes[id]
+				// A cell reaches past the canvas; its nodes outside it get no label.
+				shown := draw.rect_intersect(draw.Rect{n.pos, n.pos + n.size}, visible)
+				if shown.min.x >= shown.max.x || shown.min.y >= shown.max.y {continue}
 				ui.draw_text_run(cx, &n.label, n.pos + [2]f32{10, 28}, LABEL_SIZE, th.colors.text, xf = xf)
 				drawn += 1
 			}
