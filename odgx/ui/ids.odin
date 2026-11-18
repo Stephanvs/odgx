@@ -13,9 +13,11 @@ import "core:mem"
 //
 // A loop runs one call site many times under one parent, so the box built per
 // iteration passes `id`. Forgetting is caught: two boxes with one Id in a frame
-// assert in debug builds and name both call sites. Release builds salt the
-// second Id with an occurrence count, report the duplicate in the frame trace,
-// and keep going; only a hover fade can jump.
+// assert in debug builds and name both call sites. Release builds report
+// nothing: they salt the second Id with an occurrence count and keep going.
+// Each box keeps a slot of its own, but the salted Id goes to whichever box is
+// built second, so when the build order changes, the boxes trade their fades
+// and focus.
 //
 // A helper procedure that builds widgets should take `loc := #caller_location`
 // and pass it on, as core:mem does for allocations. Otherwise every call of the

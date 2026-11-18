@@ -463,8 +463,8 @@ paint_delta_set :: proc(d: Paint_Delta) -> bool {
 // call sites and the parent chain in the message, which points at the loop
 // whose box needs an `id`.
 //
-// Release builds salt the second Id with its occurrence count, so both boxes
-// keep their own slot and only a hover fade can jump.
+// Release builds salt the second Id with its occurrence count and report
+// nothing, so both boxes keep their own slot (see Id).
 @(private)
 register :: proc(cx: ^Context, b: ^Box) {
 	if b.slot != nil {return}
