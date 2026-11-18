@@ -1,0 +1,5 @@
+Window [0 0 420 260]
+  Group [0 0 420 260]
+    Label "Hello from Trellis" [148.72 102.6 122.56 20.8]
+    Button "Clicked 0 times" [153.93 135.4 112.14 22]
+      Label "Clicked 0 times" [161.93 137.3 96.14 18.2]
