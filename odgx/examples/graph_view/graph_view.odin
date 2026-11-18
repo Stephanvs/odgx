@@ -1,0 +1,391 @@
+// Run from trellis/:  odin run examples/graph_view -collection:trellis=. -o:speed
+//
+// The main canvas: pan and zoom over 50,000 nodes and 150,000 edges with text
+// labels, hit-testing of the node under the cursor, and graph data streaming in
+// from a background thread while the window stays responsive.
+//
+// Division of labor:
+//   - The application owns the graph, the camera, the spatial index, and the
+//     loader thread. Node positions and labels never enter the UI's box tree.
+//   - The framework provides a canvas box (input, clipping, a place in paint
+//     order), GPU-retained instance buffers drawn under a camera transform, text
+//     shaping that can run on any thread, and a waker for background threads.
+package graph_view
+
+import "core:fmt"
+import "core:sync/chan"
+import "core:thread"
+import "trellis:draw"
+import "trellis:host"
+import "trellis:text"
+import "trellis:ui"
+
+NODE_COUNT :: 50_000
+EDGES_PER_NODE :: 3 // 150,000 edges
+BATCH_NODES :: 2_000 // the loader streams the graph in batches
+MAX_MERGES_PER_FRAME :: 4 // a bound on main-thread work per frame
+COLUMNS :: 250 // stand-in layout: a grid of nodes
+NODE_SIZE :: [2]f32{180, 44}
+NODE_STRIDE :: [2]f32{220, 90}
+LABEL_SIZE :: 13 // world units, so labels scale with zoom
+LABEL_MIN_ZOOM_LOG2 :: -1.25 // smaller than this on screen is unreadable: skip labels
+MAX_LABELS :: 1_500 // and never draw more than this many in a frame
+ZOOM_PER_SCROLL_PX :: 1.0 / 400.0 // log2 zoom per pixel of scroll
+CELL :: 512.0 // spatial grid cell size, world units
+
+Node :: struct {
+	pos:   [2]f32, // world units, top-left corner
+	size:  [2]f32,
+	label: text.Shaped_Run, // shaped once on the loader thread; independent of size and zoom
+}
+
+// One batch of nodes and edges, built entirely on the loader thread.
+Batch :: struct {
+	first:          u32,
+	nodes:          []Node,
+	node_instances: []draw.Instance, // world-space rounded rectangles
+	edge_instances: []draw.Instance, // world-space lines, width in screen pixels
+}
+
+// A uniform grid over world space: the application's own hit-test index.
+Grid :: struct {
+	cells: map[[2]i32][dynamic]u32,
+}
+
+Graph :: struct {
+	nodes:      [dynamic]Node,
+	edge_count: int,
+	grid:       Grid,
+	node_layer: draw.Retained, // GPU-resident; frames reference them, never rebuild them
+	edge_layer: draw.Retained,
+}
+
+View :: struct {
+	graph:    Graph,
+	camera:   draw.Camera, // the zero camera is the identity: no offset, zoom 1
+	hovered:  int, // node index, -1 when none
+	selected: int,
+	inbox:    chan.Chan(Batch),
+	store:    ^draw.Retained_Store,
+}
+
+Loader :: struct {
+	out:   chan.Chan(Batch, .Send),
+	waker: ui.Waker, // rings the window's doorbell; carries no data
+	fonts: ^text.Font_Set, // immutable after loading, so threads may share it
+	theme: ^ui.Theme, // read-only after startup
+}
+
+main :: proc() {
+	// The application owns the shared services and hands them to the host, so
+	// that its own threads can use the same fonts and colors.
+	fonts: text.Font_Set
+	if err := text.font_set_load_default(&fonts); err != .None {
+		fmt.eprintln("graph: cannot load fonts:", err)
+		return
+	}
+	defer text.font_set_destroy(&fonts)
+
+	store: draw.Retained_Store
+	draw.retained_store_init(&store)
+	defer draw.retained_store_destroy(&store)
+
+	theme := ui.theme_one_dark()
+
+	h: host.Host
+	if err := host.init(&h, {app_name = "graph", fonts = &fonts, store = &store, theme = &theme}); err != nil {
+		fmt.eprintln("graph: cannot start:", err)
+		return
+	}
+	defer host.destroy(&h)
+
+	view: View
+	if !view_init(&view, &store) {
+		fmt.eprintln("graph: cannot allocate the graph layers")
+		return
+	}
+	defer view_destroy(&view)
+
+	window, open_err := host.open_window(&h, {title = "Graph", size = {1400, 900}}, &view, graph_build)
+	if open_err != nil {
+		fmt.eprintln("graph: cannot open a window:", open_err)
+		return
+	}
+
+	loader := Loader{out = chan.as_send(view.inbox), waker = host.waker(&h, window), fonts = &fonts, theme = &theme}
+	worker := thread.create_and_start_with_poly_data(&loader, loader_main)
+
+	if err := host.run(&h); err != nil {
+		fmt.eprintln("graph: stopped:", err)
+	}
+
+	chan.close(view.inbox) // a loader blocked on a full inbox gets a failed send and stops
+	thread.join(worker)
+	thread.destroy(worker)
+}
+
+// ---------------------------------------------------------------------------
+// The frame.
+// ---------------------------------------------------------------------------
+
+graph_build :: proc(cx: ^ui.Context, v: ^View) {
+	th := ui.theme(cx)
+
+	// 1. Merge what the loader produced, a bounded amount per frame, so input is
+	//    never stuck behind a large merge. This is work, not a reaction to input,
+	//    so it is skipped when a frame is being built a second time.
+	if !ui.settling(cx) {
+		for _ in 0 ..< MAX_MERGES_PER_FRAME {
+			b, ok := chan.try_recv(v.inbox)
+			if !ok {break}
+			graph_merge(v, b)
+		}
+	}
+	if chan.len(v.inbox) > 0 {
+		ui.request_frame(cx) // more is queued: come back next frame, not after the next input
+	}
+
+	if ui.canvas(cx, {w = ui.grow(), h = ui.grow(), bg = th.colors.editor_background}) {
+		s := ui.interact(cx, {.Hover, .Click, .Drag, .Scroll})
+		local := s.pointer - s.rect.min // pointer in canvas space, logical pixels
+
+		// 2. Pan and zoom. The camera is application state; the canvas only
+		//    reports what the pointer did.
+		if s.dragging {v.camera.offset += s.drag_delta}
+		// Wheel up zooms in (scroll.y is positive for wheel down). A touchpad
+		// pinch zooms too: macOS reports it as s.pinch, Windows as Ctrl+scroll,
+		// which lands in the same sum.
+		if zoom := s.pinch - s.scroll.y * ZOOM_PER_SCROLL_PX; zoom != 0 {
+			draw.camera_zoom_at(&v.camera, local, zoom, min_log2 = -6, max_log2 = 3)
+		}
+
+		// 3. Hit-test nodes under the cursor with the application's own index.
+		v.hovered = -1
+		if s.hovered {
+			if n, ok := grid_pick(&v.graph, draw.camera_to_world(v.camera, local)); ok {
+				v.hovered = n
+			}
+		}
+		if s.clicked {v.selected = v.hovered}
+
+		// 4. Nodes and edges: two retained layers under one camera transform.
+		//    Panning and zooming change one transform; no per-node CPU work.
+		xf := draw.camera_xform(v.camera)
+		ui.draw_retained(cx, v.graph.edge_layer, xf)
+		ui.draw_retained(cx, v.graph.node_layer, xf)
+
+		// 5. Labels: only when legible, only for visible nodes, and at most
+		//    MAX_LABELS per frame. They are distance-field glyphs in world space,
+		//    so a continuous zoom never rasterizes a new glyph size.
+		//    The zoom gate also bounds the walk over the grid: at the smallest
+		//    zoom that still shows labels, a 1400 x 900 canvas covers about fifty
+		//    cells, however large the graph is.
+		if v.camera.zoom_log2 >= LABEL_MIN_ZOOM_LOG2 {
+			visible := draw.camera_visible(v.camera, draw.rect_size(s.rect))
+			drawn := 0
+			it := grid_iter(&v.graph.grid, visible)
+			for id in grid_next(&it) {
+				if drawn == MAX_LABELS {break}
+				n := &v.graph.nodes[id]
+				ui.draw_text_run(cx, &n.label, n.pos + [2]f32{10, 28}, LABEL_SIZE, th.colors.text, xf = xf)
+				drawn += 1
+			}
+		}
+
+		// 6. Hover and selection outlines: a handful of immediate primitives.
+		if v.hovered >= 0 {outline(cx, &v.graph.nodes[v.hovered], th.colors.border_focused, xf)}
+		if v.selected >= 0 {outline(cx, &v.graph.nodes[v.selected], th.colors.text_accent, xf)}
+
+		// Children of a canvas are ordinary boxes, laid out and painted above it.
+		if ui.h_flex(cx, {pad = ui.pad_all(8), gap = 12}) {
+			ui.label(cx, fmt.tprintf("%d nodes  %d edges", len(v.graph.nodes), v.graph.edge_count), {text_size = th.metrics.text_sm, text_color = th.colors.text_muted})
+			if len(v.graph.nodes) < NODE_COUNT {
+				ui.label(cx, "indexing…", {text_size = th.metrics.text_sm, text_color = th.colors.text_accent})
+			}
+		}
+	}
+}
+
+outline :: proc(cx: ^ui.Context, n: ^Node, color: ui.Color, xf: draw.Xform) {
+	ui.draw_rect(cx, {n.pos - 3, n.pos + n.size + 3}, {}, radius = 8, border = color, border_w = 2, xf = xf)
+}
+
+// Main thread only: copies a batch into the graph and into the retained layers.
+// The store keeps a CPU copy and uploads only the written range before the next
+// draw, so this is a memcpy, not GPU work.
+graph_merge :: proc(v: ^View, b: Batch) {
+	g := &v.graph
+	assert(int(b.first) == len(g.nodes), "batches arrive in order")
+	draw.retained_write(v.store, g.node_layer, len(g.nodes), b.node_instances)
+	draw.retained_write(v.store, g.edge_layer, g.edge_count, b.edge_instances)
+	for n in b.nodes {
+		append(&g.nodes, n)
+		grid_insert(&g.grid, n.pos, n.size, u32(len(g.nodes) - 1))
+	}
+	g.edge_count += len(b.edge_instances)
+	// The nodes, and the labels they own, now belong to the graph. Only the
+	// batch's arrays are freed here.
+	delete(b.nodes)
+	delete(b.node_instances)
+	delete(b.edge_instances)
+}
+
+// Frees a batch the graph never took: its labels are still the batch's to free.
+// Safe on any thread, because a shaped run frees with the allocator it was made with.
+batch_discard :: proc(b: ^Batch) {
+	for &n in b.nodes {text.shaped_run_destroy(&n.label)}
+	delete(b.nodes)
+	delete(b.node_instances)
+	delete(b.edge_instances)
+}
+
+// ---------------------------------------------------------------------------
+// The loader thread. It stands in for tree-sitter parsing: it produces node
+// positions, shapes labels, and builds GPU instances, all off the main thread.
+// ---------------------------------------------------------------------------
+
+loader_main :: proc(l: ^Loader) {
+	shaper := text.shaper_create(l.fonts) // shaping state is per thread; font bytes are shared
+	defer text.shaper_destroy(&shaper)
+
+	for first := 0; first < NODE_COUNT; first += BATCH_NODES {
+		b := make_batch(l, &shaper, u32(first), min(BATCH_NODES, NODE_COUNT - first))
+		if !chan.send(l.out, b) {
+			batch_discard(&b)
+			return // the window closed
+		}
+		ui.wake(l.waker) // a doorbell, not a mailbox: the batch travels in the channel
+	}
+}
+
+make_batch :: proc(l: ^Loader, shaper: ^text.Shaper, first: u32, count: int) -> Batch {
+	colors := &l.theme.colors
+	b := Batch{first = first}
+	b.nodes = make([]Node, count)
+	b.node_instances = make([]draw.Instance, count)
+	b.edge_instances = make([]draw.Instance, count * EDGES_PER_NODE)
+
+	name_buf: [32]u8
+	for i in 0 ..< count {
+		id := first + u32(i)
+		n := &b.nodes[i]
+		n.pos = [2]f32{f32(id % COLUMNS), f32(id / COLUMNS)} * NODE_STRIDE
+		n.size = NODE_SIZE
+		n.label = text.shape(shaper, fmt.bprintf(name_buf[:], "symbol_%d", id), .Mono)
+		b.node_instances[i] = draw.rect_instance({n.pos, n.pos + n.size}, colors.element_background, radius = 6, border = colors.border, border_w = 1)
+
+		// Each node links to up to three earlier nodes (a stand-in for calls).
+		for e in 0 ..< EDGES_PER_NODE {
+			target := id
+			if id > 0 {target = (id * 7 + u32(e) * 131) % id}
+			from := n.pos + NODE_SIZE * 0.5
+			to := [2]f32{f32(target % COLUMNS), f32(target / COLUMNS)} * NODE_STRIDE + NODE_SIZE * 0.5
+			b.edge_instances[i * EDGES_PER_NODE + e] = draw.line_instance(from, to, width_px = 1, color = colors.border_variant)
+		}
+	}
+	return b
+}
+
+// ---------------------------------------------------------------------------
+// Setup, and the spatial grid. Plain application code.
+// ---------------------------------------------------------------------------
+
+view_init :: proc(v: ^View, store: ^draw.Retained_Store) -> bool {
+	v.store = store
+	v.hovered, v.selected = -1, -1
+	err: draw.Error
+	v.graph.node_layer, err = draw.retained_create(store, NODE_COUNT)
+	if err != .None {return false}
+	v.graph.edge_layer, err = draw.retained_create(store, NODE_COUNT * EDGES_PER_NODE)
+	if err != .None {return false}
+	inbox, cerr := chan.create(chan.Chan(Batch), 8, context.allocator)
+	if cerr != .None {return false}
+	v.inbox = inbox
+	return true
+}
+
+view_destroy :: proc(v: ^View) {
+	for {
+		b, ok := chan.try_recv(v.inbox)
+		if !ok {break}
+		batch_discard(&b)
+	}
+	chan.destroy(v.inbox)
+	draw.retained_destroy(v.store, v.graph.node_layer)
+	draw.retained_destroy(v.store, v.graph.edge_layer)
+	for _, cell in v.graph.grid.cells {delete(cell)}
+	delete(v.graph.grid.cells)
+	for &n in v.graph.nodes {text.shaped_run_destroy(&n.label)}
+	delete(v.graph.nodes)
+}
+
+cell_of :: proc(p: [2]f32) -> [2]i32 {
+	return {i32(p.x / CELL), i32(p.y / CELL)}
+}
+
+grid_insert :: proc(g: ^Grid, pos, size: [2]f32, id: u32) {
+	lo, hi := cell_of(pos), cell_of(pos + size)
+	for y in lo.y ..= hi.y {
+		for x in lo.x ..= hi.x {
+			key := [2]i32{x, y}
+			cell := g.cells[key] // zero value when the cell is new
+			append(&cell, id)
+			g.cells[key] = cell
+		}
+	}
+}
+
+grid_pick :: proc(graph: ^Graph, p: [2]f32) -> (id: int, ok: bool) {
+	cell, found := graph.grid.cells[cell_of(p)]
+	if !found {return -1, false}
+	#reverse for n in cell { // later nodes are drawn on top, so test them first
+		node := &graph.nodes[n]
+		if p.x >= node.pos.x && p.y >= node.pos.y && p.x < node.pos.x + node.size.x && p.y < node.pos.y + node.size.y {
+			return int(n), true
+		}
+	}
+	return -1, false
+}
+
+Grid_Iter :: struct {
+	grid:    ^Grid,
+	lo, hi:  [2]i32,
+	at:      [2]i32,
+	cell:    []u32,
+	index:   int,
+	visited: map[u32]struct{}, // nodes spanning two cells are visited once
+}
+
+grid_iter :: proc(g: ^Grid, world: ui.Rect) -> Grid_Iter {
+	lo, hi := cell_of(world.min), cell_of(world.max)
+	it := Grid_Iter{grid = g, lo = lo, hi = hi, at = lo}
+	it.visited.allocator = context.temp_allocator
+	it.cell = grid_cell(g, lo)
+	return it
+}
+
+// The node ids in one cell; empty when nothing was inserted there.
+grid_cell :: proc(g: ^Grid, at: [2]i32) -> []u32 {
+	cell := g.cells[at] // a missing key yields a nil dynamic array
+	return cell[:]
+}
+
+grid_next :: proc(it: ^Grid_Iter) -> (id: u32, ok: bool) {
+	for {
+		for it.index < len(it.cell) {
+			n := it.cell[it.index]
+			it.index += 1
+			if n in it.visited {continue}
+			it.visited[n] = {}
+			return n, true
+		}
+		it.at.x += 1
+		if it.at.x > it.hi.x {
+			it.at.x = it.lo.x
+			it.at.y += 1
+			if it.at.y > it.hi.y {return 0, false}
+		}
+		it.cell = grid_cell(it.grid, it.at)
+		it.index = 0
+	}
+}

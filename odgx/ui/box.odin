@@ -1,0 +1,365 @@
+package ui
+
+import "base:runtime"
+import "trellis:text"
+
+// ---------------------------------------------------------------------------
+// Style. One flat struct; a call site writes it as a literal with only the
+// fields it needs. Every field's zero value is its default, because Odin
+// structs have no field initializers.
+// ---------------------------------------------------------------------------
+
+Size_Kind :: enum u8 {
+	Fit, // the content's size (text width, or children plus padding and gaps)
+	Fixed, // value logical px
+	Grow, // a share of the parent's leftover space, weighted by value
+	Percent, // value (0..1) of the parent's content box
+}
+
+// The zero Size is Fit with no limits. max == 0 means unbounded.
+Size :: struct {
+	kind:  Size_Kind,
+	value: f32,
+	min:   f32,
+	max:   f32,
+}
+
+Direction :: enum u8 {
+	Row,
+	Column,
+}
+
+Align :: enum u8 {
+	Start,
+	Center,
+	End,
+	Stretch,
+} // cross axis
+
+Justify :: enum u8 {
+	Start,
+	Center,
+	End,
+	Space_Between,
+} // main axis
+
+Side :: enum u8 {
+	Top,
+	Right,
+	Bottom,
+	Left,
+}
+Sides :: distinct bit_set[Side; u8] // empty = all four
+
+Edges :: distinct [4]f32 // top, right, bottom, left; logical px
+
+// Zed's elevation scale: Flat is a plain surface; Raised is a popover or menu
+// (1 px border, one soft shadow, 8 px radius); Modal stacks four shadows.
+Elevation :: enum u8 {
+	Flat,
+	Raised,
+	Modal,
+}
+
+// What hover, press, and focus change. Paint only, never layout: the type has
+// no size or spacing fields, so a hover can never move the box it is over.
+// That is what lets the core pick these looks after layout from the pointer's
+// current position, so they never lag a frame.
+Paint_Delta :: struct {
+	bg:         Maybe(Color),
+	border:     Maybe(Color),
+	text_color: Maybe(Color),
+}
+
+Style :: struct {
+	// Layout.
+	w, h:       Size,
+	dir:        Direction,
+	gap:        f32,
+	pad:        Edges,
+	align:      Align,
+	justify:    Justify,
+	clip:       bool, // clip descendants to this box
+	// Paint.
+	bg:         Color, // zero = no background
+	border:     Color, // zero with border_w > 0 = theme border
+	border_w:   f32,
+	sides:      Sides,
+	radius:     f32,
+	elevation:  Elevation,
+	cursor:     Cursor,
+	// Text, for labels and icons. Not inherited: zero means the theme default.
+	font:       text.Font,
+	text_size:  f32,
+	text_color: Color,
+	wrap:       bool, // wrap at the box width instead of truncating with an ellipsis
+	// Interaction looks. Setting `hover` or `active` gives the box the Hover
+	// sense, so a look never silently fails for want of an `interact` call. It
+	// does not make the box clickable: only `interact` or a widget adds Click.
+	hover:      Paint_Delta,
+	active:     Paint_Delta,
+	focused:    Paint_Delta,
+}
+
+px :: proc(v: f32) -> Size {
+	unimplemented()
+}
+
+grow :: proc(weight: f32 = 1, min: f32 = 0, max: f32 = 0) -> Size {
+	unimplemented()
+}
+
+pct :: proc(fraction: f32) -> Size {
+	unimplemented()
+}
+
+fit :: proc(min: f32 = 0, max: f32 = 0) -> Size {
+	unimplemented()
+}
+
+pad_all :: proc(v: f32) -> Edges {
+	unimplemented()
+}
+
+pad_xy :: proc(x, y: f32) -> Edges {
+	unimplemented()
+}
+
+// ---------------------------------------------------------------------------
+// Boxes.
+// ---------------------------------------------------------------------------
+
+Box_Index :: distinct u32 // into Frame.boxes; 0 = the nil box
+
+// Semantic role. Drives tests (uitest.find), and is the seed of an
+// accessibility tree: role, name, focus, and actions already exist per frame.
+Role :: enum u8 {
+	None,
+	Window,
+	Group,
+	Label,
+	Icon,
+	Button,
+	Text_Field,
+	List,
+	List_Item,
+	Tab_List,
+	Tab,
+	Menu,
+	Menu_Item,
+	Dialog,
+	Tooltip,
+	Title_Bar,
+	Canvas,
+	Scroll_View,
+}
+
+// What a box responds to. Recorded into the frame's hit boxes, which route the
+// next frame's input.
+Sense :: enum u8 {
+	Hover,
+	Click,
+	Drag,
+	Scroll,
+	Focus, // a tab stop
+	Text_Input, // receives text and IME composition while focused
+	Block, // stops the pointer: nothing under this box sees hover or presses
+	Window_Drag,
+	Window_Minimize,
+	Window_Maximize,
+	Window_Close,
+}
+Senses :: distinct bit_set[Sense; u16]
+
+DEFAULT_SENSES :: Senses{.Hover, .Click}
+
+Box_Flag :: enum u8 {
+	Dispatch, // a node on the action path: has a key context, is focusable, or is a focus scope
+	Focus_Scope, // Tab cycles inside; modals
+	Dismiss_Outside, // a press outside this overlay's subtree closes it
+	Disabled,
+	Selected,
+	Scroll_X,
+	Scroll_Y,
+}
+Box_Flags :: distinct bit_set[Box_Flag; u16]
+
+Float_Kind :: enum u8 {
+	None, // in flow
+	At_Point, // top-left at `point`, flipped or clamped to stay in the window
+	Below, // under the rect of `anchor`
+	Window_Top_Center, // modals: centered, one fifth down
+	Fill_Window, // a modal's scrim
+}
+
+Float :: struct {
+	kind:   Float_Kind,
+	point:  [2]f32,
+	anchor: Id,
+}
+
+Canvas_Index :: distinct u32 // into Frame.canvases; 0 = not a canvas
+
+// One box of one frame. Lives in the frame arena; links are indices, so a
+// frame can be dumped, compared, and read back two frames later without
+// pointer chasing.
+Box :: struct {
+	id:          Id,
+	parent:      Box_Index,
+	first:       Box_Index,
+	last:        Box_Index,
+	next:        Box_Index,
+	layer:       u8, // 0 = base; overlays sit one layer above the scope that opened them
+	role:        Role,
+	senses:      Senses,
+	flags:       Box_Flags,
+	style:       Style,
+	label:       string, // display text, copied into the frame arena
+	name:        string, // accessible name; defaults to label
+	key_context: u64, // hashed context name; 0 = none
+	handlers:    [2]u32, // [first, end) into Frame.handlers
+	float:       Float,
+	canvas:      Canvas_Index,
+	deco:        Decoration, // what a built-in widget adds to its box's paint (caret, scrollbar)
+	slot:        ^Slot, // nil until the box registers; slots only move during eviction, after paint
+	assumed:     [2]f32, // size this box was built against (the last layout); 0 = none
+	scroll:      [2]f32, // how far the children are shifted, logical px. Copied in at build time by the widget that scrolls, from the caller's state, because layout runs after that state was handed back
+	// Written by layout.
+	rect:        Rect, // window space, logical px
+	clip:        Rect,
+	content:     [2]f32, // extent of the children, for scrolling
+	run:         ^text.Shaped_Run, // the label's shaped text, from the shape cache: valid during this frame only, never read from `prev`
+	lines:       [2]u32, // [first, end) into Frame.lines when wrapped
+	loc:         runtime.Source_Code_Location,
+}
+
+// What happened to a box this frame. Computed from routing that ran before the
+// build, so a container's signal is ready the moment it opens and its children
+// can depend on it (`if row.hovered { show the row's buttons }`).
+Signal :: struct {
+	id:             Id,
+	hovered:        bool, // under the pointer, nothing blocking above it
+	pressed:        bool, // a primary press landed here this frame
+	held:           bool, // the primary button is down and this box took the press
+	clicked:        bool, // press and release here, or keyboard activation
+	double_clicked: bool,
+	right_clicked:  bool,
+	dragging:       bool, // held and moved past the drag threshold; then no click
+	drag_delta:     [2]f32, // pointer movement this frame while dragging, logical px
+	scroll:         [2]f32, // scroll routed here this frame, logical px
+	pinch:          f32, // pinch routed here this frame, as a log2 zoom delta; 0 = none
+	mods:           Mods, // modifier keys held now: Ctrl+scroll is a zoom on Windows touchpads
+	focused:        bool,
+	pointer:        [2]f32, // window space, logical px
+	rect:           Rect, // the latest layout of this box; zero on its first frame
+}
+
+// Which fields are input-derived, and so reported once. A frame that consumed
+// input is built a second time before it is shown (see `frame`). In that second
+// pass `pressed`, `clicked`, `double_clicked`, `right_clicked`, `drag_delta`,
+// `scroll`, and `pinch` are all zero, so a handler never runs twice for one
+// event. `hovered`, `held`, `dragging`, `focused`, `mods`, `pointer`, and `rect`
+// describe state, and are the same in both passes.
+
+// Containers. Every container is an `if`: the deferred attribute closes the
+// box when the `if` block ends, so a missing end cannot be written. They return
+// true; the `if` is the scope.
+//
+//   if ui.div(cx, {...}) { children }
+
+// A plain box. Direction from style (zero = Row).
+@(deferred_in_out = _box_end)
+div :: proc(cx: ^Context, style := Style{}, id: Id_Source = nil, loc := #caller_location) -> bool {
+	unimplemented()
+}
+
+// A row whose children are centered on the cross axis (Zed's h_flex).
+@(deferred_in_out = _box_end)
+h_flex :: proc(cx: ^Context, style := Style{}, id: Id_Source = nil, loc := #caller_location) -> bool {
+	unimplemented()
+}
+
+// A column (Zed's v_flex).
+@(deferred_in_out = _box_end)
+v_flex :: proc(cx: ^Context, style := Style{}, id: Id_Source = nil, loc := #caller_location) -> bool {
+	unimplemented()
+}
+
+@(private)
+_box_end :: proc(cx: ^Context, _: Style, _: Id_Source, _: runtime.Source_Code_Location, opened: bool) {
+	// if opened { close_box(cx) }
+	unimplemented()
+}
+
+// Declares what the innermost open box responds to and returns its signal.
+// Calling it again on the same box adds senses and returns the same signal.
+// A box that never calls it (and has no hover or active look) is invisible to
+// the pointer: plain containers never swallow clicks meant for what is under
+// them.
+interact :: proc(cx: ^Context, senses := DEFAULT_SENSES) -> Signal {
+	// b := current_box(cx); register(cx, b) if it has no slot yet
+	// b.senses += senses
+	// s := signal_for(cx, b.id)     reads cx.routed and the slot
+	// if s.pressed || s.clicked || s.right_clicked || s.scroll != 0 { cx.curr.consumed_input = true }
+	unimplemented()
+}
+
+// Leaves. A label is text with no identity and no senses: it cannot be clicked
+// and does not cost a state slot. Single-line labels truncate with an ellipsis
+// unless style.wrap is set.
+label :: proc(cx: ^Context, s: string, style := Style{}, loc := #caller_location) {
+	unimplemented()
+}
+
+// One glyph of the Icons font stack. A codepoint that no face in the stack
+// covers draws nothing and keeps the icon's size, so an application without its
+// icon font lays out the same.
+icon :: proc(cx: ^Context, glyph: Icon, style := Style{}, loc := #caller_location) {
+	unimplemented()
+}
+
+// Grows along the parent's main axis.
+spacer :: proc(cx: ^Context) {
+	unimplemented()
+}
+
+// A 1 px line across the parent's cross axis in theme.colors.border_variant.
+divider :: proc(cx: ^Context) {
+	unimplemented()
+}
+
+// Opens a box under the innermost open box. Shared by every container.
+// Every container gets its Id here, from `id` or `loc` and the parent's Id: one
+// hash, so ids are always structural and never depend on whether some call
+// later in the block asked for state. Labels and icons get Id 0.
+@(private)
+open_box :: proc(cx: ^Context, style: Style, role: Role, flags: Box_Flags, id: Id_Source, loc: runtime.Source_Code_Location) -> ^Box {
+	// At max_boxes or max_depth: assert in debug builds ("TRELLIS: box limit; use
+	// uniform_list for long lists or raise Limits.max_boxes"). In release builds
+	// record the limit in cx.curr.over_limit and return nil: the container then
+	// returns false, so its `if` body, and with it the whole subtree, is skipped.
+	// b.id = id_derive(parent.id, id, loc)
+	// if style.hover or style.active sets any field { b.senses += {.Hover}; register(cx, b) }
+	unimplemented()
+}
+
+@(private)
+close_box :: proc(cx: ^Context) {
+	unimplemented()
+}
+
+// Registers a box in the State_Table: claims its slot and checks for a
+// duplicate Id this frame. Only boxes that need state register (senses, focus,
+// scrolling, overlays), so layout-only boxes cost no slot and cannot collide.
+// A duplicate asserts in debug builds with both call sites and the parent
+// chain, which points at the loop whose box needs an `id`.
+@(private)
+register :: proc(cx: ^Context, b: ^Box) {
+	unimplemented()
+}
+
+// The signal of `id` from cx.routed and the slot's latest rect.
+@(private)
+signal_for :: proc(cx: ^Context, id: Id) -> Signal {
+	unimplemented()
+}

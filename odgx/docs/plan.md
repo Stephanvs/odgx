@@ -1,0 +1,391 @@
+# Plan: Trellis, a GPU UI framework in Odin
+
+Trellis is the working name: the frame a canopy grows on. It is an immediate-mode core with the RAD Debugger's mechanism, GPUI's vocabulary, and Zed's look. One deliberate change sits at the center: input is routed before the build, against the previous frame's layout in paint order, and every frame that consumed input is rebuilt once before it is shown.
+
+**Status.** This is a design. Nothing is implemented: every procedure body in the Odin files next to this plan is `unimplemented()`. Those files do type-check, examples included, for Windows, macOS, and Linux targets. That was the first half of milestone M0; nothing has been linked or run.
+
+Contents: 1 Decisions. 2 Repository, packages, build. 3 Milestones. 4 Testing and seeing what was rendered. 5 How the design answers the hard questions. 6 Decisions still open.
+
+---
+
+## 1. Decisions
+
+### 1.1 GPU
+
+| OS | API | Presentation | Shaders |
+| --- | --- | --- | --- |
+| Windows | Direct3D 11, feature level 11_0; WARP when no hardware device | DXGI flip model, `B8G8R8A8_UNORM` with no sRGB view, two buffers, `FRAME_LATENCY_WAITABLE_OBJECT`, maximum latency 1, `Present(1, 0)`. HWND swap chain first (M1); DirectComposition swap chain with stretch scaling and premultiplied alpha from M7 | HLSL 5.0, compiled offline to DXBC, embedded with `#load` |
+| macOS | Metal | `CAMetalLayer`, `BGRA8Unorm`, three drawables; `CAMetalDisplayLink` (macOS 14+), else `CVDisplayLink`; `presentsWithTransaction` during live resize | MSL, compiled to a `.metallib` on macOS builds, embedded |
+| Linux | OpenGL 3.3 core through SDL3's context (EGL on Wayland, GLX on X11) | `SDL_GL_SetSwapInterval(1)`, or -1 (adaptive) when available | GLSL 330, compiled by the driver at startup |
+
+**The backend interface is whole frames** (`gpu/gpu.odin`): `device_create`, `surface_create`, `surface_resize`, `surface_waitable`, `upload` (atlas pixels), `retained_sync` (dirty ranges of retained layers), `render` (draw and present), `capture`, and `capture_list` for tests. A backend never exposes buffers, pipelines, or handles. Each backend file hides its API entirely (about 1,000 lines each), and the host's frame stays three calls long.
+
+**Instance format** (`draw/draw.odin`). One 64-byte `draw.Instance` serves every primitive:
+- `rect`, `data` (radii or atlas UVs), `color`, `color2`, and `param`;
+- `clip` and `xform` indices into per-frame tables;
+- an atlas `page`, which is a texture-array slice;
+- a `kind` (Rect, Shadow, Glyph, Glyph_Sdf, Image, Line) and `flags` (border sides, pixel snap).
+
+Clips and transforms are indices and atlas pages are array slices, so nothing splits a batch: a frame is one instanced draw per run of immediate instances plus one per retained layer, and paint order is instance order. This is Blick's "fixed 64-byte resolved commands" idea, drawn with instancing instead of compute tiles.
+
+- Immediate instances: one dynamic structured buffer of 16 MiB by default (262,144 instances), filled with `WRITE_DISCARD` each frame.
+- Clip and transform tables: structured buffers (D3D11, Metal) or buffer textures read with `texelFetch` (GL 3.3). A uniform block would not do: GL 3.3 guarantees only 16 KiB per block.
+- Atlases: an R8 array of 2048² pages (at most 8) and an RGBA8 array of 1024² pages (at most 2).
+- Retained layers: one static-usage buffer each, rewritten by dirty range.
+
+**Shader strategy.** One hand-written file per backend, each about 300 lines, with identical structure and function names:
+- Rounded-box signed distance with per-corner radii and a border.
+- Levien's closed-form blurred rounded box for shadows.
+- Coverage glyphs with DirectWrite-style contrast and gamma correction (the Windows Terminal curve Zed uses).
+- Distance-field glyphs that stay sharp through `fwidth`.
+- RGBA sprites, and capsule lines.
+
+Output is premultiplied, with blend `ONE, INV_SRC_ALPHA`, into a UNORM target. Blending in sRGB space, as browsers and Zed do, makes theme colors and translucent overlays look the way their hex values were chosen. Axis-aligned quads are clamped to their clip in the vertex shader, so clipping costs no discard. Drift between the three files is caught by golden-image tests per backend (section 4).
+
+- DXBC is produced by `tools/build shaders`, which calls `D3DCompile` through `vendor:directx/d3d_compiler`. The blobs are checked in, and a check fails when `ui.hlsl` changes without them, so a normal build needs no Windows SDK and startup compiles nothing.
+- On macOS, `xcrun metal` builds the `.metallib`.
+- GLSL compiles at startup; drivers cache it.
+
+**Vsync and idle.**
+- Idle: nothing is drawn and nothing is presented.
+- Animating: the loop waits on the swap chain's frame-latency waitable together with input, inside one `MsgWaitForMultipleObjects`. A frame starts the moment the surface can take one, and input during the wait wakes the loop at once. Then `Present(1, 0)`.
+- Several windows have one waitable each, and their frames render in sequence on the one immediate context.
+- When a frame hashes equal to the last presented frame, it is neither submitted nor presented. This is Blick's whole-painter skip.
+
+**Rejected, why, and the cost of being wrong.**
+- *wgpu-native everywhere.* It would be one backend. But Odin ships its library only for Windows x64; it adds a dependency of 10 MB or more; WGSL is translated when pipelines are created, which costs startup time; and it gives less control over waitable swap chains, DirectComposition, and live-resize presentation. If this is wrong, the cost is low: the interface is whole frames, so a wgpu backend can replace all three later without touching `ui`, `text`, or `draw`.
+- *Direct3D 12 or Vulkan on Windows.* Three to five times the code for no gain in 2D, and slower to bring up. Cost if wrong: one more backend file.
+- *OpenGL on Windows.* No flip model or DirectComposition, driver variance, and resize artifacts.
+- *SDL3 GPU.* It needs shaders cross-compiled to SPIR-V, DXIL, and MSL; it runs Direct3D 12 underneath on Windows; and it gives no control of composition or waitables.
+- *A Blick-style compute tile painter.* It saves power when tiny regions change, but it needs compute paths on three APIs, binning on every frame, and a fixed tile capacity. For an editor, "no frames while idle", a caret that stops blinking after 10 s, and the whole-frame skip capture most of that saving. Cost if wrong: a backend rewrite per OS; `draw.List` already carries resolved, fixed-size commands.
+- *One shader source cross-compiled* (DXC to SPIR-V to SPIRV-Cross). That is a toolchain to own for 300 lines of math. Cost if wrong: add the translation step; the shader contract does not change.
+
+### 1.2 Windowing and input
+
+| OS | Layer | What it provides |
+| --- | --- | --- |
+| Windows | Trellis's own Win32 layer on `core:sys/windows`, plus small bindings Odin lacks: `imm32` (5 functions) and DirectComposition (3 interfaces) | Custom frame (`WM_NCCALCSIZE`). `WM_NCHITTEST` answered from the published hit regions, including `HTMAXBUTTON` for Windows 11 snap layouts. Per-monitor-v2 DPI and `WM_DPICHANGED`. IME through `WM_IME_*` and `ImmSetCompositionWindow` / `ImmSetCandidateWindow`. A wake event plus `MsgWaitForMultipleObjects`. A `USER_TIMER_MINIMUM` timer during size and move loops. Dark-mode attribute. Window cloaking until the first frame. |
+| macOS | Its own AppKit layer on `vendor:darwin` | `NSWindow` with a full-size content view and transparent title bar, traffic lights inset into the app's bar. An `NSView` subclass backed by `CAMetalLayer` that implements `NSTextInputClient` from the published IME state. A `CFRunLoopSource` for wake. Live-resize redraws. |
+| Linux | SDL3 (system library, `vendor:sdl3`) behind the same interface | Wayland and X11, fractional scaling, text-input-v3 and XIM, xkb, clipboard, `SDL_SetWindowHitTest` answered from the published hit regions, an OpenGL context, `SDL_PushEvent` for wake. |
+
+The interface (`platform/platform.odin`):
+- `pump` turns OS messages into `ui.Event` values.
+- `window_publish` stores a copy of `ui.Window_Out`: cursor, IME caret, and hit regions. The OS's synchronous questions (`WM_NCHITTEST`, `firstRectForCharacterRange`) are answered from that copy and never call into the UI.
+- `window_act` performs `ui.Window_Action` values.
+- `surface_target` hands the GPU what it renders into.
+- `wake` is contextless and safe from any thread.
+
+The platform calls up into the host only from inside `pump`, through `on_modal_tick`, while the OS holds the thread in a loop of its own.
+
+**Rejected, why, and the cost of being wrong.**
+- *SDL3 on Windows and macOS.* Its hit-test zones have no maximize button, so there is no snap-layout flyout over a custom maximize button. Modal resize is handled through event-watch callbacks. It adds a DLL, and native code would still be needed for DirectComposition. Cost if wrong: the Linux SDL3 file already shows the interface fits it.
+- *GLFW.* No IME candidate placement, no non-client hit testing, and it blocks during resize on Windows.
+- *Native Wayland on Linux now.* Odin has no Wayland binding, and GPUI's Wayland client alone is about 6,000 lines. It is the largest platform cost, for the OS with the fewest early users. Planned after the macOS port, behind the same interface. Cost if wrong (SDL3 hits a limit): replace one file; the interface does not change.
+
+### 1.3 Text
+
+| Part | Decision |
+| --- | --- |
+| Shaping | `vendor:kb_text_shape` on every OS: GSUB and GPOS, bidi, segmentation for break opportunities, fallback through a stack of faces per logical font. It ships with Odin (Windows `.lib`, macOS `.a`; Linux builds it with the vendor script). Runs are shaped in em units, so one shaping serves every size, scale, and zoom. One shaper on every OS means identical layout on every OS and in every headless test. |
+| Rasterization | A `Rasterizer` port (a tagged union). The portable rasterizer is stb_truetype, on every OS and in every test: coverage masks at the exact physical size with four horizontal subpixel phases, and single-channel signed distance fields at 48 px for world-space text. It does not hint, so horizontal stems can straddle two pixel rows at 100% scale, where DirectWrite snaps them. That is the likeliest visible gap against Zed, so it is decided early: milestone M2 ends with a side-by-side capture against Zed at 100%, and if the owner finds the text soft, M2b adds a DirectWrite rasterizer (glyph-run analysis over the same in-memory font files, so glyph ids and metrics do not change). Core Text follows the same port on macOS. |
+| Fallback | Owned by Trellis. Each logical font (`Ui`, `Ui_Semibold`, `Mono`, `Icons`) is a stack of faces. `Ui` and `Mono` start with the embedded IBM Plex Sans and Lilex, then per-OS system faces memory-mapped at startup (on Windows: Segoe UI, Segoe UI Symbol, Microsoft YaHei, Yu Gothic, Malgun Gothic, Nirmala UI, and the Segoe UI Emoji outlines). `Icons` is empty until the application adds its icon font. Mapping reads nothing until a glyph needs it. Afterwards the `Font_Set` never changes, which is why threads may share it with no lock. |
+| Atlas | Two texture arrays: R8 (coverage and distance fields; up to 8 pages of 2048²) and RGBA8 (color; up to 2 pages of 1024²). Skyline packing with one texel of padding. Every page keeps a CPU copy, so a lost device re-uploads instead of re-rasterizing. Eviction resets a whole page, least recently used first, never mid-frame; cached glyphs on a reset page fail their generation check and re-rasterize. |
+| Measurement | `shape_cached(string, font)` is a two-generation cache keyed by string hash, length, and font; size is not in the key. An entry keeps its source text and compares it on a hit, so a hash collision cannot return another string's glyphs. Wrapping, measuring, caret positions, and hit testing are pure procedures over a run at a given size. The core shapes during layout, only for boxes that exist this frame, which in a virtualized list means only the visible rows. |
+
+Color emoji, ClearType, and hinting are not in the first renderer. The RGBA atlas and the `Image` kind leave room for color glyphs.
+
+**Rejected, why, and the cost of being wrong.**
+- *DirectWrite and Core Text for shaping.* Layout would differ per OS, so tests would too, and it needs a large COM binding. Shaping is not where native quality shows; rasterization is.
+- *HarfBuzz and FreeType.* Not bound in Odin; a C build per OS.
+- *RAD's approach* (no shaping, rasterizing one codepoint at a time). No ligatures, no complex scripts, no fallback.
+- *fontstash.* stb only, one atlas, no shaping.
+- *ClearType subpixel text.* It needs dual-source blending and a third atlas format, and it is wrong on transparent or scaled text. Zed's macOS look is grayscale only and proves that is enough. Cost if wrong: one more `Kind` and one page format.
+- *MSDF labels.* Sharper corners, but they need msdfgen (a C++ library). Single-channel SDF is enough for labels at 9 px on screen and up; below that, labels are not drawn.
+- *DirectWrite, Core Text, and HarfBuzz with FreeType as three native stacks from the start.* That gives the best glyphs on each OS, at the price of a full DirectWrite binding before the first pixel, four C libraries on Linux, and tests that cannot share layout results across machines. The port keeps the part that matters (native rasterization) reachable without paying for the rest.
+- Cost of being wrong on rasterization (stb looks soft at 100% on Windows): M2b adds `raster_dwrite_windows.odin`, about 400 lines including the COM binding for `IDWriteFactory`, an in-memory font loader, and `IDWriteGlyphRunAnalysis`. Nothing outside `text` changes, and headless tests keep the portable rasterizer.
+- Cost of being wrong on distance-field labels (soft below about 12 px on screen): once a zoom gesture settles, draw the visible labels as coverage glyphs at their exact size, from a small ladder of raster sizes. The canvas API already takes a shaped run and a size; only the glyph mode changes.
+
+### 1.4 Frame scheduling
+
+- **Who owns the loop.** The host. Applications hand each window a build procedure. RAD's app-owned loop already re-enters the frame from `WM_PAINT` during resizes; here that callback is the only entry, so there is one path, not two.
+- **When frames run.** A window runs a frame when any of these holds:
+  - it has queued events;
+  - its waker rang;
+  - the last frame asked for one (`Next_Frame.asap`: an animation is moving, `ui.request_frame` was called, or glyph rasterization was deferred);
+  - a timer is due (`Next_Frame.deadline_ns`: caret blink, tooltip delay, chord timeout);
+  - it was resized, exposed, or changed DPI.
+- **Idle.** With nothing due, `pump` waits with no timeout. A focused text field's caret stops blinking after 10 s without input, so an idle window does not wake twice a second forever.
+- **Inside a frame.** Routing takes events up to and including the first discrete one (a button press or release, or a key that resolves to an action). Moves coalesce, scrolls sum, and typed text merges. The build runs once, or twice when the first pass consumed input, the hover changed under the new layout, or a widget's size assumption proved wrong. Then layout, paint, and the hash.
+  - With more events still queued, the host runs the next frame at once and presents only the last frame of the burst (it keeps the presented hash, so a skipped frame is never mistaken for a shown one).
+  - **What this asks of a build procedure.** It may run twice in one frame. Input is delivered in the first pass only, so every signal and action handler runs once. Work that is not a reaction to input (draining a channel, stepping a simulation) goes under `if !ui.settling(cx)`, so it also runs once. Everything else a build does is reading application state and describing boxes, which is safe to repeat. `-define:TRELLIS_MAX_BUILD_PASSES=1` turns the second pass off; the frame is then shown as built, and a follow-up frame is scheduled instead.
+- **During the Windows modal resize loop.** `WM_ENTERSIZEMOVE` starts a `USER_TIMER_MINIMUM` timer. `WM_SIZE`, `WM_TIMER`, and `WM_PAINT` call `on_modal_tick`, which runs the host's normal `tick`: the resized window renders at its new size and presents before the message handler returns. Animations and background work keep flowing while the user drags.
+  - Frames never nest. `pump` is never called from a frame, and window actions run after the frame. If a tick still arrives while one is running (a build procedure opened a native dialog, which pumps messages), it does no work: it marks the windows due and returns, and the outer loop picks them up.
+  - macOS live resize calls the same tick from the view's resize and draw callbacks.
+- **Waking from a background thread.** `ui.wake(waker)` sets the window's bit in an atomic mask and calls `platform.wake` (`SetEvent`). It is a doorbell, not a mailbox: the data travels in the application's own channel, and the next frame drains a bounded amount of it.
+
+**Rejected, why, and the cost of being wrong.**
+- *An app-owned loop.* It would still have to re-enter during resize: two entry paths, and a nesting hazard.
+- *Continuous rendering.* Violates "no frames while idle".
+- *A fixed burst of frames after input* (RAD's 4). It renders frames that change nothing, and it still shows half-applied state for one frame. Replaced by the settle pass plus explicit animation and timer scheduling.
+- *A separate render thread.* The UI and the renderer would share state; D3D11's immediate context is single-threaded anyway; and a chrome frame costs about 1 ms of CPU. Cost if wrong: low, because `draw.List` is plain data and can be handed to a render thread with double buffering.
+
+---
+
+## 2. Repository, packages, build
+
+### 2.1 Layout
+
+The repository root holds no build configuration. Each project owns its folder and its toolchain files.
+
+```
+canopy/                         repository root
+├─ web/                         the website (exists)
+├─ trellis/                     the UI library; extractable as-is into its own repository
+│  ├─ README.md
+│  ├─ draw/                     pixels: geometry, color, Instance, List, retained layers, camera
+│  ├─ docs/                     this plan and the rationale
+│  ├─ text/                     fonts, shaping, glyph cache, atlas, rasterizers
+│  │  └─ fonts/                 IBM Plex Sans, Lilex, and their licenses
+│  ├─ ui/                       the immediate-mode core, theme, widgets
+│  ├─ platform/                 Win32, AppKit, SDL3 (one file set per OS, by build tag)
+│  ├─ gpu/                      D3D11, Metal, GL backends
+│  │  └─ shaders/               ui.hlsl (+ ui_vs.dxbc, ui_ps.dxbc), ui.metal, ui.glsl
+│  ├─ host/                     the loop and the wiring
+│  ├─ uitest/                   the headless harness
+│  ├─ examples/                 hello, workbench (with its icon font), workbench_test, graph_view
+│  ├─ tests/                    draw, text, ui, gpu (goldens under tests/gpu/golden/<backend>/)
+│  └─ tools/build/              build.odin: check | test | examples | shaders | goldens
+└─ app/                         the Canopy application; uses trellis only through the collection
+   ├─ README.md
+   ├─ src/                      main, plus domain packages: repo/ (git, tree-sitter), graph/, workbench/
+   ├─ vendor/tree-sitter/       C sources and the script that builds the static library
+   ├─ tests/
+   └─ tools/build/
+```
+
+### 2.2 Packages
+
+Packages are named by the knowledge each owns, and they form an acyclic graph. `ui` imports neither `platform` nor `gpu`, which is what makes it headless.
+
+```
+host ──► platform ──► ui ──► text ──► draw
+  │          └──► gpu ──────────────────┘
+  └──► gpu, ui, text, draw              uitest ──► ui, text, draw
+```
+
+- **`ui` defines its own ports:** `ui.Event` in, `ui.Window_Out` and `ui.Window_Action` out. `platform` implements them, as in ports and adapters.
+- **`draw.List` is the render port.**
+- **An application imports `trellis:ui`** for building and `trellis:host` for `main`. Graph code also imports `trellis:draw`, and `trellis:text` if it shapes off the main thread.
+
+### 2.3 Build commands
+
+Run these from `trellis/`, Windows first. Long outputs go to a file, so they do not flood a terminal or an agent's context.
+
+They need Odin dev-2026-11 or later. On Windows, everything except `odin check` also needs the MSVC C++ build tools (the "Desktop development with C++" workload of Visual Studio, or the standalone Build Tools), because Odin links with them.
+
+Type-checking needs no linker, so it runs on any machine and for any target. One package:
+
+```
+odin check ui -no-entry-point -collection:trellis=. -vet -strict-style
+```
+
+Every package and example in one pass. Add `-target:darwin_arm64` or `-target:linux_amd64` to check the code another OS would compile:
+
+```
+odin check draw text ui platform gpu host uitest examples/hello examples/workbench examples/graph_view examples/workbench_test -workspace -no-entry-point -collection:trellis=. -vet -strict-style
+```
+
+The rest build and run:
+
+```
+odin run tools/build -collection:trellis=. -- check               the check above, for all three OS targets
+odin test tests/ui -collection:trellis=. -vet > build/test-ui.txt 2>&1
+odin test examples/workbench_test -collection:trellis=.
+odin run examples/hello -collection:trellis=. -debug
+odin build examples/workbench -collection:trellis=. -o:speed -subsystem:windows -out:build/workbench.exe
+odin run tools/build -collection:trellis=. -- shaders             only when ui.hlsl changes; rewrites the DXBC
+```
+
+From `app/`:
+
+```
+odin build src -collection:trellis=../trellis -collection:canopy=src -o:speed -subsystem:windows -out:build/canopy.exe
+```
+
+`tools/build` is an Odin program, so the same task runner works on every OS with no shell scripts. Linux additionally runs `vendor/kb_text_shape/src/build_unix.sh` and `vendor/stb/src/build_stb.sh` once (the Odin release does not ship those static libraries for Linux).
+
+---
+
+## 3. Milestones
+
+Windows first. Each milestone ends in something a person or an agent can run and check.
+
+| # | Builds | Done when |
+| --- | --- | --- |
+| M0 | Done: Odin installed, and every stub package and example type-checks for all three OS targets. The workbench example is included, because its icon font is an optional embed until M6 chooses one. Still to do: the MSVC C++ build tools on the development machine, and the `tools/build` task runner | `odin run tools/build -- check` exits 0 on Windows, which also proves the machine can link an Odin program |
+| M1 | `draw`; the D3D11 backend (HWND swap chain); a minimal Win32 window; the Rect and Shadow kinds; `gpu.capture_list` on WARP | `examples/rects` shows rounded rects, borders, and shadows; `odin test tests/gpu` matches `golden/d3d11/rects.png` within ±2 per channel |
+| M2 | `text`: Font_Set, kb shaping, stb coverage, atlas, uploads, the Glyph kind | Captures of `examples/text` at 100, 125, 150, and 200% match goldens. Unit tests cover shape-cache keys, line breaking, fallback to a second face, skyline packing, and page eviction. **Decision gate:** the 100% capture goes to the owner next to the same strings in Zed. "Crisp enough" skips M2b |
+| M2b | Only if the gate says so: the DirectWrite rasterizer behind the Rasterizer port (`dwrite_bindings_windows.odin`, `raster_dwrite_windows.odin`) | The same captures with `raster = .Native`, accepted by the owner. Goldens for the native rasterizer live beside the portable ones. Headless tests are unchanged |
+| M3 | The headless `ui` core: Context, ids, State_Table, div and label, layout, paint; `uitest` with `dump_tree` | `odin test tests/ui` covers Fit, Grow, Percent, min and max, wrap before height, truncation, clipping, the duplicate-id assertion, and eviction. hello's `dump_tree` matches a checked-in outline |
+| M4 | Routing, signals, Paint_Delta with real-time fades, the settle pass, button; `host` on Win32 and D3D11 | `hello.odin` runs and counts clicks. A uitest test clicks the button. `TRELLIS_TRACE` shows zero frames during 10 s idle and one presented frame per click |
+| M5 | Keymap, contexts, bubbling, focus order and scopes, Tab; `text_field` with edit operations and clipboard; Win32 IME | Unit tests: chord parsing, innermost-wins, pending chords with timeout, edit operations. A headless typing test. Manual: a Japanese IME composition is underlined and its candidate window sits at the caret (capture attached) |
+| M6 | Layers, Popup, context_menu, modal (scrim, focus trap and restore), tooltip deadlines, uniform_list, list_item, tabs, title bar with hit regions; the example's icon font is chosen and added | `workbench.odin` runs; `headless_test.odin` passes. Scrolling 100,000 rows stays under 2 ms CPU per frame in the trace. Hovering the maximize button shows Windows 11 snap layouts |
+| M7 | Per-monitor DPI changes, live resize through the modal tick, the DirectComposition swap chain, waitable pacing, first frame before show, startup trace | Text stays crisp after a drag from a 100% to a 150% monitor (captures of both). A continuous resize shows no black or stale edges (screen recording). `TRELLIS_TRACE=startup` reports first present under 150 ms on the development machine |
+| M8 | Canvas recording, the retained store and its sync, the Line and Glyph_Sdf kinds, the camera, waker and loader thread, label limits | `graph_view.odin` pans and zooms 50,000 nodes and 150,000 edges at the display rate, under 4 ms CPU per frame, while the loader streams. A uitest test hovers a known node and asserts the application's hovered index |
+| M9 | `ui.open_window`, per-window wakers, simulated device loss (`-define:TRELLIS_SIMULATE_DEVICE_LOSS=true`) | Two windows animate independently. A forced loss recovers within one frame, and a capture after recovery matches the one before. A loss forced three times in a row makes `host.run` return `Device_Lost` instead of spinning |
+| M10 | macOS: the AppKit platform, the Metal backend, `ui.metal` | Examples run; Metal goldens pass; Japanese IME works |
+| M11 | Linux: the SDL3 platform, the GL 3.3 backend, the vendor libraries built | Examples run on Wayland (GNOME) and X11; goldens pass on llvmpipe |
+
+Canopy's own work (tree-sitter parsing, graph layout) runs alongside from M8 and is not listed here.
+
+**Not scheduled yet.** Each of these fits the design as it stands and waits for a caller that needs it:
+- *A drawing helper for large canvases.* The graph example carries about 150 lines of its own spatial grid, picking, and label level-of-detail. Once that code has settled inside Canopy, it can move into an optional package on top of retained layers (a sealed, spatially indexed drawing with hit keys, as one of the rejected designs proposed). Extracting it before it has a second user would be guessing.
+- *A general scroll view,* with its state owned by the application like `List_State`.
+- *Styled text runs* (per-range color and weight) for a code preview, and a multi-line editor.
+- *Images* (section 5, question 13).
+- *An accessibility adapter.* Every frame already carries role, name, rect, focus, and available actions per box.
+- *Hot reload* of the application as a DLL. The host owns the loop and all application state lives in application memory, so a reload only resets visual leftovers.
+- *Native Wayland,* replacing SDL3 on Linux behind the same `platform` interface.
+
+---
+
+## 4. Testing, and seeing what was rendered
+
+- **Pure unit tests, no I/O** (`tests/`):
+  - `draw`: instance packing, the list hash, retained dirty ranges, camera math.
+  - `text`: cache keys, wrapping, caret and hit positions, packing, eviction, fallback.
+  - `ui`: id derivation; the slot table; every layout case; the router (hover stacks, `Block`, press and release and click, drag threshold, scroll chaining, outside-press dismissal); keymap matching and bubbling; focus scopes; settle-pass triggers; scheduling outputs; text-field edit operations.
+- **Behavior tests through `uitest`**, like `examples/workbench_test`. They drive real application builds with synthetic input on a clock that moves only when the test moves it, and they assert on application state and on the semantic tree (role, name, text, rect, focus). They run on every OS with identical results, because shaping and rasterizing are the same everywhere and the harness uses only embedded fonts.
+- **Golden images.** `gpu.capture_list` renders a self-contained list (`uitest.last_draw`) on a fresh offscreen device. That is WARP on Windows, llvmpipe on Linux, and Metal on macOS. The pixels are compared with PNGs under `tests/gpu/golden/<backend>/`, allowing ±2 per channel. `odin run tools/build -- goldens` regenerates them on purpose.
+- **How an agent sees what was rendered:**
+  1. `uitest.dump_tree`: an indented outline of the frame. Role, name, rect, and state per box, readable without a GPU.
+  2. `uitest.dump_draw`: one line per instance.
+  3. `gpu.capture_list` and `core:image/png`: a PNG of any headless frame.
+  4. The real application with `TRELLIS_CAPTURE=<dir>`, or F12: the host writes the presented frame of each window as `<dir>/<window>-<frame>.png`, read back from the swap chain.
+  5. `TRELLIS_TRACE=1`: one line per frame with why it ran (event, wake, animation, timer, resize), the number of passes, CPU time, and whether it presented. "No frames while idle" becomes a log an agent can read.
+  6. `TRELLIS_SCRIPT=<file>`: the host injects events from a script written in the same terms as uitest (`key mod-shift-p`, `type close`, `wait 500`, `capture palette.png`). That is end-to-end automation on the real platform and GPU.
+  7. `TRELLIS_RECORD=<file>`: the host writes the real input it receives in that same script format. A bug seen by hand becomes a script an agent can replay.
+
+---
+
+## 5. How the design answers the hard questions
+
+**1. Hit testing and overlays.** Paint order decides, not build order. After layout, `collect` records a hit box for every box with senses, in paint order: layer by layer, then tree order. Routing walks that list from the top, collects every box under the pointer, and stops after the first box with `Block`. A press goes to the first box in that stack with `Click`, a scroll to the first that can still scroll that way, and every box in the stack counts as hovered.
+- A button inside a clickable row paints after the row, so it takes the click, while the row still shows its hover look.
+- Overlays are boxes in a higher layer, one above the scope that opened them, with tooltips on top. A context menu blocks the pointer over itself and dismisses on an outside press, which it consumes. A modal is a full-window blocking scrim with the dialog on it. A tooltip has no senses, so it neither takes nor blocks input.
+- No overlay is built first, and there is no blacklist rectangle.
+
+**2. Frame latency and idle.** Routing reads the hit boxes, focus order, and action handlers of the most recent frame that was built. That is the frame on screen, so a click lands on what the user saw.
+- *The one exception is deliberate.* When several discrete events are already queued (a shortcut, then typed characters), each is routed against the result of the one before it, and only the last frame of the burst is shown. That is what makes type-ahead work: the shortcut opens the palette and the characters go into it, even though the palette was never on screen in between.
+- What would lag (state the application changed partway through the build, hover after a layout shift, a list sized against last frame's height) is caught by the settle pass. A frame that consumed input, saw its hover change under the new layout, or broke a widget's size assumption is rebuilt once, without events, before it is shown. Section 1.4 states what that asks of a build procedure.
+- After an input event, exactly one frame is presented, built once or twice. More frames run only while a fade is moving (`Next_Frame.asap`) or a timer is due (`deadline_ns`).
+- The UI has settled when the last frame reported neither, no events are queued, and no waker rang. Then the loop blocks in the OS wait with no timeout.
+- A frame where nothing changed is normally never run. If one runs (a spurious wake), its hash equals the last presented hash, and the host neither submits nor presents.
+
+**3. Callbacks without closures.**
+- *Reacting to a click:* the widget returns a `Signal`; `if ui.button(cx, "Run").clicked { ... }`.
+- *Hover and pressed looks:* data on the style, `hover = {bg = ...}` and `active = {...}`. The framework resolves and fades them after layout, and the type allows color changes only.
+- *A virtualized list:* `uniform_list` writes `state.visible`, and the caller loops over those rows. There is no row callback.
+- *Custom drawing:* `ui.canvas` records `Canvas_Item` data (rects, lines, shaped runs, retained layers) in canvas or world coordinates, and paint splices it in once the canvas's final rect is known.
+- The only procedure values in the API are the per-window build procedure and the waker's contextless ring. The build procedure is typed through `$T`, so applications never cast `rawptr`.
+
+**4. Identity.** A box's `Id` is a hash of its nearest identified ancestor's `Id` and either its explicit `id` (an int, string, or address) or its call site (`#caller_location`: file-path pointer, line, column). Label text never enters it.
+- *In a loop,* the box built per iteration passes a stable id (`id = int(sym.id)`).
+- *A duplicate in one frame* (only boxes that hold state are checked) asserts in debug builds with both call sites and the parent chain. Release builds salt the second id with its occurrence count, report it in the frame trace, and continue.
+- *A box not built for one frame* loses its slot at the end of that frame. That is harmless by construction: slots hold only fades, timers, and the last rect, and everything that matters lives in application state.
+
+**5. State that outlives a frame.**
+- Scroll offsets: `List_State`, owned by the application.
+- Text cursor, selection, IME composition, and undo: `Text_Field`, owned by the application, fixed capacity.
+- Open or closed: `Popup`, and application booleans.
+- The graph camera: `draw.Camera`, owned by the application.
+- Animation values, tooltip timers, caret blink phase, and last rect and content extent: the core's `State_Table`, a fixed-capacity open-addressing table allocated once per context. A slot is freed at the end of the first frame its box is not built.
+
+Widgets borrow application state by pointer for one call. The core never keeps a pointer to application memory across frames. Frame memory comes from two arenas that alternate, each freed whole two frames later.
+
+**6. Layout.** Clay-style sizing per axis: `Fit` (the default), `Fixed`, `Grow` (weighted), and `Percent`, each with min and max. Containers have direction, gap, padding, align, justify, and clip. The passes:
+1. Widths bottom-up (Fit).
+2. Widths top-down (Percent, Grow, and shrinking on overflow).
+3. Text wrap at the final widths.
+4. Heights bottom-up.
+5. Heights top-down.
+6. Positions: flow, the scroll offset, and floating boxes.
+7. Clips and content extents.
+
+Each pass is a loop over a pre-order index list, with no recursion.
+- *Wrapping text* knows its width before reporting its height.
+- *Scrolling content* is a clipped box whose children are offset by the scroll position, which is application state for lists.
+- *Anchored and floating boxes* (menus, tooltips, modals) are laid out after the base layer, so they anchor to this frame's rects, then flip or clamp to stay inside the window.
+
+**7. Keyboard.** Focus is an `Id` in the context, and tab order is the previous frame's focusable boxes in paint order, cycling inside the nearest focus scope (a modal traps Tab). Focus requests are collected during the build and resolved once by priority: explicit `take_focus` and clicks first, then modal autofocus, then restore on close. A key context is a name on a box. A keymap binding is a chord, an action (any enum value), and an optional context; the keymap is application data, and later bindings win. A keystroke matches along the previous frame's focus path, innermost context first, with multi-key chords pending until a timeout. Typed characters go to a focused text field before any binding without Ctrl, Alt, or Cmd.
+- *Who gets the action:* the innermost box on the focus path that declared a handler (by calling `ui.action` for it) in the previous frame, else the root. That is GPUI's bubbling, decided before the build.
+- *Parent and child both handling an action:* the child wins, and build order cannot change that.
+
+**8. Text.**
+- Shaping is kb_text_shape on every OS, from `vendor:`.
+- Rasterization goes through a port. The portable implementation is stb_truetype: coverage at the exact physical size with four subpixel phases, and SDF for world-space text. A DirectWrite implementation follows right after the text milestone if the 100% capture looks soft (M2b); Core Text uses the same port on macOS.
+- Fallback goes through per-logical-font face stacks: embedded faces, then memory-mapped system faces.
+- Cached: shaped runs, keyed by (string hash, length, font) and checked against the source text on a hit, size-independent, two generations; and glyphs, keyed by (face, glyph id, size in quarter pixels, subpixel phase, mode), in a fixed table whose entries check their page's generation.
+- Eviction is a whole page at a time, least recently used, only between frames. A glyph that finds the atlas full is drawn on the next frame, after the eviction; the frame asks for that next frame itself. If one frame's text needs more than the whole atlas, the glyphs that do not fit are skipped and reported, not retried forever.
+- Atlas uploads are issued on the same GPU command stream as the draws, before them, so a draw already issued never samples pixels uploaded after it.
+- *Under continuous zoom,* graph labels are distance-field glyphs at one reference size, so zooming never creates a glyph key. Chrome text never zooms. Labels are skipped below a legible size and capped at 1,500 per frame.
+
+**9. The graph canvas.**
+- *Nodes and edges* are two retained GPU layers of `draw.Instance` (rounded rects, and lines with a width in screen pixels), built on the loader thread and copied into the store in bounded batches. A frame draws them with one `Cmd_Retained` each under the camera's `Xform`, so panning and zooming are a transform change with no per-node CPU work.
+- *Labels* are immediate distance-field glyph instances for visible nodes only. The application finds them with its own spatial grid, which it also uses to hit-test the node under the cursor.
+- *The framework provides* the canvas box (input, clip, a place in paint order), retained layers with CPU-copy recovery, the camera math, shaping that runs on any thread, and the waker.
+- *The application owns* the graph, its layout, the camera, the spatial index, the loader thread, and level of detail.
+- *A stated limit.* Layer coordinates are 32-bit floats, so on-screen error grows with distance from the world origin times zoom. Keeping that product under 2^21 holds the error to a quarter pixel: at 8x zoom that is 262,144 world units from the origin, several times the extent of a 50,000-node graph centered on it. Debug builds assert the bound when a layer is drawn, where the actual zoom is known. A product that outgrows it gets a 64-bit origin per layer; the instance format does not change.
+
+**10. Loop ownership.**
+- *Who owns it:* the host. The application supplies a typed build procedure per window.
+- *The Windows modal resize loop:* a timer started at `WM_ENTERSIZEMOVE`, plus `WM_SIZE` and `WM_PAINT`, call back into the host's ordinary `tick`, which renders and presents the resized window before returning. Frames cannot nest: pump never runs inside a frame, window actions run after it, and a tick that arrives while one is running only marks the windows due.
+- *A background thread* calls `ui.wake(waker)`, which sets the window's bit atomically and signals the platform's wake object. The data goes through the application's channel, drained a bounded amount per frame, with `ui.request_frame` while more is queued.
+
+**11. Context passing.** An explicit `^ui.Context` parameter, named `cx` after GPUI.
+- *Not the implicit Odin `context`:* invisible, it vanishes in `proc "c"` callbacks, and any callee can override it.
+- *Not a thread-local:* RAD's "select the state first" step is a known way to build into the wrong window.
+- *Two windows* are two Contexts, owned by the host's window slots. They share the text system, theme, keymap, and retained store, all main-thread only. Their frames run one after another, never at once.
+
+**12. Shaders.** One hand-written source per backend: HLSL, MSL, and GLSL 330, about 300 lines each, implementing one documented contract (section 1.1). HLSL is compiled offline to DXBC by `tools/build shaders` and embedded with `#load`; the blobs are checked in and verified against the source hash. MSL is compiled to a `.metallib` on macOS builds. GLSL is compiled by the driver at startup. Per-backend golden images keep the three in agreement.
+
+**13. Icons and images.** An icon is a glyph: a `ui.Icon` is one codepoint in the `Icons` font stack, shaped, rasterized, cached, and tinted exactly like text, crisp at every DPI, with no SVG rasterizer.
+- *The framework ships no icon set.* Which icons an application uses is part of its look, so the application supplies an icon font (`host.Desc.icon_font`) and names its own codepoints. That also keeps application icons (a function, a git branch) out of the library.
+- *The framework's own widgets* need seven glyphs (window controls, a tab's close button, chevrons, a check mark). Paint draws those from lines and rectangles (`ui.Chrome_Glyph`), so they exist with no font at all.
+- *Images are not in the first version.* The renderer has the pieces (an RGBA atlas and the `Image` instance kind), but there is no call yet to register a picture or place one in a layout. That call is designed when a caller needs it; decoding would go through `core:image/png`.
+
+**14. Errors.**
+- *Values the caller handles:*
+  - startup: `host.Error`, a `#shared_nil` union of `platform.Error`, `gpu.Error`, `text.Error`, and `ui.Error` (no display, no adapter, a window or swap chain that fails, out of memory);
+  - `text.Error` from loading fonts (only a corrupt embedded font fails; missing system fallbacks are listed in `Font_Set.missing`);
+  - `ui.Keymap_Error` from a chord that does not parse (keymaps may come from user files);
+  - `draw.Error` from creating a retained layer;
+  - `host.run` returns an error when the GPU device stays lost after three recoveries in a row.
+- *Handled inside:*
+  - Device lost: the host recreates the device and surfaces and re-uploads from the CPU copies. Attempts are bounded (three in a row, with a growing pause), then `run` returns.
+  - Atlas full: the glyph is drawn on the next frame, after the oldest page is evicted, and the frame asks for that frame itself.
+  - Raster budget spent: the glyph completes next frame.
+  - An occluded window: not rendered.
+- *Limits (boxes, depth, slots, instances per frame).* Reaching one usually means a list is not virtualized. Debug builds assert, with a message naming the limit and the `Limits` field that raises it. Release builds drop what does not fit, keep running, and report it in `Frame_Result.over_limit` and the frame trace, so a shipped application degrades instead of stopping.
+- *Assertions, because these are programmer errors:*
+  - a duplicate id (debug builds);
+  - nested frames or ticks (`ensure`);
+  - writing past a retained layer's capacity, or drawing a layer too far from the world origin for the zoom;
+  - a canvas drawing procedure outside a canvas;
+  - a stale retained handle;
+  - an `Xform` with zero scale.
+
+---
+
+## 6. Decisions still open
+
+These are the owner's to make. Each has a default the plan proceeds on until told otherwise.
+
+1. **The mechanism itself.** The plan keeps the RAD Debugger's immediate mode: the application rebuilds the window every frame and reads what happened from return values. The independent reviewer of the three candidate designs preferred the other whole shape, GPUI's retained model carried into Odin (application state in framework-owned entities, `notify` to invalidate, handler procedures registered per element). Its case is stricter ownership and commit rules; its cost in a language without closures is a separate handler procedure, a registration call, and a tag for every interaction. `rationale.md` records both sides. *Default: immediate mode.*
+2. **Text at 100% scale.** Is the portable rasterizer crisp enough next to Zed, or does DirectWrite go in right after the text milestone? Decided on a capture at the end of M2. *Default: decide then.*
+3. **The library's name.** *Default: Trellis.*
+4. **Icons.** Which icon font the application ships, and under which license. The framework ships none. *Default: none chosen; the examples use placeholder codepoints.*
+5. **The code font.** The library embeds Lilex, as Zed does. The website sets code in JetBrains Mono. *Default: Lilex in the library; the application can put its own face first.*
+6. **Hover fades.** Zed's hover is instant; the RAD Debugger fades. *Default: a 60 ms fade, set by `hover_fade_ms` in the theme; 0 turns it off.*
+7. **Linux.** Is SDL3 acceptable as a system dependency of the published library, or must native Wayland come before the library is extracted? *Default: SDL3.*
+8. **The second build pass.** It keeps every shown frame consistent and keeps resizing free of blank strips, and it asks build procedures to be repeatable. `TRELLIS_MAX_BUILD_PASSES=1` trades that for one frame of lag after input. *Default: two passes.*

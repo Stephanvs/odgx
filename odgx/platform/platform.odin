@@ -1,0 +1,164 @@
+// Package platform is the OS adapter: windows, the event pump, waking from
+// other threads, the clipboard, cursors, IME placement, DPI, and title-bar hit
+// testing. It writes the ui package's input port (ui.Event), reads its output
+// port (ui.Window_Out, ui.Window_Action), and prepares each window as a
+// gpu.Target. No OS type leaves this package.
+//
+// One implementation per OS, chosen by build tags. Each public procedure below
+// checks the contract and calls the OS file's private _impl of the same name.
+//
+// Files that implement this interface:
+//   platform.odin            this API and its contract checks
+//   win32_windows.odin       window class and WndProc; WM_NCCALCSIZE for the custom frame;
+//                            WM_NCHITTEST answered from the published hit regions (HTCAPTION,
+//                            HTMINBUTTON, HTMAXBUTTON for snap layouts, HTCLOSE); per-monitor-v2
+//                            DPI and WM_DPICHANGED; the pump (MsgWaitForMultipleObjects on the
+//                            wake event plus swap-chain waitables); WM_ENTERSIZEMOVE starts a
+//                            USER_TIMER_MINIMUM timer whose ticks, like WM_SIZE and WM_PAINT,
+//                            call Desc.on_modal_tick; DWM dark mode; cloaking until the first frame
+//   win32_input_windows.odin virtual keys to ui.Key; WM_CHAR UTF-16 pairs to UTF-8 text;
+//                            WM_IME_* to ui.Ime_Event; non-client mouse messages over the
+//                            caption buttons translated to pointer events for hover looks
+//   win32_imm_windows.odin   imm32 bindings Odin does not ship: ImmGetContext, ImmReleaseContext,
+//                            ImmGetCompositionStringW, ImmSetCompositionWindow, ImmSetCandidateWindow
+//   appkit_darwin.odin       NSApplication and NSWindow (full-size content view, transparent title
+//                            bar, traffic lights inset to the bar); an NSView subclass backed by a
+//                            CAMetalLayer that implements NSTextInputClient from the published
+//                            Ime_State; CFRunLoopSource for wake; CAMetalDisplayLink; live resize
+//                            calls Desc.on_modal_tick from viewWillDraw and setFrameSize
+//   appkit_input_darwin.odin keyCode to ui.Key, modifier flags
+//   sdl3_linux.odin          SDL3 (Wayland or X11): windows, events, SDL_StartTextInput and
+//                            SDL_SetTextInputArea, clipboard, SDL_SetWindowHitTest answered from the
+//                            published hit regions, an OpenGL 3.3 core context, SDL_PushEvent wake
+package platform
+
+import "trellis:gpu"
+import "trellis:ui"
+
+MAX_WINDOWS :: 8
+
+// One per process, owned by the host.
+Platform :: struct {
+	desc:    Desc,
+	windows: [MAX_WINDOWS]Window_State,
+	backend: rawptr, // the OS file's state (HINSTANCE and the wake event; NSApplication; SDL)
+}
+
+// The platform's record of a window: the OS handle plus the last published
+// state, which answers synchronous OS questions between frames.
+Window_State :: struct {
+	alive:     bool,
+	native:    rawptr, // HWND, NSWindow, SDL_Window
+	published: ui.Window_Out, // a copy by value (Window_Out holds no pointers): the platform never reads UI memory
+	info:      Window_Info,
+}
+
+Window :: distinct u32 // 0 = invalid
+
+Desc :: struct {
+	app_name:      string,
+	// Called only from inside pump, while the OS runs a loop of its own (Windows
+	// size and move loops, WM_PAINT, macOS live resize). The host runs due frames
+	// from here, so a window keeps rendering while it is dragged. Since pump is
+	// never called from a frame, a frame never nests inside a frame.
+	on_modal_tick: proc(user: rawptr),
+	user:          rawptr,
+}
+
+Window_Info :: struct {
+	size:      [2]f32, // client area, logical px
+	scale:     f32, // physical px per logical px for the monitor the window is on
+	active:    bool,
+	maximized: bool,
+	visible:   bool,
+	occluded:  bool, // minimized or fully covered: the host skips rendering
+}
+
+Event_Out :: struct {
+	window: Window,
+	event:  ui.Event,
+}
+
+Error :: enum u8 {
+	None,
+	Init_Failed,
+	No_Display,
+	Window_Failed,
+	Too_Many_Windows,
+}
+
+init :: proc(p: ^Platform, desc: Desc) -> Error {
+	unimplemented()
+}
+
+destroy :: proc(p: ^Platform) {
+	unimplemented()
+}
+
+// Creates a hidden window. The host shows it after its first frame is
+// presented, so a window never flashes white.
+window_open :: proc(p: ^Platform, desc: ui.Window_Desc) -> (Window, Error) {
+	unimplemented()
+}
+
+window_show :: proc(p: ^Platform, w: Window) {
+	unimplemented()
+}
+
+window_close :: proc(p: ^Platform, w: Window) {
+	unimplemented()
+}
+
+window_info :: proc(p: ^Platform, w: Window) -> Window_Info {
+	unimplemented()
+}
+
+// Stores a copy of the window's published state (cursor, IME caret, hit
+// regions) and applies what changed. Idempotent: publishing the same state
+// twice does nothing the second time.
+window_publish :: proc(p: ^Platform, w: Window, out: ^ui.Window_Out) {
+	unimplemented()
+}
+
+// Minimize, maximize, close. Clipboard and Open_Window actions are the host's.
+window_act :: proc(p: ^Platform, w: Window, action: ui.Window_Action) {
+	unimplemented()
+}
+
+// What the GPU backend renders into for this window.
+surface_target :: proc(p: ^Platform, w: Window) -> gpu.Target {
+	unimplemented()
+}
+
+// Waits for OS events, a wake, a waitable, or the timeout, then drains every
+// pending OS event into `out` as ui.Event values tagged by window. String data
+// in those events is allocated with `event_allocator`.
+// timeout_ms: -1 waits forever, 0 polls.
+// waitables: OS objects to wake on as well (D3D11 frame-latency waitables).
+pump :: proc(p: ^Platform, timeout_ms: i64, waitables: []rawptr, out: ^[dynamic]Event_Out, event_allocator := context.allocator) {
+	unimplemented()
+}
+
+// Unblocks pump from any thread. Contextless and lock-free: SetEvent, CFRunLoopSourceSignal
+// plus CFRunLoopWakeUp, SDL_PushEvent.
+wake :: proc "contextless" (p: ^Platform) {
+	// _wake_impl(p)
+}
+
+clipboard_read :: proc(p: ^Platform, allocator := context.allocator) -> (text: string, ok: bool) {
+	unimplemented()
+}
+
+clipboard_write :: proc(p: ^Platform, s: string) {
+	unimplemented()
+}
+
+// Double-click time, caret blink rate, and drag threshold from the OS.
+os_settings :: proc(p: ^Platform) -> ui.OS_Settings {
+	unimplemented()
+}
+
+// A monotonic clock in nanoseconds: the only clock the host gives the UI.
+now_ns :: proc() -> i64 {
+	unimplemented()
+}
