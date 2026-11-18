@@ -56,6 +56,65 @@ a_press_on_a_disabled_button_clicks_nothing_under_it :: proc(t: ^testing.T) {
 	testing.expect_value(t, s.row_clicks, 1)
 }
 
+Disabled_Item_App :: struct {
+	parent_clicks: int,
+}
+
+// A clickable row holding a disabled list item that senses nothing itself.
+disabled_item_build :: proc(cx: ^ui.Context, s: ^Disabled_Item_App) {
+	if ui.h_flex(cx, {w = ui.px(240), h = ui.px(50)}) {
+		if ui.interact(cx).clicked {s.parent_clicks += 1}
+		if ui.list_item(cx, disabled = true, style = {w = ui.px(160)}) {
+			ui.label(cx, "Unavailable")
+		}
+	}
+}
+
+// A disabled control takes the press whether or not it senses anything.
+@(test)
+a_press_on_a_disabled_control_that_senses_nothing_clicks_nothing_under_it :: proc(t: ^testing.T) {
+	h: uitest.Harness
+	uitest.init(&h, {size = {300, 100}})
+	defer uitest.destroy(&h)
+	s: Disabled_Item_App
+	uitest.run(&h, &s, disabled_item_build)
+	item, _ := uitest.find(&h, {role = .List_Item})
+
+	uitest.click(&h, item)
+	uitest.run(&h, &s, disabled_item_build)
+	testing.expect_value(t, s.parent_clicks, 0)
+
+	// Beside the item, the row takes the click.
+	uitest.click_at(&h, {item.rect.max.x + 20, item.rect.min.y + 4})
+	uitest.run(&h, &s, disabled_item_build)
+	testing.expect_value(t, s.parent_clicks, 1)
+}
+
+Disabled_Rows_App :: struct {
+	list: ui.List_State,
+}
+
+// A 240 px list of 100 disabled rows that hold only a label.
+disabled_rows_build :: proc(cx: ^ui.Context, s: ^Disabled_Rows_App) {
+	if ui.uniform_list(cx, &s.list, 100, style = {w = ui.px(200), h = ui.px(240)}) {
+		for row in s.list.visible.first ..< s.list.visible.end {
+			if ui.list_item(cx, disabled = true, id = row) {ui.label(cx, "Row")}
+		}
+	}
+}
+
+@(test)
+the_wheel_over_a_disabled_row_scrolls_its_list :: proc(t: ^testing.T) {
+	h: uitest.Harness
+	uitest.init(&h, {size = {300, 300}})
+	defer uitest.destroy(&h)
+	s: Disabled_Rows_App
+	uitest.run(&h, &s, disabled_rows_build)
+	uitest.scroll(&h, {100, 100}, {0, 24})
+	uitest.run(&h, &s, disabled_rows_build)
+	testing.expect_value(t, s.list.top_row, 1)
+}
+
 buttons_init :: proc(f: ^Instant) {
 	f.theme = ui.theme_one_dark()
 	f.theme.metrics.hover_fade_ms = 0
