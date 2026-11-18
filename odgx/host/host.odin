@@ -551,9 +551,11 @@ run_frame :: proc(h: ^Host, slot: ^Window_Slot, reasons: Frame_Reasons) {
 	}
 	done_ns := platform.now_ns()
 	slot.finished_ns = done_ns
+	// The lost frame consumed its input, so once the device is back the rest of
+	// it goes ahead: its published state, its trace, and its window actions.
 	if lost {
 		lost_device(h)
-		return
+		if h.failure != nil {return}
 	}
 
 	platform.window_publish(&h.platform_layer, slot.os, r.out)
