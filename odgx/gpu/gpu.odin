@@ -42,8 +42,9 @@
 //   d3d11_windows.odin   device at feature level 11_0 (hardware, else WARP); DXGI flip-model swap
 //                        chains with FRAME_LATENCY_WAITABLE_OBJECT and maximum latency 1;
 //                        Present(1, 0); atlas arrays; dynamic instance and table buffers
-//                        (WRITE_DISCARD); one buffer per retained layer; DXGI_ERROR_DEVICE_REMOVED
-//                        mapped to Device_Lost; offscreen render targets for capture
+//                        (WRITE_DISCARD); one buffer per retained layer; a failed call turned
+//                        into an Error or a Status by the rules on those types; offscreen
+//                        render targets for capture
 //   dcomp_windows.odin   DirectComposition bindings (IDCompositionDevice, Target, Visual):
 //                        composition swap chains with stretch scaling and premultiplied alpha,
 //                        for resize without stale edges
@@ -131,12 +132,18 @@ Target :: union {
 	Offscreen_Target,
 }
 
+// What a per-frame procedure reports. Every failure of the API underneath is
+// Device_Lost, whatever its code, because the host answers each the same way.
 Status :: enum u8 {
 	Ok,
 	Occluded, // nothing visible to draw into (minimized); not an error
 	Device_Lost, // the host recreates the device and re-uploads from CPU copies
 }
 
+// Why creating or reading something failed. A lost device (DXGI_ERROR_DEVICE_REMOVED
+// or DXGI_ERROR_DEVICE_RESET on Direct3D) is Device_Lost and exhausted memory is
+// Out_Of_Memory, in every procedure. Any other failure is the procedure's own
+// value: No_Adapter, Device_Failed, Shader_Failed, or Surface_Failed.
 Error :: enum u8 {
 	None,
 	No_Adapter,
@@ -208,8 +215,9 @@ surface_destroy :: proc(d: ^Device, s: Surface) {
 }
 
 // Idempotent: the same size twice does nothing. Resizing a swap chain is one of
-// the places a lost device shows up, so it reports a Status like the draw calls.
-// A zero size (a minimized window) keeps the old buffers and reports Occluded.
+// the places a lost device shows up, so it reports a Status like the draw calls:
+// every failure is Device_Lost, because the host answers it by recreating the
+// device. A zero size (a minimized window) keeps the old buffers and reports Occluded.
 surface_resize :: proc(d: ^Device, s: Surface, size_px: [2]i32) -> Status {
 	state := surface_state(d, s)
 	if size_px.x <= 0 || size_px.y <= 0 {return .Occluded}
@@ -227,7 +235,8 @@ surface_waitable :: proc(d: ^Device, s: Surface) -> rawptr {
 
 // Applies list.uploads to the atlas arrays. Device-global and always applied,
 // even for a frame that is not presented, because the atlas is shared by windows.
-// An upload outside its atlas page is a programmer error.
+// An upload outside its atlas page is a programmer error. Every failure is
+// Device_Lost, because the host answers it by recreating the device.
 upload :: proc(d: ^Device, list: ^draw.List) -> Status {
 	for u in list.uploads {
 		page_size, pages := atlas_shape(d, u.atlas)
@@ -244,6 +253,7 @@ upload :: proc(d: ^Device, list: ^draw.List) -> Status {
 
 // Brings every layer's GPU buffer up to date: uploads dirty ranges, creates
 // buffers for new layers, frees buffers whose generation is gone. Idempotent.
+// Every failure is Device_Lost, because the host answers it by recreating the device.
 retained_sync :: proc(d: ^Device, store: ^draw.Retained_Store) -> Status {
 	unimplemented()
 }
@@ -252,12 +262,14 @@ retained_sync :: proc(d: ^Device, store: ^draw.Retained_Store) -> Status {
 // instanced draw per Cmd_Instances run (instances, clips, and xforms uploaded
 // with WRITE_DISCARD) and one per Cmd_Retained. Instances past the device's
 // max_instances are not drawn. Until retained_sync exists, Cmd_Retained draws
-// nothing.
+// nothing. Every failure is Device_Lost, because the host answers it by
+// recreating the device.
 render :: proc(d: ^Device, s: Surface, list: ^draw.List) -> Status {
 	return _render_impl(d, surface_state(d, s), list)
 }
 
-// Reads back the surface's last rendered frame as RGBA8.
+// Reads back the surface's last rendered frame as RGBA8. Its own failure value,
+// for a failure that is neither a lost device nor exhausted memory, is Device_Failed.
 capture :: proc(d: ^Device, s: Surface, allocator := context.allocator) -> (image.Image, Error) {
 	return _capture_impl(d, surface_state(d, s), allocator)
 }
