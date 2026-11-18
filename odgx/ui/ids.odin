@@ -43,7 +43,7 @@ id_derive :: proc(parent: Id, source: Id_Source, loc: runtime.Source_Code_Locati
 	case rawptr:
 		key = {2, u64(uintptr(v)), 0}
 	case string:
-		key = {3, xxhash.XXH3_64_default(transmute([]u8)v), u64(len(v))}
+		key = {3, xxhash.XXH3_64_default(transmute([]u8)v) if len(v) > 0 else 0, u64(len(v))}
 	}
 	id := Id(xxhash.XXH3_64_with_seed(mem.slice_to_bytes(key[:]), u64(parent)))
 	return id if id != 0 else 1

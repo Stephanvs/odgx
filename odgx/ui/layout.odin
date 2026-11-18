@@ -95,7 +95,8 @@ measure :: proc(cx: ^Context, f: ^Frame, size: [][2]f32, i: Box_Index, axis: int
 	#partial switch b.role {
 	case .Label:
 		if axis == 0 {
-			b.run = text.shape_cached(cx.desc.text_system, b.label, b.style.font)
+			// text.shape_cached asserts on an empty string, and an empty label has no width.
+			if b.label != "" {b.run = text.shape_cached(cx.desc.text_system, b.label, b.style.font)}
 			if b.run != nil {content = text.measure(b.run, text_px(cx, b)).x}
 		} else {
 			lines := max(int(b.lines[1] - b.lines[0]), 1)
