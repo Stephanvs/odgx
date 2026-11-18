@@ -167,6 +167,10 @@ surface_target :: proc(p: ^Platform, w: Window) -> gpu.Target {
 // Waits for OS events, a wake, a waitable, or the timeout, then drains every
 // pending OS event into `out` as ui.Event values tagged by window. String data
 // in those events is allocated with `event_allocator`.
+// A window event that arises between two pumps (Windows sends WM_SIZE from
+// inside SetWindowPos, for one) is delivered by the next pump, once per kind and
+// window however often it arose: ui reads window events as a set
+// (ui.Routed.window), and Window_Info holds the latest size. None is dropped.
 // timeout_ms: -1 waits forever, 0 polls.
 // waitables: OS objects to wake on as well (D3D11 frame-latency waitables).
 pump :: proc(p: ^Platform, timeout_ms: i64, waitables: []rawptr, out: ^[dynamic]Event_Out, event_allocator := context.allocator) {

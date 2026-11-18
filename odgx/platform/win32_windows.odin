@@ -14,20 +14,16 @@ DEFAULT_WINDOW_SIZE :: ui.Logical{1280, 800}
 // MsgWaitForMultipleObjects takes at most MAXIMUM_WAIT_OBJECTS - 1 handles besides the message queue.
 MAX_WAITABLES :: 63
 
-// Events from messages the OS sends outside pump wait here for the next pump.
-// Past the limit they are dropped: each is a window state change that
-// Window_Info already holds.
-MAX_PENDING_EVENTS :: 32
-
 Win32 :: struct {
-	instance:      win32.HINSTANCE,
+	instance: win32.HINSTANCE,
 	// The window being created, so WM_NCCREATE can record its HWND.
-	creating:      int,
+	creating: int,
 	// Set only while pump dispatches messages.
-	out:           ^[dynamic]Event_Out,
-	pending:       [MAX_PENDING_EVENTS]Event_Out,
-	pending_count: int,
-	ctx:           runtime.Context,
+	out:      ^[dynamic]Event_Out,
+	// Events from messages the OS sends outside pump, per window, for the next
+	// pump. A set, so a repeat merges into the first and none is ever dropped.
+	pending:  [MAX_WINDOWS]bit_set[ui.Window_Event_Kind],
+	ctx:      runtime.Context,
 }
 
 _init_impl :: proc(p: ^Platform) -> Error {
@@ -98,14 +94,7 @@ _window_show_impl :: proc(p: ^Platform, state: ^Window_State, activate: bool) {
 
 _window_close_impl :: proc(p: ^Platform, closed: Window) {
 	win32.DestroyWindow(win32.HWND(p.windows[closed - 1].native))
-	b := (^Win32)(p.backend)
-	kept := 0
-	for event in b.pending[:b.pending_count] {
-		if event.window == closed {continue}
-		b.pending[kept] = event
-		kept += 1
-	}
-	b.pending_count = kept
+	(^Win32)(p.backend).pending[closed - 1] = {}
 }
 
 _surface_target_impl :: proc(state: ^Window_State) -> gpu.Target {
@@ -118,9 +107,12 @@ _pump_impl :: proc(p: ^Platform, timeout_ms: i64, waitables: []rawptr, out: ^[dy
 	b.out = out
 	b.ctx = context
 	defer b.out = nil
-	had_pending := b.pending_count > 0
-	append(out, ..b.pending[:b.pending_count])
-	b.pending_count = 0
+	had_pending := false
+	for &kinds, i in b.pending {
+		for kind in kinds {append(out, Event_Out{window = Window(i + 1), event = ui.Window_Event{kind = kind}})}
+		had_pending ||= kinds != {}
+		kinds = {}
+	}
 
 	handles: [MAX_WAITABLES]win32.HANDLE
 	for waitable, i in waitables {handles[i] = win32.HANDLE(waitable)}
@@ -151,12 +143,10 @@ read_client_size :: proc(state: ^Window_State) {
 }
 
 emit :: proc(b: ^Win32, w: Window, kind: ui.Window_Event_Kind) {
-	event := Event_Out{window = w, event = ui.Window_Event{kind = kind}}
 	if b.out != nil {
-		append(b.out, event)
-	} else if b.pending_count < MAX_PENDING_EVENTS {
-		b.pending[b.pending_count] = event
-		b.pending_count += 1
+		append(b.out, Event_Out{window = w, event = ui.Window_Event{kind = kind}})
+	} else {
+		b.pending[w - 1] += {kind}
 	}
 }
 
