@@ -176,6 +176,51 @@ a_capture_of_a_window_surface_reads_its_last_presented_frame :: proc(t: ^testing
 	}
 }
 
+// A surface that has rendered nothing at its current size has no frame to
+// read: right after it is created, and right after a resize replaced its
+// buffers. A capture then reports an error, not pixels that nobody rendered.
+@(test)
+a_capture_before_a_frame_at_the_current_size_reads_no_pixels :: proc(t: ^testing.T) {
+	size := [2]i32{32, 16}
+	hwnd := open_test_window(size, shown = false)
+	if !testing.expect(t, hwnd != nil, "the test window opened") {return}
+	defer win32.DestroyWindow(hwnd)
+	d, device_err := gpu.device_create({})
+	if !testing.expect_value(t, device_err, gpu.Error.None) {return}
+	defer gpu.device_destroy(d)
+	s, surface_err := gpu.surface_create(d, gpu.Hwnd_Target{rawptr(hwnd)}, size)
+	if !testing.expect_value(t, surface_err, gpu.Error.None) {return}
+	list: draw.List
+	draw.list_init(&list, 4)
+	defer draw.list_destroy(&list)
+
+	created, created_err := gpu.capture(d, s)
+	delete(created.pixels)
+	testing.expectf(t, created_err != .None, "a capture of a new surface returned %v", created_err)
+
+	draw.list_reset(&list, size, draw.hex(0xFF0000FF))
+	testing.expect_value(t, gpu.render(d, s, &list), gpu.Status.Ok)
+	rendered, rendered_err := gpu.capture(d, s)
+	defer delete(rendered.pixels)
+	testing.expect_value(t, rendered_err, gpu.Error.None)
+
+	resized_size := [2]i32{48, 24}
+	testing.expect_value(t, gpu.surface_resize(d, s, resized_size), gpu.Status.Ok)
+	resized, resized_err := gpu.capture(d, s)
+	defer delete(resized.pixels)
+	first := [4]u8{}
+	if len(resized.pixels) >= 4 {first = {resized.pixels[0], resized.pixels[1], resized.pixels[2], resized.pixels[3]}}
+	testing.expectf(t, resized_err != .None, "a capture right after a resize returned %v and a %dx%d image whose first pixel is %v", resized_err, resized.width, resized.height, first)
+
+	draw.list_reset(&list, resized_size, draw.hex(0x00FF00FF))
+	testing.expect_value(t, gpu.render(d, s, &list), gpu.Status.Ok)
+	again, again_err := gpu.capture(d, s)
+	defer delete(again.pixels)
+	if !testing.expect_value(t, again_err, gpu.Error.None) {return}
+	testing.expect_value(t, [2]int{again.width, again.height}, [2]int{48, 24})
+	testing.expect_value(t, [4]u8{again.pixels[0], again.pixels[1], again.pixels[2], again.pixels[3]}, [4]u8{0, 255, 0, 255})
+}
+
 // Grows a shown window in steps, then shrinks it. After each step the surface
 // is resized as a host does on WM_SIZE, and before the next frame is rendered
 // the window's own pixels must show the last frame stretched: its edges at the
