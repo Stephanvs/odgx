@@ -169,7 +169,7 @@ shaders :: proc(_: []string) -> Outcome {
 // test write its capture instead of comparing with it.
 goldens :: proc(_: []string) -> Outcome {
 	out := fmt.aprintf("-out:%s/goldens%s", BUILD_DIR, EXE)
-	command := slice.clone([]string{"odin", "test", "tests/gpu", "-collection:trellis=.", "-define:TRELLIS_WRITE_GOLDENS=true", out})
+	command := slice.clone([]string{"odin", "test", "tests/gpu", "-collection:trellis=.", "-vet", "-strict-style", "-define:TRELLIS_WRITE_GOLDENS=true", out})
 	return run_steps({{"goldens", command, fmt.aprintf("%s/goldens.txt", BUILD_DIR)}}, .Print_Log)
 }
 
