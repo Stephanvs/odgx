@@ -194,7 +194,12 @@ surface_target :: proc(p: ^Platform, w: Window) -> gpu.Target {
 // is on when the wait ends: a wait begun for an earlier request, or on a
 // display the window has left, signals nothing.
 //
+// Only evidence of a refresh answers a request, and a wait that failed is none.
+// A display that sends no refresh, because its monitor sleeps, answers no
+// request, and the caller's own timeout paces the window.
+//
 // Windows: a thread of the platform's waits for the display's vertical blank.
+// win32_refresh_windows.odin writes down what counts as evidence.
 // The swap chain's frame-latency waitable is no substitute: it signals only
 // after a present, and at the compositor's rate, which follows the fastest
 // display rather than the window's.

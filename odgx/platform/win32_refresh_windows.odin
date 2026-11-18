@@ -122,13 +122,16 @@ refresh_thread :: proc "system" (parameter: rawptr) -> win32.DWORD {
 		win32.WaitForSingleObject(clock.armed, win32.INFINITE)
 		if sync.atomic_load(&clock.quit) {break}
 		request := sync.atomic_load(&clock.requested)
-		wait_for_vertical_blank(clock)
+		refreshed := wait_for_refresh(clock)
 		// A refresh answers only the request the wait began after, on the display
 		// the window is still on. Otherwise the latest request waits again.
 		if sync.atomic_load(&clock.requested) != request || win32.MonitorFromWindow(clock.hwnd, .MONITOR_DEFAULTTONEAREST) != clock.monitor {
 			win32.SetEvent(clock.armed)
 			continue
 		}
+		// No evidence leaves the request unanswered, and the thread waits for the
+		// next one: the caller's own timeout paces the window meanwhile.
+		if !refreshed {continue}
 		sync.atomic_store(&clock.refreshed, request)
 		win32.SetEvent(clock.signal)
 	}
@@ -137,9 +140,24 @@ refresh_thread :: proc "system" (parameter: rawptr) -> win32.DWORD {
 	return 0
 }
 
-// Waits for the next vertical blank of the display the window is on now. Where
-// the display interface is not available, waits for the compositor's next frame.
-wait_for_vertical_blank :: proc "contextless" (clock: ^Refresh_Clock) {
+// The shortest DwmFlush that counts as the compositor's frame: about a tenth of
+// the shortest period of a 240 Hz compositor. One that returns sooner comes
+// back without a frame: measured at 0.09 to 0.28 ms while every display sleeps.
+FLUSH_MIN_NS :: 1_000_000
+
+// Waits for the next refresh of the display the window is on now, and says
+// whether there is evidence that it came. Only evidence answers a request:
+//   - D3DKMTWaitForVerticalBlankEvent returned success: the display refreshed.
+//   - It returned an error: no evidence, and no other wait stands in for it.
+//     While the displays sleep it fails at once (0xC01E0006), and DwmFlush then
+//     either returns at once or blocks for a tick of the compositor's own clock
+//     (measured at 265 ms): neither is a refresh of this display.
+//   - No adapter could be opened for the display: the compositor's next frame,
+//     by DwmFlush, is the only refresh there is. It counts when the flush
+//     blocked for FLUSH_MIN_NS. A flush that returned sooner may have met a
+//     frame that was about to come, so it is tried once more, and a second
+//     quick return is no evidence.
+wait_for_refresh :: proc "contextless" (clock: ^Refresh_Clock) -> bool {
 	monitor := win32.MonitorFromWindow(clock.hwnd, .MONITOR_DEFAULTTONEAREST)
 	if monitor != clock.monitor {
 		if clock.vblank.hAdapter != 0 {D3DKMTCloseAdapter(&{hAdapter = clock.vblank.hAdapter})}
@@ -158,5 +176,11 @@ wait_for_vertical_blank :: proc "contextless" (clock: ^Refresh_Clock) {
 			}
 		}
 	}
-	if clock.vblank.hAdapter == 0 || D3DKMTWaitForVerticalBlankEvent(&clock.vblank) != 0 {win32.DwmFlush()}
+	if clock.vblank.hAdapter != 0 {return D3DKMTWaitForVerticalBlankEvent(&clock.vblank) == 0}
+	for _ in 0 ..< 2 {
+		start := _now_ns_impl()
+		if win32.DwmFlush() != 0 {return false}
+		if _now_ns_impl() - start >= FLUSH_MIN_NS {return true}
+	}
+	return false
 }

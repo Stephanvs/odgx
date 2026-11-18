@@ -9,8 +9,10 @@ import "trellis:ui"
 // wait began after it, on the display the window is on, and
 // platform.window_refreshed says whether it has been answered. So a wake for
 // another window, a wait begun for an earlier request, and a wait on a display
-// the window has left all answer nothing. Input, a timer, or a waker still run
-// a frame at once, without waiting for a refresh.
+// the window has left all answer nothing. A display that sends no refresh
+// answers nothing either, and REFRESH_TIMEOUT_NS paces the window instead.
+// Input, a timer, or a waker still run a frame at once, without waiting for a
+// refresh.
 
 // What the loop decides, apart from what it does. Each procedure here reads
 // plain data and returns plain data, so tests/host checks the decisions with

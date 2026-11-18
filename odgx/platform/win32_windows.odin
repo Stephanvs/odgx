@@ -503,7 +503,7 @@ modal_tick :: proc(p: ^Platform) {
 	if b.out != nil && p.desc.on_modal_tick != nil {p.desc.on_modal_tick(p.desc.user)}
 }
 
-_now_ns_impl :: proc() -> i64 {
+_now_ns_impl :: proc "contextless" () -> i64 {
 	frequency, counter: win32.LARGE_INTEGER
 	win32.QueryPerformanceFrequency(&frequency)
 	win32.QueryPerformanceCounter(&counter)
