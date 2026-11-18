@@ -1,6 +1,7 @@
 package ui_test
 
 import "core:fmt"
+import "core:image"
 import "core:image/png"
 import "core:os"
 import "core:strings"
@@ -80,5 +81,39 @@ the_panel_renders_at_100_and_150_percent :: proc(t: ^testing.T) {
 		testing.expect_value(t, [2]int{img.width, img.height}, [2]int{int(352 * scale), int(300 * scale)})
 		path := fmt.tprintf("%s/ui-core-%d.png", CAPTURE_DIR, int(scale * 100))
 		testing.expectf(t, png.save_to_file(path, &img) == nil, "cannot write %s", path)
+
+		// Points in logical px: the window, the panel's fill beside "12 items",
+		// its left border, and the divider under the tab row.
+		probes := [?]struct {
+			at:   [2]f32,
+			want: [4]u8,
+		} {
+			{{4, 4}, {0x3b, 0x41, 0x4d, 0xff}},
+			{{330, 30}, {0x2f, 0x34, 0x3e, 0xff}},
+			{{16, 100}, {0x46, 0x4b, 0x57, 0xff}},
+			{{100, 48}, {0x36, 0x3c, 0x46, 0xff}},
+		}
+		for p in probes {
+			x, y := int(p.at.x * scale), int(p.at.y * scale)
+			testing.expectf(t, pixel_at(img, x, y) == p.want, "pixel %v at %v%%: %v, want %v", p.at, scale * 100, pixel_at(img, x, y), p.want)
+		}
+		label, _ := uitest.find(&h, {role = .Label, name = "IBM Plex Sans sets the interface"})
+		testing.expectf(t, holds(img, label.rect, scale, {0xdc, 0xe0, 0xe5, 0xff}), "the label at %v%% has a pixel in the text color", scale * 100)
 	}
+}
+
+// The color of target pixel (x, y) of an RGBA8 capture.
+pixel_at :: proc(img: image.Image, x, y: int) -> [4]u8 {
+	i := (y * img.width + x) * 4
+	return {img.pixels[i], img.pixels[i + 1], img.pixels[i + 2], img.pixels[i + 3]}
+}
+
+// Whether a pixel inside `rect` (logical px) has exactly `color`.
+holds :: proc(img: image.Image, rect: ui.Rect, scale: f32, color: [4]u8) -> bool {
+	for y in int(rect.min.y * scale) ..< int(rect.max.y * scale) {
+		for x in int(rect.min.x * scale) ..< int(rect.max.x * scale) {
+			if pixel_at(img, x, y) == color {return true}
+		}
+	}
+	return false
 }
