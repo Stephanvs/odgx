@@ -44,6 +44,9 @@ a_blank_paragraph_beside_right_to_left_text_keeps_its_line :: proc(t: ^testing.T
 		{"abc\n\nאבג", {{0, 4, 4}, {4, 5, 1}, {5, 11, 3}}},
 		{"אבג\n", {{0, 7, 4}}},
 		{"\n\n\n", {{0, 1, 1}, {1, 2, 1}, {2, 3, 1}}},
+		{"אבג\r\n\r\nדהו", {{0, 8, 5}, {8, 10, 2}, {10, 16, 3}}},
+		{"אבג\r\nדהו", {{0, 8, 5}, {8, 14, 3}}},
+		{"\r\n\r\n", {{0, 2, 2}, {2, 4, 2}}},
 	}
 	lines: [dynamic]text.Line
 	defer delete(lines)

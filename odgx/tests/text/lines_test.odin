@@ -87,6 +87,76 @@ a_newline_always_ends_its_line :: proc(t: ^testing.T) {
 	expect_lines(t, lines[:], {{0, 2, 0, 2, 5.34}, {2, 3, 2, 3, 5.8}})
 }
 
+// A CR directly followed by an LF is one hard line break, and a CR or an LF
+// alone is one too. The next line starts after the whole pair. In Plex at
+// 10 px "a" is 5.34 px wide and "b" 5.8 px.
+@(test)
+a_cr_lf_pair_is_one_line_break :: proc(t: ^testing.T) {
+	fs: text.Font_Set
+	load_embedded(t, &fs)
+	defer text.font_set_destroy(&fs)
+	shaper := text.shaper_create(&fs)
+	defer text.shaper_destroy(&shaper)
+	lines: [dynamic]text.Line
+	defer delete(lines)
+
+	Case :: struct {
+		str:   string,
+		lines: []text.Line,
+	}
+	cases := [?]Case {
+		{"a\nb", {{0, 2, 0, 2, 5.34}, {2, 3, 2, 3, 5.8}}},
+		{"a\rb", {{0, 2, 0, 2, 5.34}, {2, 3, 2, 3, 5.8}}},
+		{"a\r\nb", {{0, 3, 0, 3, 5.34}, {3, 4, 3, 4, 5.8}}},
+		{"a\n", {{0, 2, 0, 2, 5.34}}},
+		{"a\r\n", {{0, 3, 0, 3, 5.34}}},
+		{"a\n\nb", {{0, 2, 0, 2, 5.34}, {2, 3, 2, 3, 0}, {3, 4, 3, 4, 5.8}}},
+		{"a\r\n\r\nb", {{0, 3, 0, 3, 5.34}, {3, 5, 3, 5, 0}, {5, 6, 5, 6, 5.8}}},
+		{"a\n\rb", {{0, 2, 0, 2, 5.34}, {2, 3, 2, 3, 0}, {3, 4, 3, 4, 5.8}}},
+		{"a\r\r\nb", {{0, 2, 0, 2, 5.34}, {2, 4, 2, 4, 0}, {4, 5, 4, 5, 5.8}}},
+		{"a\r\n\nb", {{0, 3, 0, 3, 5.34}, {3, 4, 3, 4, 0}, {4, 5, 4, 5, 5.8}}},
+	}
+	for c in cases {
+		run := text.shape(&shaper, c.str, .Ui)
+		defer text.shaped_run_destroy(&run)
+		clear(&lines)
+		text.wrap(&run, 10, 1000, &lines)
+		same := len(lines) == len(c.lines)
+		for line, i in lines {
+			if !same {break}
+			want := c.lines[i]
+			same = line.first_glyph == want.first_glyph && line.end_glyph == want.end_glyph && line.start_byte == want.start_byte && line.end_byte == want.end_byte && abs(line.width - want.width) < 1e-3
+		}
+		testing.expectf(t, same, "%q wraps to %v, expected %v", c.str, lines[:], c.lines)
+	}
+}
+
+// A hit at a CR LF break gives the byte before the CR, never the byte between
+// the CR and its LF, and the caret there is where the caret before the CR is.
+@(test)
+no_caret_lands_between_a_cr_and_its_lf :: proc(t: ^testing.T) {
+	fs: text.Font_Set
+	load_embedded(t, &fs)
+	defer text.font_set_destroy(&fs)
+	shaper := text.shaper_create(&fs)
+	defer text.shaper_destroy(&shaper)
+	run := text.shape(&shaper, "a\r\nb", .Ui)
+	defer text.shaped_run_destroy(&run)
+
+	expected := [?]f32{0, 5.34, 5.34, 5.34, 11.14}
+	for x, byte_offset in expected {
+		testing.expectf(t, abs(text.caret_x(&run, 10, byte_offset) - x) < 1e-3, "caret before byte %d: got %v, expected %v", byte_offset, text.caret_x(&run, 10, byte_offset), x)
+	}
+	Case :: struct {
+		x:          f32,
+		byte_index: int,
+	}
+	cases := []Case{{-5, 0}, {2.6, 0}, {2.7, 1}, {5.34, 1}, {8.2, 1}, {8.3, 4}, {100, 4}}
+	for c in cases {
+		testing.expectf(t, text.hit_byte(&run, 10, c.x) == c.byte_index, "x %v: got %v, expected %v", c.x, text.hit_byte(&run, 10, c.x), c.byte_index)
+	}
+}
+
 @(test)
 wrap_appends_and_an_empty_string_is_one_empty_line :: proc(t: ^testing.T) {
 	fs: text.Font_Set

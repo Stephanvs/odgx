@@ -1,6 +1,7 @@
 package text_test
 
 import "core:c"
+import "core:slice"
 import "core:testing"
 import "trellis:text"
 import stbtt "vendor:stb/truetype"
@@ -189,4 +190,47 @@ a_newline_is_flagged_and_takes_no_room :: proc(t: ^testing.T) {
 	testing.expect_value(t, run.glyphs[3].flags, text.Glyph_Flags{.Whitespace, .Line_Break})
 	testing.expect_value(t, run.glyphs[3].advance_em, 0)
 	expect_near(t, run.glyphs[4].x_em, run.glyphs[3].x_em)
+}
+
+// A CR LF pair is one cluster that starts at the CR. Every break, a CR or an
+// LF, is flagged, draws nothing, and takes no room: in Plex "a" advances
+// 0.534 em and "b" 0.58 em, and "b" starts at 0.534 em whatever lies between.
+@(test)
+a_cr_lf_pair_is_one_cluster_that_takes_no_room :: proc(t: ^testing.T) {
+	fs: text.Font_Set
+	load_embedded(t, &fs)
+	defer text.font_set_destroy(&fs)
+	shaper := text.shaper_create(&fs)
+	defer text.shaper_destroy(&shaper)
+
+	Case :: struct {
+		str:      string,
+		clusters: []u32,
+	}
+	cases := [?]Case {
+		{"a\nb", {0, 1, 2}},
+		{"a\rb", {0, 1, 2}},
+		{"a\n\nb", {0, 1, 2, 3}},
+		{"a\n\rb", {0, 1, 2, 3}},
+		{"a\r\nb", {0, 1, 1, 3}},
+		{"a\r\n\r\nb", {0, 1, 1, 3, 3, 5}},
+	}
+	for c in cases {
+		run := text.shape(&shaper, c.str, .Ui)
+		defer text.shaped_run_destroy(&run)
+		testing.expectf(t, slice.equal(glyph_clusters(run), c.clusters), "%q has clusters %v, expected %v", c.str, glyph_clusters(run), c.clusters)
+		last := len(run.glyphs) - 1
+		for g in run.glyphs[1:last] {
+			testing.expectf(t, g.flags == {.Whitespace, .Line_Break} && g.advance_em == 0 && abs(g.x_em - 0.534) < EPSILON, "%q has the break glyph %v", c.str, g)
+		}
+		expect_near(t, run.glyphs[last].x_em, 0.534)
+		expect_near(t, run.width_em, 1.114)
+	}
+
+	// The icon font maps codepoints without kbts, by the same rule.
+	testing.expect_value(t, text.font_set_add_face(&fs, .Icons, LUCIDE), text.Error.None)
+	icons := text.shape(&shaper, COMMAND_ICON + "\r\n" + COMMAND_ICON, .Icons)
+	defer text.shaped_run_destroy(&icons)
+	expect_slice(t, glyph_clusters(icons), []u32{0, 3, 3, 5})
+	expect_near(t, icons.width_em, 2)
 }
