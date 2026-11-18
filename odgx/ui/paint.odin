@@ -296,6 +296,14 @@ push_clip :: proc(f: ^Frame, clip: draw.Rect) -> (draw.Clip_Index, Maybe(Limit))
 	return draw.push_clip(&f.draw, clip), nil
 }
 
+// draw.push_xform, with a full table reported the same way.
+@(private = "file")
+push_xform :: proc(f: ^Frame, xf: draw.Xform) -> (draw.Xform_Index, Maybe(Limit)) {
+	xforms := f.draw.xforms[:]
+	if xforms[len(xforms) - 1] != xf && len(xforms) >= int(max(draw.Xform_Index)) {return 0, .Transforms}
+	return draw.push_xform(&f.draw, xf), nil
+}
+
 @(private = "file", rodata)
 SIDE_FLAGS := [Side]draw.Instance_Flag {
 	.Top    = .Border_Top,
@@ -474,11 +482,12 @@ paint_canvas :: proc(cx: ^Context, f: ^Frame, b: ^Box) -> Maybe(Limit) {
 	if clip.min.x >= clip.max.x || clip.min.y >= clip.max.y {return nil}
 	origin := cast([2]f32)b.rect.min
 	pushed := make([]Maybe(draw.Xform_Index), len(rec.xforms), f.allocator)
-	list_xform := proc(f: ^Frame, rec: ^Canvas_Rec, pushed: []Maybe(draw.Xform_Index), i: Canvas_Xform_Index, origin: [2]f32, scale: f32) -> draw.Xform_Index {
-		if index, ok := pushed[i].?; ok {return index}
-		index := draw.push_xform(&f.draw, canvas_to_target(rec.xforms[i], origin, scale))
+	list_xform := proc(f: ^Frame, rec: ^Canvas_Rec, pushed: []Maybe(draw.Xform_Index), i: Canvas_Xform_Index, origin: [2]f32, scale: f32) -> (draw.Xform_Index, Maybe(Limit)) {
+		if index, ok := pushed[i].?; ok {return index, nil}
+		index, full := push_xform(f, canvas_to_target(rec.xforms[i], origin, scale))
+		if full != nil {return 0, full}
 		pushed[i] = index
-		return index
+		return index, nil
 	}
 
 	ts := cx.desc.text_system
@@ -486,10 +495,10 @@ paint_canvas :: proc(cx: ^Context, f: ^Frame, b: ^Box) -> Maybe(Limit) {
 		switch v in item {
 		case Canvas_Instance:
 			inst := v.instance
-			inst.xform = list_xform(f, rec, pushed, v.xform, origin, scale)
+			inst.xform = list_xform(f, rec, pushed, v.xform, origin, scale) or_return
 			emit(f, inst, clip) or_return
 		case Canvas_Retained:
-			xform := draw.push_xform(&f.draw, canvas_to_target(v.xform, origin, scale))
+			xform := push_xform(f, canvas_to_target(v.xform, origin, scale)) or_return
 			index := push_clip(f, clip) or_return
 			if !draw.push_retained(&f.draw, cx.desc.store, v.layer, xform, index) {return .Commands}
 		case Canvas_Text:
@@ -505,7 +514,7 @@ paint_canvas :: proc(cx: ^Context, f: ^Frame, b: ^Box) -> Maybe(Limit) {
 				}
 				continue
 			}
-			xform := list_xform(f, rec, pushed, v.xform, origin, scale)
+			xform := list_xform(f, rec, pushed, v.xform, origin, scale) or_return
 			for g in v.run.glyphs {
 				if .Line_Break in g.flags {continue}
 				key, _ := text.glyph_key_for(g, 0, 0, .Sdf)

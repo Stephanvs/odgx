@@ -116,7 +116,8 @@ _canvas_end :: proc(cx: ^Context, _: Style, _: Id_Source, _: runtime.Source_Code
 // width stays in screen pixels, so outlines stay crisp at every zoom.
 draw_rect :: proc(cx: ^Context, r: draw.Rect, fill: Color, radius: f32 = 0, border := Color{}, border_w: f32 = 0, xf: Maybe(draw.Xform) = nil) {
 	rec := innermost_canvas(cx)
-	index := canvas_xform(rec, xf)
+	index, ok := canvas_xform(cx, rec, xf)
+	if !ok {return}
 	// The shader scales the border width with the transform; dividing by the
 	// world scale here leaves it border_w logical px on screen.
 	inst := draw.rect_instance(r, fill, radius, border, border_w / rec.xforms[index].scale)
@@ -128,7 +129,9 @@ draw_line :: proc(cx: ^Context, a, b: [2]f32, width_px: f32, color: Color, xf: M
 	rec := innermost_canvas(cx)
 	// A Line instance's width is in target pixels and ignores the transform.
 	inst := draw.line_instance(a, b, width_px * cx.input.scale, color)
-	record(cx, rec, Canvas_Instance{instance = inst, xform = canvas_xform(rec, xf)})
+	index, ok := canvas_xform(cx, rec, xf)
+	if !ok {return}
+	record(cx, rec, Canvas_Instance{instance = inst, xform = index})
 }
 
 // A shaped run. With xf it draws distance-field glyphs, so a continuous zoom
@@ -136,7 +139,9 @@ draw_line :: proc(cx: ^Context, a, b: [2]f32, width_px: f32, color: Color, xf: M
 // physical size, like chrome text.
 draw_text_run :: proc(cx: ^Context, run: ^text.Shaped_Run, origin: [2]f32, size: f32, color: Color, xf: Maybe(draw.Xform) = nil) {
 	rec := innermost_canvas(cx)
-	record(cx, rec, Canvas_Text{run = run, origin = origin, size = size, color = color, xform = canvas_xform(rec, xf)})
+	index, ok := canvas_xform(cx, rec, xf)
+	if !ok {return}
+	record(cx, rec, Canvas_Text{run = run, origin = origin, size = size, color = color, xform = index})
 }
 
 // A whole retained layer under one transform: the cost of the frame is one
@@ -160,16 +165,23 @@ innermost_canvas :: proc(cx: ^Context) -> ^Canvas_Rec {
 // before shares its index, so a thousand labels under one camera add one entry.
 // An explicit XFORM_IDENTITY gets an index of its own: text under it is drawn
 // as distance-field glyphs, text at index 0 is not.
+//
+// The table holds as many entries as a Canvas_Xform_Index counts. Past that
+// the policy on Limits applies (Limit.Transforms): false, and the item that
+// asked is not recorded.
 @(private = "file")
-canvas_xform :: proc(rec: ^Canvas_Rec, xf: Maybe(draw.Xform)) -> Canvas_Xform_Index {
+canvas_xform :: proc(cx: ^Context, rec: ^Canvas_Rec, xf: Maybe(draw.Xform)) -> (Canvas_Xform_Index, bool) {
 	x, world := xf.?
-	if !world {return 0}
+	if !world {return 0, true}
 	assert(x.scale > 0, "ui: an Xform must be built, not zero-initialized")
 	last := len(rec.xforms) - 1
-	if last > 0 && rec.xforms[last] == x {return Canvas_Xform_Index(last)}
-	ensure(len(rec.xforms) < 65_535, "ui: a canvas holds at most 65,535 transforms")
+	if last > 0 && rec.xforms[last] == x {return Canvas_Xform_Index(last), true}
+	if len(rec.xforms) >= int(max(Canvas_Xform_Index)) {
+		limit_hit(cx, .Transforms)
+		return 0, false
+	}
 	append(&rec.xforms, x)
-	return Canvas_Xform_Index(last + 1)
+	return Canvas_Xform_Index(last + 1), true
 }
 
 @(private = "file")
