@@ -10,33 +10,60 @@ import "core:unicode/utf8"
 import kbts "vendor:kb_text_shape"
 import stbtt "vendor:stb/truetype"
 
-// What Shaper.kb points at. kbts keeps a pointer to the Odin allocator it calls
-// back into, so the allocator lives here, at an address that never moves, and
-// not in the Shaper, which is returned by value.
+// What Shaper.kb points at. It is allocated once and never moves, because kbts
+// keeps pointers to the Odin allocators it calls back into.
 //
-// One kbts context per logical font, each holding that font's whole stack. A
-// stack is pushed once, on the font's first shape, and never popped: the
-// Font_Set does not change once it is shared, and kbts_ShapePopFont in the
-// bundled kb_text_shape corrupts the context (it reads the font block list's
-// sentinel field address as a block).
+// One kbts context per logical font that shapes with OpenType, each holding that
+// font's whole stack. Every context is placed, and its stack pushed, when the
+// shaper is created, and never popped: the Font_Set does not change once it is
+// shared, and kbts_ShapePopFont in the bundled kb_text_shape corrupts the
+// context (it reads the font block list's sentinel field address as a block).
 @(private)
 Kb_State :: struct {
-	allocator: runtime.Allocator,
-	contexts:  [Font]^kbts.shape_context,
+	allocator: runtime.Allocator, // the faces kbts parses, freed by shaper_destroy
+	contexts:  [Font]^kbts.shape_context, // nil when the font shapes another way or no face parses
+	pools:     [Font]Kb_Pool,
 	fonts:     [MAX_FACES]kbts.font, // Shaper.kb_faces[i] points here once face i parsed
-	tried:     [MAX_FACES]bool, // parsing face i was attempted: a face that fails is not retried
 }
 
+// The memory one context shapes in: an address range reserved when the shaper
+// is created and committed as kbts asks for it. kbts frees nothing until its
+// context is destroyed and reuses its own blocks, so the pool only grows to the
+// most one string has needed. A string that needs more than the pool fails, and
+// the context is placed again from the start of the pool.
+@(private)
+Kb_Pool :: struct {
+	arena:     virtual.Arena,
+	allocator: runtime.Allocator,
+}
+
+// The address range reserved for each context's pool. One string of 20,000
+// bytes needs about 5 MiB of kbts memory.
+@(private)
+SHAPER_POOL_RESERVE :: 256 << 20
+
+// Creates the shaping state for `fonts`, which must hold every face it will
+// ever have: each stack's faces are parsed and pushed here, and shaping
+// allocates nothing from `allocator` afterwards. When memory runs out the
+// shaper has kb == nil, shapes nothing, and shaper_destroy is still safe.
 shaper_create :: proc(fonts: ^Font_Set, allocator := context.allocator) -> Shaper {
 	s := Shaper {
 		fonts     = fonts,
-		scratch   = make([dynamic]Glyph, allocator),
 		allocator = allocator,
 	}
 	state := new(Kb_State, allocator)
 	if state == nil {return s}
 	state.allocator = allocator
 	s.kb = state
+	for font in Font {
+		if FONT_SHAPING[font] != .Open_Type || fonts.stack_len[font] == 0 {continue}
+		for face in fonts.stacks[font][:fonts.stack_len[font]] {shaper_parse_face(&s, face)}
+		pool := &state.pools[font]
+		if virtual.arena_init_static(&pool.arena, SHAPER_POOL_RESERVE, 64 << 10) != nil || !shaper_place_context(&s, font) {
+			shaper_destroy(&s)
+			return s
+		}
+	}
 	return s
 }
 
@@ -45,12 +72,11 @@ shaper_destroy :: proc(s: ^Shaper) {
 		for font, i in s.kb_faces {
 			if font != nil {kbts.FreeFont(&state.fonts[i])}
 		}
-		for ctx in state.contexts {
-			if ctx != nil {kbts.DestroyShapeContext(ctx)}
+		for &pool in state.pools {
+			if pool.arena.curr_block != nil {virtual.arena_destroy(&pool.arena)}
 		}
 		free(state, s.allocator)
 	}
-	delete(s.scratch)
 	s^ = {}
 }
 
@@ -82,25 +108,31 @@ FONT_SHAPING := [Font]Shaping {
 
 // Shapes `str` with `font`'s face stack. The result owns its memory (allocator)
 // and does not reference `str`, so a stack buffer is a fine input. A stack with
-// no usable face gives a run with no glyphs.
-shape :: proc(s: ^Shaper, str: string, font: Font, allocator := context.allocator) -> Shaped_Run {
-	run := Shaped_Run {
+// no usable face gives a run with no glyphs. The error is .Out_Of_Memory when
+// `allocator` fails or the string needs more than the shaper's pool; the run is
+// then empty.
+shape :: proc(s: ^Shaper, str: string, font: Font, allocator := context.allocator) -> (run: Shaped_Run, err: mem.Allocator_Error) #optional_allocator_error {
+	run = Shaped_Run {
 		byte_len  = len(str),
 		allocator = allocator,
 	}
-	run.breaks = line_breaks(str, allocator)
-	if len(str) == 0 || s.fonts.stack_len[font] == 0 {return run}
+	run.breaks = line_breaks(str, allocator) or_return
+	if len(str) == 0 || s.fonts.stack_len[font] == 0 || s.kb == nil {return run, nil}
 
-	clear(&s.scratch)
+	glyphs := make([dynamic]Glyph, allocator)
 	switch FONT_SHAPING[font] {
 	case .Open_Type:
-		shape_open_type(s, str, font)
+		err = shape_open_type(s, str, font, &glyphs)
 	case .Codepoint_Map:
-		shape_codepoint_map(s, str, font)
+		err = shape_codepoint_map(s, str, font, &glyphs)
+	}
+	if err != nil {
+		delete(glyphs)
+		delete(run.breaks, allocator)
+		return {byte_len = len(str), allocator = allocator}, err
 	}
 
-	run.glyphs = make([]Glyph, len(s.scratch), allocator)
-	copy(run.glyphs, s.scratch[:])
+	run.glyphs = glyphs[:]
 	used: bit_set[0 ..< MAX_FACES]
 	for g in run.glyphs {
 		run.width_em += g.advance_em
@@ -111,13 +143,13 @@ shape :: proc(s: ^Shaper, str: string, font: Font, allocator := context.allocato
 		run.ascent_em = max(run.ascent_em, face.ascent / face.units_per_em)
 		run.descent_em = max(run.descent_em, face.descent / face.units_per_em)
 	}
-	return run
+	return run, nil
 }
 
 @(private = "file")
-shape_open_type :: proc(s: ^Shaper, str: string, font: Font) {
-	ctx := shaper_context(s, font)
-	if ctx == nil {return}
+shape_open_type :: proc(s: ^Shaper, str: string, font: Font, glyphs: ^[dynamic]Glyph) -> mem.Allocator_Error {
+	ctx := (^Kb_State)(s.kb).contexts[font]
+	if ctx == nil {return nil}
 	kbts.ShapeBegin(ctx, .DONT_KNOW, .DONT_KNOW)
 	kbts.ShapeUtf8WithUserId(ctx, str, 0, .SOURCE_INDEX)
 	kbts.ShapeEnd(ctx)
@@ -135,25 +167,30 @@ shape_open_type :: proc(s: ^Shaper, str: string, font: Font) {
 			flags := glyph_flags(source.Codepoint)
 			// A line break is drawn as nothing, so it takes no room either.
 			advance := 0 if .Line_Break in flags else f32(g.AdvanceX) / units
-			append(
-				&s.scratch,
-				Glyph {
-					id = u32(g.Id),
-					face = face,
-					flags = flags,
-					cluster = u32(source.UserId),
-					x_em = pen_em + f32(g.OffsetX) / units,
-					y_em = f32(-g.OffsetY) / units,
-					advance_em = advance,
-				},
-			)
+			glyph := Glyph {
+				id         = u32(g.Id),
+				face       = face,
+				flags      = flags,
+				cluster    = u32(source.UserId),
+				x_em       = pen_em + f32(g.OffsetX) / units,
+				y_em       = f32(-g.OffsetY) / units,
+				advance_em = advance,
+			}
+			append(glyphs, glyph) or_return
 			pen_em += advance
 		}
 	}
+	// kbts stops shaping for good once its context errs, so the context starts
+	// over from an empty pool.
+	if kbts.ShapeError(ctx) != .NONE {
+		shaper_place_context(s, font)
+		return .Out_Of_Memory
+	}
+	return nil
 }
 
 @(private = "file")
-shape_codepoint_map :: proc(s: ^Shaper, str: string, font: Font) {
+shape_codepoint_map :: proc(s: ^Shaper, str: string, font: Font, glyphs: ^[dynamic]Glyph) -> mem.Allocator_Error {
 	stack := s.fonts.stacks[font][:s.fonts.stack_len[font]]
 	infos: [MAX_STACK]stbtt.fontinfo
 	for face, i in stack {
@@ -173,55 +210,53 @@ shape_codepoint_map :: proc(s: ^Shaper, str: string, font: Font) {
 		stbtt.GetGlyphHMetrics(&infos[chosen], id, &advance, &bearing)
 		flags := glyph_flags(codepoint)
 		advance_em := 0 if .Line_Break in flags else f32(advance) / s.fonts.faces[stack[chosen]].units_per_em
-		append(
-			&s.scratch,
-			Glyph{id = u32(id), face = stack[chosen], flags = flags, cluster = u32(offset), x_em = pen_em, advance_em = advance_em},
-		)
+		append(glyphs, Glyph{id = u32(id), face = stack[chosen], flags = flags, cluster = u32(offset), x_em = pen_em, advance_em = advance_em}) or_return
 		pen_em += advance_em
 	}
+	return nil
 }
 
-// The context that shapes with `font`'s stack, created on the font's first
-// shape. Nil when no face of the stack parses, or memory runs out.
+// Places `font`'s context at the start of its pool, which it empties, and
+// pushes the font's stack. False when the pool cannot hold the context. A
+// stack none of whose faces parsed leaves the context nil: the font shapes to
+// no glyphs.
 @(private = "file")
-shaper_context :: proc(s: ^Shaper, font: Font) -> ^kbts.shape_context {
+shaper_place_context :: proc(s: ^Shaper, font: Font) -> bool {
 	state := (^Kb_State)(s.kb)
-	if state == nil {return nil}
-	if state.contexts[font] != nil {return state.contexts[font]}
-	ctx := kbts.CreateShapeContext(kbts.AllocatorFromOdinAllocator(&state.allocator))
-	if ctx == nil {return nil}
+	pool := &state.pools[font]
+	pool.allocator = virtual.arena_allocator(&pool.arena)
+	free_all(pool.allocator)
+	state.contexts[font] = nil
+	memory, err := mem.alloc(int(kbts.SizeOfShapeContext()), 16, pool.allocator)
+	if err != nil {return false}
+	allocate, data := kbts.AllocatorFromOdinAllocator(&pool.allocator)
+	ctx := kbts.PlaceShapeContext(allocate, data, memory)
 	// kbts tries the font pushed last first, so the stack goes in back to front.
 	pushed := 0
-	stack := s.fonts.stacks[font][:s.fonts.stack_len[font]]
-	#reverse for face in stack {
-		if kb_font := shaper_kb_font(s, face); kb_font != nil && kbts.ShapePushFont(ctx, kb_font) != nil {
+	#reverse for face in s.fonts.stacks[font][:s.fonts.stack_len[font]] {
+		if kb_font := (^kbts.font)(s.kb_faces[face]); kb_font != nil && kbts.ShapePushFont(ctx, kb_font) != nil {
 			pushed += 1
 		}
 	}
-	if pushed == 0 {
-		kbts.DestroyShapeContext(ctx)
-		return nil
-	}
-	state.contexts[font] = ctx
-	return ctx
+	if kbts.ShapeError(ctx) != .NONE {return false}
+	if pushed > 0 {state.contexts[font] = ctx}
+	return true
 }
 
-// Parses face `index` for this shaper the first time a stack needs it. Nil when
-// the face cannot be parsed or memory runs out; the stack then skips it.
+// Parses face `index` for this shaper unless an earlier stack did. A face kbts
+// cannot parse stays nil and its stacks skip it.
 @(private = "file")
-shaper_kb_font :: proc(s: ^Shaper, index: Face_Index) -> ^kbts.font {
+shaper_parse_face :: proc(s: ^Shaper, index: Face_Index) {
 	state := (^Kb_State)(s.kb)
-	if s.kb_faces[index] != nil || state.tried[index] {return (^kbts.font)(s.kb_faces[index])}
-	state.tried[index] = true
+	if s.kb_faces[index] != nil {return}
 	face := &s.fonts.faces[index]
 	font := kbts.FontFromMemory(face.data, c.int(face.index), kbts.AllocatorFromOdinAllocator(&state.allocator))
 	if !kbts.FontIsValid(&font) {
 		kbts.FreeFont(&font)
-		return nil
+		return
 	}
 	state.fonts[index] = font
 	s.kb_faces[index] = &state.fonts[index]
-	return &state.fonts[index]
 }
 
 // The face kbts shaped a run with. A run no face covers reports no font; its
@@ -248,10 +283,10 @@ glyph_flags :: proc(codepoint: rune) -> Glyph_Flags {
 // segmentation runs twice, once to count and once to fill, so nothing but the
 // result is allocated.
 @(private = "file")
-line_breaks :: proc(str: string, allocator: mem.Allocator) -> []u32 {
-	breaks := make([]u32, line_breaks_scan(str, nil), allocator)
+line_breaks :: proc(str: string, allocator: mem.Allocator) -> (breaks: []u32, err: mem.Allocator_Error) {
+	breaks = make([]u32, line_breaks_scan(str, nil), allocator) or_return
 	line_breaks_scan(str, breaks)
-	return breaks
+	return breaks, nil
 }
 
 // Writes the opportunities into `out` when it is not nil, and counts them.
@@ -282,15 +317,18 @@ line_breaks_scan :: proc(str: string, out: []u32) -> (count: int) {
 // ---------------------------------------------------------------------------
 
 @(private)
-shape_cache_init :: proc(cache: ^Shape_Cache, max: int, allocator: mem.Allocator) -> Error {
+shape_cache_init :: proc(cache: ^Shape_Cache, max: int, generation_bytes: uint, allocator: mem.Allocator) -> Error {
 	cache.max = max
 	for &arena_allocator in cache.arenas {
 		arena := new(virtual.Arena, allocator)
-		if arena == nil || virtual.arena_init_growing(arena) != nil {return .Out_Of_Memory}
+		if arena == nil {return .Out_Of_Memory}
 		arena_allocator = virtual.arena_allocator(arena)
+		if virtual.arena_init_static(arena, generation_bytes, 64 << 10) != nil {return .Out_Of_Memory}
 	}
-	if make_map_err(&cache.current, max, allocator) != nil {return .Out_Of_Memory}
-	if make_map_err(&cache.previous, max, allocator) != nil {return .Out_Of_Memory}
+	// A map grows at three quarters full, and growing allocates: twice the
+	// limit keeps every insertion inside the memory made here.
+	if make_map_err(&cache.current, 2 * max, allocator) != nil {return .Out_Of_Memory}
+	if make_map_err(&cache.previous, 2 * max, allocator) != nil {return .Out_Of_Memory}
 	return .None
 }
 
@@ -305,7 +343,7 @@ make_map_err :: proc(m: ^map[Shape_Key]^Shape_Entry, capacity: int, allocator: m
 shape_cache_destroy :: proc(cache: ^Shape_Cache, allocator: mem.Allocator) {
 	for arena_allocator in cache.arenas {
 		if arena := (^virtual.Arena)(arena_allocator.data); arena != nil {
-			virtual.arena_destroy(arena)
+			if arena.curr_block != nil {virtual.arena_destroy(arena)}
 			free(arena, allocator)
 		}
 	}
@@ -324,8 +362,14 @@ shape_cache_swap :: proc(cache: ^Shape_Cache) {
 }
 
 // The cached run for (str, font), shaped on a miss with the main-thread shaper.
-// Valid until this frame's end_frame; do not keep it. Nil only when the
-// system is out of memory.
+// Valid until this frame's end_frame; do not keep it. Nil when this
+// generation's storage (System_Desc.shape_cache_mib) is spent, or the string
+// needs more than the shaper's pool.
+//
+// A string asked for again in the same frame is found again, even when the
+// generation already holds shape_cache_max entries: the newcomer takes the
+// place of another entry in the map. The run it replaces stays valid until
+// end_frame, because the arena frees nothing before then.
 shape_cached :: proc(s: ^System, str: string, font: Font) -> ^Shaped_Run {
 	cache := &s.shapes
 	// xxhash asserts on the nil data pointer of an empty string.
@@ -336,38 +380,36 @@ shape_cached :: proc(s: ^System, str: string, font: Font) -> ^Shaped_Run {
 	}
 
 	arena := cache.arenas[0]
-	entry := new(Shape_Entry, arena)
-	if entry == nil {return nil}
+	entry, entry_err := new(Shape_Entry, arena)
+	if entry_err != nil {return nil}
+	text, text_err := clone_slice(transmute([]u8)str, arena)
+	if text_err != nil {return nil}
+	entry.text = string(text)
 	if previous, hit := cache.previous[key]; hit && previous.text == str {
-		entry^ = {
-			text = clone_string(previous.text, arena),
-			run = previous.run,
-		}
-		entry.run.glyphs = clone_slice(previous.run.glyphs, arena)
-		entry.run.breaks = clone_slice(previous.run.breaks, arena)
+		entry.run = previous.run
 		entry.run.allocator = arena
+		glyphs_err, breaks_err: mem.Allocator_Error
+		entry.run.glyphs, glyphs_err = clone_slice(previous.run.glyphs, arena)
+		entry.run.breaks, breaks_err = clone_slice(previous.run.breaks, arena)
+		if glyphs_err != nil || breaks_err != nil {return nil}
 	} else {
-		entry^ = {
-			text = clone_string(str, arena),
-			run = shape(&s.shaper, str, font, arena),
+		run, shape_err := shape(&s.shaper, str, font, arena)
+		if shape_err != nil {return nil}
+		entry.run = run
+	}
+	if key not_in cache.current && len(cache.current) >= cache.max {
+		for evicted in cache.current {
+			delete_key(&cache.current, evicted)
+			break
 		}
 	}
-	// At the limit the run is still returned, and it lives as long as a cached
-	// one; it is only not found again.
-	if key in cache.current || len(cache.current) < cache.max {cache.current[key] = entry}
+	cache.current[key] = entry
 	return &entry.run
 }
 
 @(private = "file")
-clone_string :: proc(str: string, allocator: mem.Allocator) -> string {
-	bytes := make([]u8, len(str), allocator)
-	copy(bytes, str)
-	return string(bytes)
-}
-
-@(private = "file")
-clone_slice :: proc(items: []$T, allocator: mem.Allocator) -> []T {
-	out := make([]T, len(items), allocator)
+clone_slice :: proc(items: []$T, allocator: mem.Allocator) -> (out: []T, err: mem.Allocator_Error) {
+	out = make([]T, len(items), allocator) or_return
 	copy(out, items)
-	return out
+	return out, nil
 }

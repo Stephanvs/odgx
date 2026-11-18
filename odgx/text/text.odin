@@ -117,8 +117,7 @@ Shaped_Run :: struct {
 Shaper :: struct {
 	fonts:    ^Font_Set,
 	kb:       rawptr, // ^Kb_State: one kbts context per font, and the allocator they call back into
-	kb_faces: [MAX_FACES]rawptr, // ^kbts.Font, parsed lazily from fonts.faces[i].data
-	scratch:  [dynamic]Glyph,
+	kb_faces:  [MAX_FACES]rawptr, // ^kbts.Font, parsed by shaper_create from fonts.faces[i].data
 	allocator: mem.Allocator,
 }
 
@@ -196,6 +195,7 @@ System_Desc :: struct {
 	color_pages_max: int, // 0 = 2
 	raster_budget:   int, // new rasterizations per frame; 0 = 256
 	shape_cache_max: int, // cached runs per generation; 0 = 16_384
+	shape_cache_mib: int, // storage per generation, reserved up front; 0 = 64
 	sdf_ref_px:      int, // SDF rasterization size; 0 = 48
 }
 
@@ -289,6 +289,7 @@ system_init :: proc(s: ^System, fonts: ^Font_Set, desc := System_Desc{}, allocat
 	if d.color_pages_max == 0 {d.color_pages_max = 2}
 	if d.raster_budget == 0 {d.raster_budget = 256}
 	if d.shape_cache_max == 0 {d.shape_cache_max = 16_384}
+	if d.shape_cache_mib == 0 {d.shape_cache_mib = 64}
 	if d.sdf_ref_px == 0 {d.sdf_ref_px = 48}
 	assert(d.mono_page_size > 2 && d.color_page_size > 2, "an atlas page holds at least one texel and its padding")
 	assert(d.mono_pages_max <= MAX_PAGES && d.color_pages_max <= MAX_PAGES, "an atlas holds at most MAX_PAGES pages")
@@ -299,7 +300,7 @@ system_init :: proc(s: ^System, fonts: ^Font_Set, desc := System_Desc{}, allocat
 		scratch = make([dynamic]u8, allocator),
 	}
 	err := Error.None if s.shaper.kb != nil else .Out_Of_Memory
-	if err == .None {err = shape_cache_init(&s.shapes, d.shape_cache_max, allocator)}
+	if err == .None {err = shape_cache_init(&s.shapes, d.shape_cache_max, uint(d.shape_cache_mib) << 20, allocator)}
 	if err == .None {err = glyph_cache_init(&s.glyphs, GLYPH_CACHE_CAPACITY, allocator)}
 	if err == .None {err = atlas_init(&s.mono, .Mono, d.mono_page_size, d.mono_pages_max, allocator)}
 	if err == .None {err = atlas_init(&s.color, .Color, d.color_page_size, d.color_pages_max, allocator)}
