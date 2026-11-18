@@ -64,9 +64,11 @@ Theme_Colors :: struct {
 	hint:                          Color,
 }
 
+// Zed's BoxShadow. GPUI's shaders take its blur_radius as the Gaussian's sigma
+// as it is, scaled by the window scale only, so `blur` is Zed's number.
 Shadow :: struct {
 	offset: Logical,
-	blur:   f32, // Gaussian sigma, logical px
+	blur:   f32, // Gaussian sigma, logical px: Zed's blur_radius
 	spread: f32,
 	color:  Color,
 }
