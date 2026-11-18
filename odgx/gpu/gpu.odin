@@ -279,8 +279,22 @@ check_upload :: proc(desc: Device_Desc, u: draw.Texture_Upload) {
 // A new buffer, for a new layer or on a new device, receives the layer's whole
 // [0, count), whatever its dirty range, so a recreated device converges without
 // help. A layer whose capacity exceeds MAX_INSTANCES is a programmer error.
+//
+// The store's dirty ranges belong to the device that owns its GPU copies: only
+// this procedure empties them, and only after every layer is up to date.
 retained_sync :: proc(d: ^Device, store: ^draw.Retained_Store) -> Status {
-	for &layer, slot in store.layers {
+	if status := sync_layers(d, store^); status != .Ok {return status}
+	for &layer in store.layers {
+		if layer.dirty_lo < layer.dirty_hi {draw.retained_mark_synced(&layer)}
+	}
+	return .Ok
+}
+
+// Brings the device's layer buffers up to date with `store`, which it only
+// reads, so a capture's device leaves the dirty ranges to the live one.
+@(private)
+sync_layers :: proc(d: ^Device, store: draw.Retained_Store) -> Status {
+	for layer, slot in store.layers {
 		state := &d.layers[slot]
 		if state.backend != nil && (!layer.alive || state.generation != layer.generation) {
 			_layer_destroy_impl(d, state)
@@ -302,7 +316,6 @@ retained_sync :: proc(d: ^Device, store: ^draw.Retained_Store) -> Status {
 		if lo < hi {
 			if _layer_write_impl(d, state, lo, layer.instances[lo:hi]) != .Ok {return .Device_Lost}
 		}
-		if layer.dirty_lo < layer.dirty_hi {draw.retained_mark_synced(&layer)}
 	}
 	return .Ok
 }
@@ -327,7 +340,8 @@ capture :: proc(d: ^Device, s: Surface, allocator := context.allocator) -> (imag
 // For tests and agents: renders a self-contained list (every atlas page in its
 // uploads, as uitest.last_draw provides) on a fresh offscreen device, by
 // default the software adapter, and returns the pixels. Save with
-// core:image/png's save procedure.
+// core:image/png's save procedure. Reads `store` without changing it: what the
+// capture drew still reaches the live device at its next retained_sync.
 capture_list :: proc(list: ^draw.List, store: ^draw.Retained_Store, adapter := Adapter.Software, allocator := context.allocator) -> (image.Image, Error) {
 	if list.size_px.x <= 0 || list.size_px.y <= 0 {return {}, .Surface_Failed}
 	d, device_err := device_create({adapter = adapter, max_instances = clamp(len(list.instances), 1, MAX_INSTANCES)})
@@ -336,7 +350,7 @@ capture_list :: proc(list: ^draw.List, store: ^draw.Retained_Store, adapter := A
 	s, surface_err := surface_create(d, Offscreen_Target{list.size_px}, list.size_px)
 	if surface_err != .None {return {}, surface_err}
 	if upload(d, list) != .Ok {return {}, .Device_Lost}
-	if store != nil && retained_sync(d, store) != .Ok {return {}, .Device_Lost}
+	if store != nil && sync_layers(d, store^) != .Ok {return {}, .Device_Lost}
 	if render(d, s, list) != .Ok {return {}, .Device_Lost}
 	return capture(d, s, allocator)
 }
