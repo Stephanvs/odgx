@@ -248,7 +248,8 @@ paint_label :: proc(cx: ^Context, f: ^Frame, b: ^Box, clip_px: draw.Rect, color:
 	for line in lines {widest = max(widest, line.width)}
 	truncate := !b.style.wrap && widest > inner.x + 0.01
 	clip := draw.push_clip(&f.draw, clip_px)
-	if (b.style.wrap && widest > inner.x + 0.01) || text_height > inner.y + 0.01 {
+	// A truncated line overflows too: its ellipsis can be wider than the box.
+	if widest > inner.x + 0.01 || text_height > inner.y + 0.01 {
 		clip = draw.push_clip(&f.draw, draw.rect_intersect(clip_px, snap(draw.rect_to_target(b.rect, scale))))
 	}
 
