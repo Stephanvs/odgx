@@ -1001,21 +1001,101 @@ Tab_Signal :: struct {
 }
 
 // A row of tabs (role Tab_List) at theme.metrics.tab_bar_height, scrolling
-// sideways when the tabs overflow.
+// sideways when the tabs overflow. A tab never shrinks below its title, so
+// tabs that do not fit overflow, and the wheel scrolls them. The offset is a
+// visual leftover in the bar's slot.
 @(deferred_in_out = _tab_bar_end)
 tab_bar :: proc(cx: ^Context, style := Style{}, loc := #caller_location) -> bool {
-	unimplemented()
+	th := cx.desc.theme
+	st := style
+	st.dir = .Row
+	st.clip = true
+	if st.w == {} {st.w = grow()}
+	if st.h == {} {st.h = px(th.metrics.tab_bar_height)}
+	if st.bg == {} {st.bg = th.colors.tab_bar_background}
+	if st.border == {} && st.border_w == 0 {st.border, st.border_w, st.sides = th.colors.border, 1, {.Bottom}}
+	b := open_box(cx, st, .Tab_List, {.Scroll_X}, nil, loc)
+	if b == nil {return false}
+	s := interact(cx, {.Scroll})
+	slot := b.slot
+	if slot == nil {return true}
+	room := max(slot.content.x - (s.rect.max.x - s.rect.min.x), 0)
+	delta := s.scroll.x if abs(s.scroll.x) > abs(s.scroll.y) else s.scroll.y
+	slot.scroll_x = clamp(slot.scroll_x + delta, 0, room)
+	b.scroll = {slot.scroll_x, 0}
+	if slot.scroll_x > 0 {b.scroll_room += {.Left}}
+	if slot.scroll_x < room {b.scroll_room += {.Right}}
+	return true
 }
 
 @(private)
 _tab_bar_end :: proc(cx: ^Context, _: Style, _: runtime.Source_Code_Location, opened: bool) {
-	unimplemented()
+	if opened {close_box(cx)}
 }
+
+@(private = "file")
+TAB_PAD :: 12
+
+@(private = "file")
+TAB_GAP :: 6
+
+@(private = "file")
+TAB_CLOSE :: 16
 
 // Zed's Tab: tab_active_background when active, tab_inactive_background
 // otherwise, a close button that shows on hover or when active.
+//
+// The close button is a child of the tab, so it keeps its identity as long as
+// the tab does: pass the same `id` for a tab from frame to frame (a document's
+// id, not its position). Its name is "Close" and the title. A hidden close
+// button takes no clicks.
 tab :: proc(cx: ^Context, title: string, active: bool, closable := true, id: Id_Source = nil, loc := #caller_location) -> Tab_Signal {
-	unimplemented()
+	th := cx.desc.theme
+	caption := strings.clone(title, cx.curr.allocator)
+	width: f32 = TAB_PAD * 2
+	if caption != "" {
+		if run := text.shape_cached(cx.desc.text_system, caption, .Ui); run != nil {width += text.measure(run, th.metrics.text_base).x}
+	}
+	if closable {width += TAB_GAP + TAB_CLOSE}
+	st := Style {
+		w        = fit(min = width),
+		h        = grow(),
+		pad      = pad_xy(TAB_PAD, 0),
+		gap      = TAB_GAP,
+		align    = .Center,
+		bg       = th.colors.tab_active_background if active else th.colors.tab_inactive_background,
+		border   = th.colors.border,
+		border_w = 1,
+		sides    = {.Right},
+	}
+	if !active {st.hover = {bg = th.colors.ghost_element_hover}}
+	b := open_box(cx, st, .Tab, {.Selected} if active else {}, id, loc)
+	if b == nil {return {}}
+	defer close_box(cx)
+	s := Tab_Signal {
+		signal = interact(cx, {.Hover, .Click}),
+	}
+	b.name = caption
+	if l := add_box(cx, {text_color = th.colors.text if active else th.colors.text_muted}, .Label, 0, loc); l != nil {l.label = caption}
+	if !closable {return s}
+
+	shown := active || s.hovered
+	look := Style {
+		w      = px(TAB_CLOSE),
+		h      = px(TAB_CLOSE),
+		radius = th.metrics.radius_sm,
+	}
+	if shown {
+		look.text_color = th.colors.icon_muted
+		look.hover = {bg = th.colors.ghost_element_hover, text_color = th.colors.icon}
+	}
+	close := open_box(cx, look, .Button, {}, "close", loc)
+	if close == nil {return s}
+	defer close_box(cx)
+	close.deco = Chrome_Glyph.Close
+	close.name = strings.concatenate({"Close ", caption}, cx.curr.allocator)
+	if shown {s.close_clicked = interact(cx, {.Hover, .Click}).clicked}
+	return s
 }
 
 // ---------------------------------------------------------------------------
