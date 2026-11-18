@@ -3,6 +3,7 @@ package ui
 import "base:intrinsics"
 import "base:runtime"
 import "core:strings"
+import "core:unicode"
 import "core:unicode/utf8"
 
 // Built-in widgets. Each is written against the same procedures an application
@@ -271,28 +272,218 @@ text_field :: proc(
 }
 
 text_field_string :: proc(f: ^Text_Field) -> string {
-	unimplemented()
+	return string(f.bytes[:f.len])
 }
 
-// Replaces the text; the caret goes to the end. Truncates on a UTF-8 boundary at capacity.
+// Replaces the text; the caret goes to the end. Truncates on a UTF-8 boundary
+// at capacity. Control characters are dropped, as in every insertion: the
+// field holds one line. The undo history starts again.
 text_field_set :: proc(f: ^Text_Field, s: string) {
-	unimplemented()
+	f^ = {}
+	f.len = copy_line(f.bytes[:], s)
+	f.caret, f.anchor = f.len, f.len
 }
 
 text_field_clear :: proc(f: ^Text_Field) {
-	unimplemented()
+	f^ = {}
 }
 
 // The editing core, pure and testable without a frame: insert at the caret,
 // replacing the selection. Returns whether the text changed.
+//
+// Control characters are dropped. What does not fit is cut at a UTF-8
+// boundary, so a full field refuses more.
 text_field_insert :: proc(f: ^Text_Field, s: string) -> bool {
-	unimplemented()
+	lo, hi := field_selection(f)
+	line: [TEXT_FIELD_CAPACITY]u8
+	n := copy_line(line[:TEXT_FIELD_CAPACITY - f.len + hi - lo], s)
+	if n == 0 {return false}
+	field_replace(f, lo, hi, line[:n])
+	return true
 }
 
 // Applies one editing action (moves, selections, deletions, undo, redo,
 // select all). Clipboard actions are not handled here: they need the host.
+//
+// Moves step over grapheme clusters, so "é" written as e and a combining
+// accent is one step. A word is a run of letters, digits, and underscores.
+// Returns whether the text changed.
 text_field_edit :: proc(f: ^Text_Field, a: Std) -> bool {
-	unimplemented()
+	s := text_field_string(f)
+	lo, hi := field_selection(f)
+	#partial switch a {
+	case .Move_Left:
+		move_caret(f, lo if lo != hi else prev_char(s, f.caret), false)
+	case .Move_Right:
+		move_caret(f, hi if lo != hi else next_char(s, f.caret), false)
+	case .Move_Word_Left:
+		move_caret(f, prev_word(s, f.caret), false)
+	case .Move_Word_Right:
+		move_caret(f, next_word(s, f.caret), false)
+	case .Move_Line_Start:
+		move_caret(f, 0, false)
+	case .Move_Line_End:
+		move_caret(f, f.len, false)
+	case .Select_Left:
+		move_caret(f, prev_char(s, f.caret), true)
+	case .Select_Right:
+		move_caret(f, next_char(s, f.caret), true)
+	case .Select_Word_Left:
+		move_caret(f, prev_word(s, f.caret), true)
+	case .Select_Word_Right:
+		move_caret(f, next_word(s, f.caret), true)
+	case .Select_Line_Start:
+		move_caret(f, 0, true)
+	case .Select_Line_End:
+		move_caret(f, f.len, true)
+	case .Select_All:
+		f.anchor, f.caret = 0, f.len
+	case .Delete_Back:
+		return field_replace(f, lo if lo != hi else prev_char(s, f.caret), hi, nil)
+	case .Delete_Forward:
+		return field_replace(f, lo, hi if lo != hi else next_char(s, f.caret), nil)
+	case .Delete_Word_Back:
+		return field_replace(f, lo if lo != hi else prev_word(s, f.caret), hi, nil)
+	case .Delete_Word_Forward:
+		return field_replace(f, lo, hi if lo != hi else next_word(s, f.caret), nil)
+	case .Undo:
+		if f.undo_at == 0 {return false}
+		f.undo_at -= 1
+		field_restore(f, &f.undo[f.undo_at])
+		return true
+	case .Redo:
+		if f.undo_at + 1 >= f.undo_len {return false}
+		f.undo_at += 1
+		field_restore(f, &f.undo[f.undo_at])
+		return true
+	}
+	return false
+}
+
+// The selection as [lo, hi).
+@(private)
+field_selection :: proc(f: ^Text_Field) -> (lo, hi: int) {
+	return min(f.caret, f.anchor), max(f.caret, f.anchor)
+}
+
+@(private = "file")
+move_caret :: proc(f: ^Text_Field, at: int, extend: bool) {
+	f.caret = at
+	if !extend {f.anchor = at}
+}
+
+// Replaces [lo, hi) with `with`, puts the caret after it, and records the
+// result in the undo history. False when nothing changes.
+//
+// The history is a timeline of states: undo[undo_at] is the text as it is now,
+// the entries before it are what Undo goes back to, and those after it are
+// what Redo goes forward to. An edit drops the entries after undo_at, and when
+// the timeline is full the oldest state goes.
+@(private = "file")
+field_replace :: proc(f: ^Text_Field, lo, hi: int, with: []u8) -> bool {
+	if lo == hi && len(with) == 0 {return false}
+	if f.undo_len == 0 {
+		f.undo[0] = field_snapshot(f)
+		f.undo_len = 1
+	}
+	copy(f.bytes[lo + len(with):], f.bytes[hi:f.len])
+	copy(f.bytes[lo:], with)
+	f.len += lo + len(with) - hi
+	f.caret, f.anchor = lo + len(with), lo + len(with)
+
+	f.undo_len = f.undo_at + 1
+	if f.undo_len == TEXT_FIELD_UNDO {
+		copy(f.undo[:], f.undo[1:])
+		f.undo_len -= 1
+	}
+	f.undo[f.undo_len] = field_snapshot(f)
+	f.undo_at = f.undo_len
+	f.undo_len += 1
+	return true
+}
+
+@(private = "file")
+field_snapshot :: proc(f: ^Text_Field) -> (s: Text_Snapshot) {
+	copy(s.bytes[:], f.bytes[:f.len])
+	s.len, s.caret, s.anchor = f.len, f.caret, f.anchor
+	return
+}
+
+@(private = "file")
+field_restore :: proc(f: ^Text_Field, s: ^Text_Snapshot) {
+	copy(f.bytes[:], s.bytes[:s.len])
+	f.len, f.caret, f.anchor = s.len, s.caret, s.anchor
+	f.compose_len, f.compose_caret = 0, 0
+}
+
+// Copies the characters of `src` that a single line holds into `dst`, as many
+// as fit whole. Control characters and invalid bytes are dropped.
+@(private = "file")
+copy_line :: proc(dst: []u8, src: string) -> int {
+	n := 0
+	for i := 0; i < len(src); {
+		c, width := utf8.decode_rune_in_string(src[i:])
+		chunk := src[i:i + width]
+		i += width
+		if c < 0x20 || c == 0x7f || (c == utf8.RUNE_ERROR && width == 1) {continue}
+		if n + width > len(dst) {break}
+		copy(dst[n:], chunk)
+		n += width
+	}
+	return n
+}
+
+// The grapheme boundary before `at`, or 0.
+@(private = "file")
+prev_char :: proc(s: string, at: int) -> int {
+	it := utf8.decode_grapheme_iterator_make(s[:at])
+	start := 0
+	for {
+		_, g := utf8.decode_grapheme_iterate(&it) or_break
+		start = g.byte_index
+	}
+	return start
+}
+
+// The grapheme boundary after `at`, or the end.
+@(private = "file")
+next_char :: proc(s: string, at: int) -> int {
+	it := utf8.decode_grapheme_iterator_make(s[at:])
+	text, _, ok := utf8.decode_grapheme_iterate(&it)
+	return at + len(text) if ok else len(s)
+}
+
+@(private)
+is_word_rune :: proc(c: rune) -> bool {
+	return c == '_' || unicode.is_letter(c) || unicode.is_digit(c)
+}
+
+// The start of the word before `at`, past any spaces and punctuation.
+@(private = "file")
+prev_word :: proc(s: string, at: int) -> int {
+	i := at
+	for in_word in ([2]bool{false, true}) {
+		for i > 0 {
+			c, width := utf8.decode_last_rune_in_string(s[:i])
+			if is_word_rune(c) != in_word {break}
+			i -= width
+		}
+	}
+	return i
+}
+
+// The end of the word after `at`, past any spaces and punctuation.
+@(private = "file")
+next_word :: proc(s: string, at: int) -> int {
+	i := at
+	for in_word in ([2]bool{false, true}) {
+		for i < len(s) {
+			c, width := utf8.decode_rune_in_string(s[i:])
+			if is_word_rune(c) != in_word {break}
+			i += width
+		}
+	}
+	return i
 }
 
 // ---------------------------------------------------------------------------
