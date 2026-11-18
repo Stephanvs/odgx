@@ -32,8 +32,9 @@ DEFAULT_WINDOW_SIZE :: ui.Logical{1280, 800}
 DEFAULT_MIN_SIZE :: ui.Logical{360, 240}
 
 // MsgWaitForMultipleObjects takes at most MAXIMUM_WAIT_OBJECTS - 1 handles
-// besides the message queue, and the wake event is one of them.
-MAX_WAITABLES :: 62
+// besides the message queue, and the wake event and the timeout's timer are two
+// of them.
+MAX_WAITABLES :: 61
 
 // Messages one pump dispatches at most. The rest wait for the next pump, which
 // then does not block.
@@ -50,6 +51,12 @@ Win32 :: struct {
 	instance:          win32.HINSTANCE,
 	// Auto-reset: a wake that comes while no pump waits ends the next wait.
 	wake_event:        win32.HANDLE,
+	// Ends pump's wait at its timeout. A wait's own timeout ends on a tick of the
+	// system timer, 15.6 ms apart unless something raised its resolution: a 50 ms
+	// timeout measured 55.8 to 62.2 ms, and this timer 50.1 to 50.5 ms. A
+	// high-resolution timer changes no system-wide setting. Nil where Windows has
+	// none (before Windows 10 1803), and the wait's own timeout serves.
+	timer:             win32.HANDLE,
 	// Owns what clipboard_write puts on the clipboard: a message-only window,
 	// so it works with no window open.
 	clipboard_owner:   win32.HWND,
@@ -118,6 +125,7 @@ _init_impl :: proc(p: ^Platform) -> Error {
 		free(b)
 		return .Init_Failed
 	}
+	b.timer = win32.CreateWaitableTimerExW(nil, nil, win32.CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, win32.TIMER_ALL_ACCESS)
 	class := win32.WNDCLASSEXW {
 		cbSize        = size_of(win32.WNDCLASSEXW),
 		lpfnWndProc   = window_proc,
@@ -127,6 +135,7 @@ _init_impl :: proc(p: ^Platform) -> Error {
 	}
 	if win32.RegisterClassExW(&class) == 0 {
 		win32.CloseHandle(b.wake_event)
+		if b.timer != nil {win32.CloseHandle(b.timer)}
 		free(b)
 		return .Init_Failed
 	}
@@ -141,6 +150,7 @@ _destroy_impl :: proc(p: ^Platform) {
 	if b.clipboard_owner != nil {win32.DestroyWindow(b.clipboard_owner)}
 	win32.UnregisterClassW(win32.L(WINDOW_CLASS), b.instance)
 	win32.CloseHandle(b.wake_event)
+	if b.timer != nil {win32.CloseHandle(b.timer)}
 	free(b)
 }
 
@@ -460,7 +470,7 @@ _surface_target_impl :: proc(state: ^Window_State) -> gpu.Target {
 }
 
 _pump_impl :: proc(p: ^Platform, timeout_ms: i64, waitables: []rawptr, out: ^[dynamic]Event_Out, event_allocator: runtime.Allocator) {
-	assert(len(waitables) <= MAX_WAITABLES, "platform.pump waits on at most 62 objects")
+	assert(len(waitables) <= MAX_WAITABLES, "platform.pump waits on at most 61 objects")
 	b := (^Win32)(p.backend)
 	b.out = out
 	b.event_allocator = event_allocator
@@ -476,9 +486,10 @@ _pump_impl :: proc(p: ^Platform, timeout_ms: i64, waitables: []rawptr, out: ^[dy
 		kinds = {}
 	}
 
-	handles: [MAX_WAITABLES + 1]win32.HANDLE
+	handles: [MAX_WAITABLES + 2]win32.HANDLE
 	handles[0] = b.wake_event
 	for waitable, i in waitables {handles[i + 1] = win32.HANDLE(waitable)}
+	count := len(waitables) + 1
 	msg: win32.MSG
 	// The wait only reports messages that arrived after the queue was last
 	// looked at, so a message already queued must skip it. The look itself
@@ -487,7 +498,14 @@ _pump_impl :: proc(p: ^Platform, timeout_ms: i64, waitables: []rawptr, out: ^[dy
 	queued := win32.PeekMessageW(&msg, nil, 0, 0, win32.PM_NOREMOVE)
 	if !queued && len(out) == start {
 		timeout := win32.INFINITE if timeout_ms < 0 else win32.DWORD(min(timeout_ms, i64(win32.INFINITE - 1)))
-		win32.MsgWaitForMultipleObjects(u32(len(waitables) + 1), &handles[0], false, timeout, win32.QS_ALLINPUT)
+		// Setting the timer also clears a signal left from a wait that ended sooner.
+		due := win32.LARGE_INTEGER(-i64(timeout) * 10_000) // relative, in 100 ns units
+		if timeout != win32.INFINITE && timeout > 0 && b.timer != nil && win32.SetWaitableTimerEx(b.timer, &due, 0, nil, nil, nil, 0) {
+			handles[count] = b.timer
+			count += 1
+			timeout = win32.INFINITE
+		}
+		win32.MsgWaitForMultipleObjects(u32(count), &handles[0], false, timeout, win32.QS_ALLINPUT)
 	}
 	for _ in 0 ..< MAX_MESSAGES_PER_PUMP {
 		if !win32.PeekMessageW(&msg, nil, 0, 0, win32.PM_REMOVE) {break}

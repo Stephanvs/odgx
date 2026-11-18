@@ -40,7 +40,9 @@ Schedule :: struct {
 }
 
 // The longest an animating window waits for its refresh. A window whose
-// display sends none still animates, at 20 frames a second.
+// display sends none still animates: each frame starts this long after the
+// last one ended, a little under 20 frames a second (50.3 ms apart, measured
+// for a small window on Windows).
 REFRESH_TIMEOUT_NS :: 50_000_000
 
 // The reasons the window is due at `now_ns`. Empty when it is not due.
