@@ -62,6 +62,7 @@ Slot :: struct {
 	active_t:       f32, // press fade, 0..1
 	focus_t:        f32, // focus border fade, 0..1
 	open_t:         f32, // overlay open animation, 0..1
+	fade_targets:   [3]f32, // where hot_t, active_t, and focus_t were going in the last frame
 	hover_since_ns: i64, // tooltip delay; 0 = not hovered, -1 = pressed while hovered
 	scroll_x:       f32, // a tab bar's sideways scroll, logical px
 	blink_epoch_ns: i64, // caret blink phase origin; reset by every edit

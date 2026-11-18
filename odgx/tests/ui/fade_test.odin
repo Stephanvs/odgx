@@ -32,8 +32,13 @@ a_hover_fades_in_over_real_time_and_stops_asking_for_frames_when_it_ends :: proc
 	testing.expect(t, !r.next.asap)
 	button, _ := uitest.find(&h, {role = .Button, name = "Fade"})
 
-	// One frame of 16.67 ms moves the look 1 - 2^(-16.67 / 60) = 17.5% of the way.
+	// The fade starts where it is in the frame the hover begins, and each
+	// frame of 16.67 ms after it moves the look 1 - 2^(-16.67 / 60) = 17.5% of
+	// the way.
 	uitest.pointer_move(&h, center(button))
+	r = uitest.run(&h, &s, fade_build)
+	testing.expect_value(t, fill_of(r), draw.Color{0x2e, 0x34, 0x3e, 0xff})
+	testing.expect(t, r.next.asap, "a fade that starts asks for the next frame")
 	r = uitest.run(&h, &s, fade_build)
 	testing.expect_value(t, fill_of(r), draw.Color{0x2f, 0x35, 0x3f, 0xff})
 	testing.expect(t, r.next.asap, "a running fade asks for the next frame")

@@ -7,7 +7,11 @@ import "trellis:text"
 // Animation and paint run once per frame, after the final build pass.
 
 // Steps every registered box's fades toward their targets with real elapsed
-// time (cx.dt), not 1/refresh rate:
+// time (cx.dt), not 1/refresh rate. A fade whose target changes in a frame
+// starts there with a step of zero, from where it is: the time since the last
+// frame can be an idle period from before the change. Only a fade that was
+// already running takes the elapsed time, however long, so a fade that a long
+// gap interrupts still finishes. With hover_fade_ms = 0 every look is instant.
 //
 //   hot target    = the box is in the post-layout hover stack, has Hover or
 //                   Click, and modality is Pointer
@@ -54,8 +58,17 @@ animate :: proc(cx: ^Context) -> bool {
 			1 if ix.focused == b.id && ix.focus_visible && paint_delta_set(b.style.focused) else 0,
 		}
 		for t, k in ([3]^f32{&slot.hot_t, &slot.active_t, &slot.focus_t}) {
-			t^ = targets[i][k] if slot.born_frame == cx.frame else t^ + (targets[i][k] - t^) * step
+			switch {
+			case slot.born_frame == cx.frame:
+				t^ = targets[i][k]
+			case tau > 0 && targets[i][k] != slot.fade_targets[k]:
+			// The time since the last frame may be an idle period from before
+			// this target existed: the fade starts here, where it is.
+			case:
+				t^ += (targets[i][k] - t^) * step
+			}
 		}
+		slot.fade_targets = targets[i]
 	}
 	for &b, i in f.boxes {
 		owner := Box_Index(i) if b.fade_from == 0 else b.fade_from
