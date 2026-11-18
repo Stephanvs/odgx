@@ -95,3 +95,20 @@ the_published_cursor_shows_over_the_client_area :: proc(t: ^testing.T) {
 	win32.SendMessageW(f.hwnd, win32.WM_SETCURSOR, win32.WPARAM(uintptr(f.hwnd)), over_client)
 	testing.expect_value(t, win32.GetCursor(), win32.LoadCursorW(nil, win32.LPCWSTR(win32._IDC_SIZEWE)))
 }
+
+@(test)
+a_composition_starts_at_the_published_caret :: proc(t: ^testing.T) {
+	f: Fixture
+	if !fixture_open(&f, t) {return}
+	defer fixture_close(&f)
+	out := ui.Window_Out{ime = {active = true, caret = {{40, 8}, {41, 24}}}}
+	platform.window_publish(&f.p, f.w, &out)
+
+	himc := ImmGetContext(f.hwnd)
+	elsewhere := COMPOSITIONFORM{dwStyle = 0x0002, ptCurrentPos = {1, 1}}
+	ImmSetCompositionWindow(himc, &elsewhere)
+	ImmReleaseContext(f.hwnd, himc)
+	post(&f, win32.WM_IME_STARTCOMPOSITION)
+	pump_events(&f)
+	testing.expect_value(t, ime_placement(f.hwnd), Ime_Placement{{50, 10}, {50, 10, 52, 30}})
+}

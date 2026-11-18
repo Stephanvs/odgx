@@ -11,6 +11,10 @@ import "trellis:ui"
 // a surrogate pair, fit with room to spare.
 MAX_TYPED_UNITS :: 8
 
+// The longest composition read from an input method, in UTF-16 units. A
+// longer one is cut at this length.
+MAX_COMPOSITION_UNITS :: 512
+
 // How far one line of a wheel notch scrolls, in logical pixels.
 WHEEL_LINE :: 20
 WHEEL_PAGESCROLL :: max(u32)
@@ -178,6 +182,38 @@ typed_text :: proc(b: ^Win32, hwnd: win32.HWND) -> string {
 		}
 	}
 	return typed_string(units[:n], b)
+}
+
+// One string of the input method's composition (GCS_COMPSTR, GCS_RESULTSTR)
+// as UTF-8, and the byte offset of its caret.
+composition_string :: proc(b: ^Win32, himc: HIMC, index: u32) -> (text: string, caret: int) {
+	units: [MAX_COMPOSITION_UNITS]u16
+	bytes := ImmGetCompositionStringW(himc, index, &units[0], size_of(units))
+	if bytes <= 0 {return "", 0}
+	n := int(bytes) / 2
+	text, _ = win32.utf16_to_utf8(units[:n], text_allocator(b))
+	caret = len(text)
+	if index == GCS_COMPSTR {
+		// GCS_CURSORPOS is not a string: the call returns the caret in UTF-16 units.
+		at := int(ImmGetCompositionStringW(himc, GCS_CURSORPOS, nil, 0))
+		if at >= 0 && at < n {caret = utf8_offset(units[:n], at)}
+	}
+	return text, caret
+}
+
+// The UTF-8 length of the first `index` UTF-16 units.
+utf8_offset :: proc(units: []u16, index: int) -> int {
+	offset := 0
+	for i := 0; i < index; i += 1 {
+		c := rune(units[i])
+		if c >= 0xD800 && c < 0xDC00 && i + 1 < len(units) {
+			offset += 4
+			i += 1
+		} else {
+			offset += utf8.rune_size(c)
+		}
+	}
+	return offset
 }
 
 Button_Change :: struct {
@@ -408,6 +444,56 @@ input_message :: proc(p: ^Platform, w: Window, hwnd: win32.HWND, msg: win32.UINT
 			mods    = pointer_mods(wparam),
 		}
 		emit_input(b, w, event)
+		return 0, true
+
+	// The UI draws the composition inside the text field, so the input
+	// method shows only its candidate list.
+	case win32.WM_IME_SETCONTEXT:
+		return win32.DefWindowProcW(hwnd, msg, wparam, lparam & ~win32.LPARAM(ISC_SHOWUICOMPOSITIONWINDOW)), true
+
+	case win32.WM_IME_STARTCOMPOSITION:
+		// Some input methods forget where they were placed between compositions.
+		published := p.windows[w - 1].published.ime
+		if published.active {place_ime_windows(hwnd, published.caret, scale)}
+		return 0, true
+
+	case win32.WM_IME_COMPOSITION:
+		himc := ImmGetContext(hwnd)
+		if himc == nil {return 0, false}
+		defer ImmReleaseContext(hwnd, himc)
+		flags := u32(lparam)
+		// A Japanese input method reports a composition emptied this way.
+		if flags == 0 {
+			emit_input(b, w, ui.Ime_Event{kind = .Compose})
+			return 0, true
+		}
+		if flags & GCS_RESULTSTR != 0 {
+			text, _ := composition_string(b, himc, GCS_RESULTSTR)
+			if text != "" {
+				emit_input(b, w, ui.Ime_Event{kind = .Commit, text = text})
+			} else if win.composing {
+				emit_input(b, w, ui.Ime_Event{kind = .Cancel})
+			}
+			win.composing = false
+		}
+		if flags & GCS_COMPSTR != 0 {
+			text, caret := composition_string(b, himc, GCS_COMPSTR)
+			emit_input(b, w, ui.Ime_Event{kind = .Compose, text = text, caret = caret})
+			win.composing = text != ""
+		}
+		// Handled here, DefWindowProc does not turn the result into WM_IME_CHAR
+		// and then WM_CHAR, which would type it twice.
+		return 0, flags & (GCS_RESULTSTR | GCS_COMPSTR) != 0
+
+	case win32.WM_IME_ENDCOMPOSITION:
+		if win.composing {
+			emit_input(b, w, ui.Ime_Event{kind = .Cancel})
+			win.composing = false
+		}
+		return 0, false
+
+	case win32.WM_IME_CHAR:
+		// The composition arrived as Ime_Event already.
 		return 0, true
 
 	case win32.WM_MOUSELEAVE, win32.WM_NCMOUSELEAVE:

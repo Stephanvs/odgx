@@ -63,6 +63,7 @@ Win32_Window :: struct {
 	caption_press:  ui.Hit_Zone, // the caption button a left press began on; Client while there is none
 	high_surrogate: u16, // the first half of a character that arrives in two WM_CHAR messages
 	in_size_move:   bool, // between WM_ENTERSIZEMOVE and WM_EXITSIZEMOVE
+	composing:      bool, // an input method shows a composition that is neither committed nor cancelled
 }
 
 Tracking :: enum u8 {
