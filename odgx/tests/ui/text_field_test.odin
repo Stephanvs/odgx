@@ -133,6 +133,40 @@ a_click_places_the_caret_a_drag_selects_and_a_double_click_selects_a_word :: pro
 }
 
 @(test)
+the_field_scrolls_to_keep_the_caret_in_view_and_shows_its_placeholder_when_empty :: proc(t: ^testing.T) {
+	h: uitest.Harness
+	uitest.init(&h, {size = {300, 100}})
+	defer uitest.destroy(&h)
+	s: Field_App
+	uitest.run(&h, &s, field_build)
+	field, _ := uitest.find(&h, {role = .Text_Field})
+	testing.expect_value(t, field.name, "Search")
+	testing.expect_value(t, field.text, "Search")
+
+	// 40 characters are 240 px; the field shows 188 px of text and keeps 2 for
+	// the caret, so it scrolls by 54.
+	uitest.key(&h, "tab")
+	uitest.type_text(&h, strings.repeat("m", 40, context.temp_allocator))
+	r := uitest.run(&h, &s, field_build)
+	testing.expectf(t, abs(s.field.scroll_x - 54) < 0.01, "scroll_x %v", s.field.scroll_x)
+	testing.expect_value(t, r.out.ime.caret.min.x, 202)
+	label, _ := uitest.find(&h, {role = .Label, within = .Text_Field})
+	testing.expectf(t, abs(label.rect.min.x - -38) < 0.01, "the text starts at %v", label.rect.min.x)
+
+	uitest.key(&h, "home")
+	r = uitest.run(&h, &s, field_build)
+	testing.expect_value(t, s.field.scroll_x, 0)
+	testing.expect_value(t, r.out.ime.caret.min.x, 16)
+
+	uitest.key(&h, "ctrl-a")
+	uitest.key(&h, "backspace")
+	uitest.run(&h, &s, field_build)
+	field, _ = uitest.find(&h, {role = .Text_Field})
+	testing.expect_value(t, field.text, "Search")
+	testing.expect_value(t, s.field.scroll_x, 0)
+}
+
+@(test)
 cut_copy_and_paste_go_through_the_clipboard :: proc(t: ^testing.T) {
 	h: uitest.Harness
 	uitest.init(&h, {size = {300, 100}})
