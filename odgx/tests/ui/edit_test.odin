@@ -56,6 +56,11 @@ each_edit_operation_leaves_the_text_caret_and_selection_it_should :: proc(t: ^te
 		{"|foo, bar", .Move_Word_Right, "foo|, bar", false},
 		{"foo|, bar", .Move_Word_Right, "foo, bar|", false},
 		{"Grüße |Welt", .Move_Word_Left, "|Grüße Welt", false},
+		// e and a combining acute accent: the accent belongs to the word.
+		{"|éx", .Move_Word_Right, "éx|", false},
+		{"éx|", .Move_Word_Left, "|éx", false},
+		{"|éx y", .Delete_Word_Forward, "| y", true},
+		{"a éx|", .Delete_Word_Back, "a |", true},
 		{"ab|c", .Move_Line_Start, "|abc", false},
 		{"a|bc", .Move_Line_End, "abc|", false},
 		{"ab|c", .Select_Left, "a|b^c", false},
