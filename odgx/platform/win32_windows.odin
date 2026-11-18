@@ -2,6 +2,7 @@
 package platform
 
 import "base:runtime"
+import "core:strings"
 import win32 "core:sys/windows"
 import "trellis:draw"
 import "trellis:gpu"
@@ -10,20 +11,49 @@ import "trellis:ui"
 WINDOW_CLASS :: "TrellisWindow"
 WINDOW_STYLE :: win32.WS_OVERLAPPEDWINDOW
 DEFAULT_WINDOW_SIZE :: ui.Logical{1280, 800}
+DEFAULT_MIN_SIZE :: ui.Logical{360, 240}
 
 // MsgWaitForMultipleObjects takes at most MAXIMUM_WAIT_OBJECTS - 1 handles besides the message queue.
 MAX_WAITABLES :: 63
 
+// Input events from messages handled outside pump, kept for the next pump. In
+// practice only a lost capture's releases and a pointer leave arrive there.
+MAX_PENDING_INPUT :: 64
+
 Win32 :: struct {
-	instance: win32.HINSTANCE,
+	instance:          win32.HINSTANCE,
 	// The window being created, so WM_NCCREATE can record its HWND.
-	creating: int,
+	creating:          int,
+	windows:           [MAX_WINDOWS]Win32_Window,
 	// Set only while pump dispatches messages.
-	out:      ^[dynamic]Event_Out,
+	out:               ^[dynamic]Event_Out,
+	event_allocator:   runtime.Allocator,
 	// Events from messages the OS sends outside pump, per window, for the next
 	// pump. A set, so a repeat merges into the first and none is ever dropped.
-	pending:  [MAX_WINDOWS]bit_set[ui.Window_Event_Kind],
-	ctx:      runtime.Context,
+	pending:           [MAX_WINDOWS]bit_set[ui.Window_Event_Kind],
+	// In arrival order. Their text lives in `allocator` until pump moves it.
+	pending_input:     [MAX_PENDING_INPUT]Event_Out,
+	pending_input_len: int,
+	wheel_lines:       u32, // per vertical notch; WHEEL_PAGESCROLL scrolls a page
+	wheel_chars:       u32, // per horizontal notch
+	allocator:         runtime.Allocator,
+	ctx:               runtime.Context,
+}
+
+// What the OS side keeps per window, beside its Window_State.
+Win32_Window :: struct {
+	chrome:         ui.Chrome,
+	min_size:       ui.Logical, // of the client area
+	pointer:      ui.Logical, // where the pointer was last seen, for a leave or a lost capture
+	pointer_inside: bool,
+	tracking:       bit_set[Tracking], // the area TrackMouseEvent watches for a leave
+	held:           bit_set[ui.Mouse_Button], // pressed inside the window; the window holds the capture while any is
+	high_surrogate: u16, // the first half of a character that arrives in two WM_CHAR messages
+}
+
+Tracking :: enum u8 {
+	Client,
+	Non_Client,
 }
 
 _init_impl :: proc(p: ^Platform) -> Error {
@@ -32,7 +62,9 @@ _init_impl :: proc(p: ^Platform) -> Error {
 	b := new(Win32)
 	if b == nil {return .Init_Failed}
 	b.instance = win32.HINSTANCE(win32.GetModuleHandleW(nil))
+	b.allocator = context.allocator
 	b.ctx = context
+	read_wheel_settings(b)
 	class := win32.WNDCLASSEXW {
 		cbSize        = size_of(win32.WNDCLASSEXW),
 		lpfnWndProc   = window_proc,
@@ -50,6 +82,7 @@ _init_impl :: proc(p: ^Platform) -> Error {
 
 _destroy_impl :: proc(p: ^Platform) {
 	b := (^Win32)(p.backend)
+	discard_pending_input(b)
 	win32.UnregisterClassW(win32.L(WINDOW_CLASS), b.instance)
 	free(b)
 }
@@ -58,6 +91,10 @@ _window_open_impl :: proc(p: ^Platform, index: int, desc: ui.Window_Desc) -> Err
 	b := (^Win32)(p.backend)
 	title := win32.utf8_to_wstring(desc.title, context.temp_allocator)
 	b.creating = index
+	b.windows[index] = {
+		chrome   = desc.chrome,
+		min_size = desc.min_size if desc.min_size != {} else DEFAULT_MIN_SIZE,
+	}
 	hwnd := win32.CreateWindowExW(
 		0,
 		win32.L(WINDOW_CLASS),
@@ -93,8 +130,20 @@ _window_show_impl :: proc(p: ^Platform, state: ^Window_State, activate: bool) {
 }
 
 _window_close_impl :: proc(p: ^Platform, closed: Window) {
+	b := (^Win32)(p.backend)
 	win32.DestroyWindow(win32.HWND(p.windows[closed - 1].native))
-	(^Win32)(p.backend).pending[closed - 1] = {}
+	b.pending[closed - 1] = {}
+	kept := 0
+	for event in b.pending_input[:b.pending_input_len] {
+		if event.window == closed {
+			free_event_text(event.event, b.allocator)
+		} else {
+			b.pending_input[kept] = event
+			kept += 1
+		}
+	}
+	b.pending_input_len = kept
+	b.windows[closed - 1] = {}
 }
 
 _surface_target_impl :: proc(state: ^Window_State) -> gpu.Target {
@@ -105,9 +154,14 @@ _pump_impl :: proc(p: ^Platform, timeout_ms: i64, waitables: []rawptr, out: ^[dy
 	assert(len(waitables) <= MAX_WAITABLES, "platform.pump waits on at most 63 objects")
 	b := (^Win32)(p.backend)
 	b.out = out
+	b.event_allocator = event_allocator
 	b.ctx = context
 	defer b.out = nil
-	had_pending := false
+	had_pending := b.pending_input_len > 0
+	for event in b.pending_input[:b.pending_input_len] {
+		append(out, Event_Out{window = event.window, event = event_with_text_in(event.event, event_allocator, b.allocator)})
+	}
+	b.pending_input_len = 0
 	for &kinds, i in b.pending {
 		for kind in kinds {append(out, Event_Out{window = Window(i + 1), event = ui.Window_Event{kind = kind}})}
 		had_pending ||= kinds != {}
@@ -150,6 +204,65 @@ emit :: proc(b: ^Win32, w: Window, kind: ui.Window_Event_Kind) {
 	}
 }
 
+// Where an input event's text is allocated: the pump's event allocator, or
+// the platform's own while no pump runs.
+text_allocator :: proc(b: ^Win32) -> runtime.Allocator {
+	return b.event_allocator if b.out != nil else b.allocator
+}
+
+emit_input :: proc(b: ^Win32, w: Window, event: ui.Event) {
+	if b.out != nil {
+		append(b.out, Event_Out{window = w, event = event})
+		return
+	}
+	if b.pending_input_len == MAX_PENDING_INPUT {
+		// The policy on ui.Limits: a debug build stops here, a release build drops the event.
+		when ODIN_DEBUG {panic("platform: more than MAX_PENDING_INPUT input events arrived between two pumps")}
+		free_event_text(event, b.allocator)
+		return
+	}
+	b.pending_input[b.pending_input_len] = {window = w, event = event}
+	b.pending_input_len += 1
+}
+
+event_text :: proc(event: ^ui.Event) -> ^string {
+	#partial switch &e in event {
+	case ui.Key_Event:
+		return &e.text
+	case ui.Text_Event:
+		return &e.text
+	case ui.Ime_Event:
+		return &e.text
+	}
+	return nil
+}
+
+event_with_text_in :: proc(event: ui.Event, to, from: runtime.Allocator) -> ui.Event {
+	moved := event
+	if text := event_text(&moved); text != nil && text^ != "" {
+		old := text^
+		text^ = strings.clone(old, to)
+		delete(old, from)
+	}
+	return moved
+}
+
+free_event_text :: proc(event: ui.Event, allocator: runtime.Allocator) {
+	event := event
+	if text := event_text(&event); text != nil && text^ != "" {delete(text^, allocator)}
+}
+
+discard_pending_input :: proc(b: ^Win32) {
+	for event in b.pending_input[:b.pending_input_len] {free_event_text(event.event, b.allocator)}
+	b.pending_input_len = 0
+}
+
+read_wheel_settings :: proc(b: ^Win32) {
+	b.wheel_lines, b.wheel_chars = 3, 3
+	win32.SystemParametersInfoW(win32.SPI_GETWHEELSCROLLLINES, 0, &b.wheel_lines, 0)
+	win32.SystemParametersInfoW(win32.SPI_GETWHEELSCROLLCHARS, 0, &b.wheel_chars, 0)
+}
+
 window_proc :: proc "system" (hwnd: win32.HWND, msg: win32.UINT, wparam: win32.WPARAM, lparam: win32.LPARAM) -> win32.LRESULT {
 	if msg == win32.WM_NCCREATE {
 		create := (^win32.CREATESTRUCTW)(rawptr(uintptr(lparam)))
@@ -169,8 +282,21 @@ window_proc :: proc "system" (hwnd: win32.HWND, msg: win32.UINT, wparam: win32.W
 	}
 	if w == 0 {return win32.DefWindowProcW(hwnd, msg, wparam, lparam)}
 	state := &p.windows[w - 1]
+	if result, handled := input_message(p, w, hwnd, msg, wparam, lparam); handled {return result}
 
 	switch msg {
+	case win32.WM_SETTINGCHANGE:
+		read_wheel_settings(b)
+	case win32.WM_GETMINMAXINFO:
+		// The frame around the client area, as it is now: it differs per chrome and per scale.
+		window, client: win32.RECT
+		win32.GetWindowRect(hwnd, &window)
+		win32.GetClientRect(hwnd, &client)
+		frame := [2]i32{(window.right - window.left) - client.right, (window.bottom - window.top) - client.bottom}
+		min_size := draw.to_target(b.windows[w - 1].min_size, state.info.scale)
+		limits := (^win32.MINMAXINFO)(rawptr(uintptr(lparam)))
+		limits.ptMinTrackSize = {i32(min_size.x + 0.5) + frame.x, i32(min_size.y + 0.5) + frame.y}
+		return 0
 	case win32.WM_CLOSE:
 		// Closing is the host's decision: it calls window_close.
 		emit(b, w, .Close_Requested)
