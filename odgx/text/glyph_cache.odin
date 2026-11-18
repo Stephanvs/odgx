@@ -57,11 +57,11 @@ glyph_cache_probe :: proc(s: ^System, key: Glyph_Key) -> Probe {
 }
 
 // An entry is live while its page has not been reset since it was written.
-// Empty glyphs have no page and stay live.
+// Every entry lives on a page: an empty glyph is never stored, so empty glyphs
+// at any number of sizes cannot fill the table.
 @(private = "file")
 glyph_cache_live :: proc(s: ^System, i: int) -> bool {
 	slot := s.glyphs.slots[i]
-	if slot.size == {} {return true}
 	atlas := &s.color if slot.atlas == .Color else &s.mono
 	return s.glyphs.gens[i] == atlas.pages[slot.page].generation
 }
@@ -112,19 +112,18 @@ glyph :: proc(s: ^System, key: Glyph_Key) -> (Atlas_Slot, Glyph_Status) {
 	probe := glyph_cache_probe(s, key)
 	if probe.hit >= 0 {
 		slot := s.glyphs.slots[probe.hit]
-		if slot.size == {} {return slot, .Empty}
 		atlas.pages[slot.page].last_used = s.frame
 		return slot, .Ready
 	}
+	// Answered before the budget and never cached: an empty glyph costs no
+	// rasterization, and asking again is as cheap as a lookup.
+	if raster_empty(&s.raster, s.fonts, key) {return {}, .Empty}
 	if s.raster_spent >= s.desc.raster_budget {return {}, .Deferred}
 	if probe.free < 0 {return {}, atlas_full(atlas, s.frame)}
 
 	s.raster_spent += 1
 	bitmap := rasterize(&s.raster, s.fonts, key, s.desc.sdf_ref_px, atlas.page_size - 2)
-	if bitmap.size.x <= 0 || bitmap.size.y <= 0 {
-		glyph_cache_put(&s.glyphs, probe.free, key, {atlas = atlas.kind}, 0)
-		return {}, .Empty
-	}
+	if bitmap.size.x <= 0 || bitmap.size.y <= 0 {return {}, .Empty}
 	if bitmap.pixels == nil {return {}, .Failed}
 	page, origin, ok := atlas_alloc(atlas, bitmap.size + 2, s.frame)
 	if !ok {return {}, atlas_full(atlas, s.frame)}

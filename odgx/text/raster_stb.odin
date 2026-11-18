@@ -21,6 +21,18 @@ rasterize :: proc(r: ^Rasterizer, fonts: ^Font_Set, key: Glyph_Key, sdf_ref_px: 
 	return {}
 }
 
+// True when the glyph has no outline at all, at any size: a space. Glyphs whose
+// outline covers no pixel at a small size are found by rasterize instead.
+@(private)
+raster_empty :: proc(r: ^Rasterizer, fonts: ^Font_Set, key: Glyph_Key) -> bool {
+	switch &raster in r {
+	case Stb_Rasterizer:
+		info := stb_font_info(&raster, fonts, key.face)
+		return info != nil && bool(stbtt.IsGlyphEmpty(info, c.int(key.id)))
+	}
+	return false
+}
+
 @(private)
 stb_destroy :: proc(r: ^Stb_Rasterizer) {
 	for info in r.infos {

@@ -202,7 +202,7 @@ the_raster_budget_defers_glyphs_to_the_next_frame :: proc(t: ^testing.T) {
 }
 
 @(test)
-a_space_is_empty_and_stays_cached :: proc(t: ^testing.T) {
+a_space_is_empty_and_spends_no_raster_budget :: proc(t: ^testing.T) {
 	fs: text.Font_Set
 	load_embedded(t, &fs)
 	defer text.font_set_destroy(&fs)
@@ -214,10 +214,13 @@ a_space_is_empty_and_stays_cached :: proc(t: ^testing.T) {
 	slot, status := glyph_at_14(&s, " ")
 	testing.expect_value(t, status, text.Glyph_Status.Empty)
 	testing.expect_value(t, slot.size, [2]f32{0, 0})
-	// The budget went on the space; the second ask is a cache hit.
+	// A space has no outline, so it is answered without rasterizing: the one
+	// rasterization of the budget goes to "a", and "b" waits for a frame.
 	_, status = glyph_at_14(&s, " ")
 	testing.expect_value(t, status, text.Glyph_Status.Empty)
 	_, status = glyph_at_14(&s, "a")
+	testing.expect_value(t, status, text.Glyph_Status.Ready)
+	_, status = glyph_at_14(&s, "b")
 	testing.expect_value(t, status, text.Glyph_Status.Deferred)
 }
 
