@@ -96,6 +96,22 @@ the_published_cursor_shows_over_the_client_area :: proc(t: ^testing.T) {
 	testing.expect_value(t, win32.GetCursor(), win32.LoadCursorW(nil, win32.LPCWSTR(win32._IDC_SIZEWE)))
 }
 
+// An input method that moves the caret inside an unchanged composition reports
+// GCS_CURSORPOS alone. This window's context holds no composition, so the
+// update reads as an empty one.
+@(test)
+a_caret_move_inside_the_composition_arrives_as_a_compose :: proc(t: ^testing.T) {
+	f: Fixture
+	if !fixture_open(&f, t) {return}
+	defer fixture_close(&f)
+	out := ui.Window_Out{ime = {active = true, caret = {{40, 8}, {41, 24}}}}
+	platform.window_publish(&f.p, f.w, &out)
+
+	GCS_CURSORPOS :: 0x0080
+	post(&f, win32.WM_IME_COMPOSITION, 0, GCS_CURSORPOS)
+	expect_events(t, pump_events(&f), {ui.Ime_Event{kind = .Compose}})
+}
+
 @(test)
 a_composition_starts_at_the_published_caret :: proc(t: ^testing.T) {
 	f: Fixture
