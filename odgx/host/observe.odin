@@ -255,7 +255,7 @@ capture_window :: proc(h: ^Host, slot: ^Window_Slot, path: string) {
 @(private)
 observe_frame :: proc(h: ^Host, slot: ^Window_Slot, reasons: Frame_Reasons, r: ui.Frame_Result, start_ns, built_ns, done_ns: i64, presented: bool) {
 	o := &h.observe
-	index := slot.cell.index + 1
+	index := slot_index(h, slot) + 1
 	for finding in r.findings {
 		loc: runtime.Source_Code_Location
 		switch f in finding {

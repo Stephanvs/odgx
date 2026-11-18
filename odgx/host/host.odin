@@ -62,6 +62,7 @@ Host :: struct {
 	adapter:        gpu.Adapter, // what a recovery recreates the device on
 	limits:         ui.Limits,
 	windows:        [MAX_WINDOWS]Window_Slot,
+	wake_cells:     [MAX_WINDOWS]Wake_Cell, // written by init only: wakers read them from any thread
 	rung:           u64, // atomic: bit i set by a waker for window slot i
 	inbox:          [dynamic]platform.Event_Out,
 	event_arena:    virtual.Arena, // event strings; reset when every queued event is consumed
@@ -76,10 +77,12 @@ Host :: struct {
 
 Window :: distinct u32 // (generation << 8) | slot index; 0 = invalid
 
-// Wakers point here. The address is stable for the host's lifetime. A ring
-// for a window that has closed finds its slot dead and is dropped; one that
-// reaches a newer window in the same slot costs that window one frame, which
-// presents nothing because nothing changed.
+// Wakers point here. A cell names a slot, not a window, and it lives as long
+// as the host, so a waker stays safe to ring after its window closed. A ring
+// for a window that has closed is dropped: its slot is dead, and opening a
+// newer window in the slot clears what was rung before. A ring made after the
+// slot holds a newer window cannot be told apart from that window's own, and
+// costs it one frame, which presents nothing unless the window changed.
 Wake_Cell :: struct {
 	host:  ^Host,
 	index: u32,
@@ -99,7 +102,6 @@ Window_Slot :: struct {
 	last_ns:    i64, // when the window's last frame started
 	pending:    Frame_Reasons, // First, Window, Wake: why the window wants a frame besides its events and its last Next_Frame
 	shown:      bool, // shown after its first presented frame, unless TRELLIS_HIDDEN is set
-	cell:       Wake_Cell,
 }
 
 Desc :: struct {
@@ -130,6 +132,7 @@ init :: proc(h: ^Host, desc: Desc) -> (err: Error) {
 		limits      = desc.limits,
 		capture_dir = desc.capture_dir,
 	}
+	for &cell, i in h.wake_cells {cell = {host = h, index = u32(i)}}
 	if e := observe_init(h); e != .None {
 		observe_destroy(h)
 		h^ = {}
@@ -224,8 +227,8 @@ open_window_raw :: proc(h: ^Host, desc: ui.Window_Desc, user: rawptr, build: ui.
 		build      = build,
 		user       = user,
 		pending    = {.First},
-		cell       = {host = h, index = u32(index)},
 	}
+	intrinsics.atomic_and(&h.rung, ~(u64(1) << uint(index)))
 
 	slot.os = platform.window_open(&h.platform_layer, desc) or_return
 	info := platform.window_info(&h.platform_layer, slot.os)
@@ -324,8 +327,7 @@ schedule_of :: proc(h: ^Host, slot: ^Window_Slot) -> Schedule {
 
 // A doorbell for `w` that any thread may ring.
 waker :: proc(h: ^Host, w: Window) -> ui.Waker {
-	slot := window_slot(h, w)
-	return {data = &slot.cell, ring = ring}
+	return {data = &h.wake_cells[slot_index(h, window_slot(h, w))], ring = ring}
 }
 
 @(private)
@@ -340,6 +342,11 @@ window_slot :: proc(h: ^Host, w: Window) -> ^Window_Slot {
 	index := int(w & 0xFF)
 	ensure(w != 0 && index < MAX_WINDOWS && h.windows[index].alive && h.windows[index].generation == u32(w) >> 8, "stale or invalid host.Window")
 	return &h.windows[index]
+}
+
+@(private)
+slot_index :: proc(h: ^Host, slot: ^Window_Slot) -> int {
+	return mem.ptr_sub(slot, &h.windows[0])
 }
 
 @(private)
@@ -388,7 +395,7 @@ deliver_inbox :: proc(h: ^Host) {
 		if slot == nil {continue}
 		if key, is_key := item.event.(ui.Key_Event); is_key && key.key == .F12 && h.capture_dir != "" {
 			if key.down && !key.repeat {
-				capture_window(h, slot, fmt.tprintf("%s/%d-%05d.png", h.capture_dir, slot.cell.index + 1, slot.cx.frame))
+				capture_window(h, slot, fmt.tprintf("%s/%d-%05d.png", h.capture_dir, slot_index(h, slot) + 1, slot.cx.frame))
 			}
 			continue
 		}
@@ -534,7 +541,7 @@ apply_actions :: proc(h: ^Host, slot: ^Window_Slot, actions: []ui.Window_Action)
 			platform.window_act(&h.platform_layer, slot.os, action)
 		case ui.Open_Window:
 			if _, err := open_window_raw(h, a.desc, a.user, a.build); err != nil {
-				fmt.eprintfln("trellis: window %d: cannot open window %q: %v", slot.cell.index + 1, a.desc.title, err)
+				fmt.eprintfln("trellis: window %d: cannot open window %q: %v", slot_index(h, slot) + 1, a.desc.title, err)
 			}
 		}
 	}
