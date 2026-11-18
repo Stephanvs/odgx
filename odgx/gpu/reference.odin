@@ -2,6 +2,7 @@ package gpu
 
 import "core:image"
 import "core:math"
+import "core:math/linalg"
 import "core:mem"
 import "trellis:draw"
 
@@ -103,10 +104,10 @@ draw_instance :: proc(target: Target_Pixels, list: ^draw.List, atlases: ^Referen
 @(private = "file")
 Varyings :: struct {
 	quad:   [4]f32, // the pixels the rasterizer covers: x0, y0, x1, y1
-	bounds: [4]f32, // x0, y0, x1, y1
+	bounds: [4]f32, // x0, y0, x1, y1. Line: the ends.
 	radii:  [4]f32, // top left, top right, bottom right, bottom left
 	border: [4]f32, // top, right, bottom, left widths
-	param:  f32, // Rect: edge softness. Shadow: sigma.
+	param:  f32, // Rect: edge softness. Shadow: sigma. Line: half width.
 	uv:     [4]f32, // u0, v0, u1, v1 at the corners of bounds
 	color:  [4]f32, // premultiplied fill or tint
 	color2: [4]f32, // premultiplied border color
@@ -124,7 +125,7 @@ SHADERS := [draw.Kind]Shader {
 	.Glyph     = shade_glyph,
 	.Glyph_Sdf = nil,
 	.Image     = shade_image,
-	.Line      = nil,
+	.Line      = shade_line,
 }
 
 @(private = "file")
@@ -142,7 +143,7 @@ vertex :: proc(list: ^draw.List, inst: draw.Instance) -> Varyings {
 		color2 = premultiplied(inst.color2),
 		page   = int(inst.page),
 	}
-	if .Pixel_Snap in inst.flags {
+	if .Pixel_Snap in inst.flags && inst.kind != .Line {
 		for &edge in v.bounds {edge = round_half_even(edge)}
 	}
 
@@ -164,10 +165,19 @@ vertex :: proc(list: ^draw.List, inst: draw.Instance) -> Varyings {
 		for &radius in v.radii {radius = max(radius + spread if radius > 0 else radius, 0)}
 		v.param = sigma
 		grow = 3 * sigma + 1
-	case .Glyph, .Glyph_Sdf, .Image, .Line:
+	case .Line:
+		v.param = 0.5 * max(inst.param.x, 0)
+	case .Glyph, .Glyph_Sdf, .Image:
 	}
 
 	quad := v.bounds + {-grow, -grow, grow, grow}
+	if inst.kind == .Line {
+		// The backend covers an oriented quad and discards outside the clip.
+		// Every pixel of the capsule's bounding box outside that quad has zero
+		// coverage, so the box cut by the clip shades the same pixels.
+		reach := v.param + 0.5
+		quad = {min(v.bounds.x, v.bounds.z) - reach, min(v.bounds.y, v.bounds.w) - reach, max(v.bounds.x, v.bounds.z) + reach, max(v.bounds.y, v.bounds.w) + reach}
+	}
 	v.quad = {max(quad.x, clip.min.x), max(quad.y, clip.min.y), min(quad.z, clip.max.x), min(quad.w, clip.max.y)}
 	return v
 }
@@ -312,6 +322,17 @@ shade_glyph :: proc(v: ^Varyings, atlases: ^Reference_Atlases, p: [2]f32) -> [4]
 @(private = "file")
 shade_image :: proc(v: ^Varyings, atlases: ^Reference_Atlases, p: [2]f32) -> [4]f32 {
 	return sample(&atlases[.Color], v.page, uv_at(v, p)) * v.color
+}
+
+// A capsule: coverage falls from 1 to 0 over the pixel around the distance
+// half width from the segment, so the width is the same at every angle.
+@(private = "file")
+shade_line :: proc(v: ^Varyings, _: ^Reference_Atlases, p: [2]f32) -> [4]f32 {
+	a := [2]f32{v.bounds.x, v.bounds.y}
+	segment := [2]f32{v.bounds.z, v.bounds.w} - a
+	t := saturate(linalg.dot(p - a, segment) / max(linalg.dot(segment, segment), 1e-12))
+	d := linalg.length(p - a - segment * t)
+	return v.color * saturate(v.param + 0.5 - d)
 }
 
 // The uv the rasterizer interpolates at p: linear across bounds, so a quad that

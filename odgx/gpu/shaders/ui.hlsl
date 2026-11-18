@@ -70,11 +70,12 @@ struct Varyings {
 	float2 uv       : TEXCOORD0;
 	nointerpolation float4 color  : COLOR0;    // premultiplied fill or tint
 	nointerpolation float4 color2 : COLOR1;    // premultiplied border color
-	nointerpolation float4 bounds : TEXCOORD1; // x0, y0, x1, y1 in target pixels
+	nointerpolation float4 bounds : TEXCOORD1; // x0, y0, x1, y1 in target pixels. Line: the ends.
 	nointerpolation float4 radii  : TEXCOORD2; // top left, top right, bottom right, bottom left
 	nointerpolation float4 border : TEXCOORD3; // top, right, bottom, left widths
-	nointerpolation float4 param  : TEXCOORD4; // Rect: edge softness. Shadow: sigma.
+	nointerpolation float4 param  : TEXCOORD4; // Rect: edge softness. Shadow: sigma. Line: half width.
 	nointerpolation uint2  kind_page : TEXCOORD5;
+	nointerpolation float4 clip   : TEXCOORD6; // Line: the clip, tested per pixel
 };
 
 float4 premultiplied(uint packed) {
@@ -91,7 +92,7 @@ Varyings vs_main(uint vertex_id : SV_VertexID, uint instance_id : SV_InstanceID)
 	float4 clip = clips[clip_xform & 0xffff];
 
 	float4 bounds = float4(inst.rect.xy * xf.scale + xf.offset, inst.rect.zw * xf.scale + xf.offset);
-	if (flags & FLAG_PIXEL_SNAP) {
+	if ((flags & FLAG_PIXEL_SNAP) && kind != KIND_LINE) {
 		bounds = round(bounds);
 	}
 
@@ -118,12 +119,23 @@ Varyings vs_main(uint vertex_id : SV_VertexID, uint instance_id : SV_InstanceID)
 		grow = 3 * sigma + 1;
 	}
 
-	float4 quad = bounds + float4(-grow, -grow, grow, grow);
-	quad = float4(max(quad.xy, clip.xy), min(quad.zw, clip.zw));
-	quad.zw = max(quad.zw, quad.xy);
-
 	float2 corner = float2(vertex_id & 1, vertex_id >> 1);
-	float2 p = lerp(quad.xy, quad.zw, corner);
+	float2 p;
+	if (kind == KIND_LINE) {
+		// Not axis-aligned, so not clamped to the clip: the pixel shader tests it.
+		param.x = 0.5 * max(inst.param.x, 0);
+		float reach = param.x + 0.5;
+		float2 segment = bounds.zw - bounds.xy;
+		float  len = length(segment);
+		float2 dir = len > 0 ? segment / len : float2(1, 0);
+		float2 normal = float2(-dir.y, dir.x);
+		p = lerp(bounds.xy - dir * reach, bounds.zw + dir * reach, corner.x) + normal * lerp(-reach, reach, corner.y);
+	} else {
+		float4 quad = bounds + float4(-grow, -grow, grow, grow);
+		quad = float4(max(quad.xy, clip.xy), min(quad.zw, clip.zw));
+		quad.zw = max(quad.zw, quad.xy);
+		p = lerp(quad.xy, quad.zw, corner);
+	}
 	float2 along = (p - bounds.xy) / max(bounds.zw - bounds.xy, 1e-6);
 
 	Varyings o;
@@ -136,6 +148,7 @@ Varyings vs_main(uint vertex_id : SV_VertexID, uint instance_id : SV_InstanceID)
 	o.border    = border;
 	o.param     = param;
 	o.kind_page = uint2(kind, inst.page_kind_flags & 0xffff);
+	o.clip      = clip;
 	return o;
 }
 
@@ -229,12 +242,28 @@ float4 shade_image(Varyings v) {
 	return color_atlas.Sample(atlas_sampler, float3(v.uv, v.kind_page.y)) * v.color;
 }
 
+// A capsule: coverage falls from 1 to 0 over the pixel around the distance
+// half width from the segment, so the width is the same at every angle.
+float4 shade_line(Varyings v) {
+	float2 p = v.position.xy;
+	if (any(p < v.clip.xy) || any(p >= v.clip.zw)) {
+		discard;
+		return 0;
+	}
+	float2 a = v.bounds.xy;
+	float2 segment = v.bounds.zw - a;
+	float t = saturate(dot(p - a, segment) / max(dot(segment, segment), 1e-12));
+	float d = length(p - a - segment * t);
+	return v.color * saturate(v.param.x + 0.5 - d);
+}
+
 float4 ps_main(Varyings v) : SV_Target {
 	switch (v.kind_page.x) {
 	case KIND_RECT:   return shade_rect(v);
 	case KIND_SHADOW: return shade_shadow(v);
 	case KIND_GLYPH:  return shade_glyph(v);
 	case KIND_IMAGE:  return shade_image(v);
-	default:          return 0; // Glyph_Sdf and Line arrive in a later unit
+	case KIND_LINE:   return shade_line(v);
+	default:          return 0; // Glyph_Sdf arrives in the next commit
 	}
 }
