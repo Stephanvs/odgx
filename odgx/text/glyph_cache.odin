@@ -117,14 +117,13 @@ glyph :: proc(s: ^System, key: Glyph_Key) -> (Atlas_Slot, Glyph_Status) {
 	}
 	// Answered before the budget and never cached: an empty glyph costs no
 	// rasterization, and asking again is as cheap as a lookup.
-	if raster_empty(&s.raster, s.fonts, key) {return {}, .Empty}
+	if raster_empty(&s.raster, key) {return {}, .Empty}
 	if s.raster_spent >= s.desc.raster_budget {return {}, .Deferred}
 	if probe.free < 0 {return {}, atlas_full(atlas, s.frame)}
 
 	s.raster_spent += 1
-	bitmap := rasterize(&s.raster, s.fonts, key, s.desc.sdf_ref_px, atlas.page_size - 2)
-	if bitmap.size.x <= 0 || bitmap.size.y <= 0 {return {}, .Empty}
-	if bitmap.pixels == nil {return {}, .Failed}
+	bitmap, status := rasterize(&s.raster, key, s.desc.sdf_ref_px, atlas.page_size - 2)
+	if status != .Ready {return {}, status}
 	page, origin, ok := atlas_alloc(atlas, bitmap.size + 2, s.frame)
 	if !ok {return {}, atlas_full(atlas, s.frame)}
 	at := origin + 1

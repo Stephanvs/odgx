@@ -37,6 +37,7 @@ package text
 
 import "core:mem"
 import "trellis:draw"
+import stbtt "vendor:stb/truetype"
 
 // Logical fonts. Each is a stack of faces: the primary face, then fallbacks in
 // order. Shaping walks the stack per cluster, so a CJK identifier in a Latin
@@ -177,8 +178,9 @@ Glyph_Status :: enum u8 {
 	// will be evicted before the next one. The frame asks for another frame.
 	Deferred,
 	// Cannot be drawn: every atlas page is already in use by this very frame, so
-	// one frame's text needs more than the whole atlas. Not retried, so a window
-	// never spins on it; the frame trace names the limit to raise.
+	// one frame's text needs more than the whole atlas, or the glyph's bitmap is
+	// larger than an atlas page. Not retried, so a window never spins on it; the
+	// frame trace names the limit to raise.
 	Failed,
 }
 
@@ -251,12 +253,12 @@ Rasterizer :: union {
 }
 
 Stb_Rasterizer :: struct {
-	infos:   [MAX_FACES]rawptr, // ^stbtt.fontinfo, initialized lazily per face
-	scratch: [dynamic]u8, // the last bitmap; grows to the largest glyph, at most one page
+	infos:   [MAX_FACES]stbtt.fontinfo, // one per face of the Font_Set, set up by system_init
+	scratch: []u8, // the last bitmap; reserved by system_init for the largest bitmap any atlas takes
 }
 
-// What a rasterizer returns for one glyph. Pixels live in scratch memory until
-// the atlas copies them.
+// What a rasterizer returns for one glyph, with a Ready status. Pixels live in
+// scratch memory until the atlas copies them.
 Raster_Bitmap :: struct {
 	size:   [2]i32,
 	offset: [2]f32,
@@ -278,9 +280,16 @@ System :: struct {
 	generation:   u64, // bumps when any page resets
 }
 
-// Allocates everything the system keeps except atlas pages, which are added
-// as glyphs need them, up to the limits in desc. On an error the system holds
-// nothing and system_destroy is still safe to call.
+// The allocation rule of text: a System takes memory from `allocator` here and
+// never again, and never from context.allocator. The memory that grows with use
+// (the shaper's pools, the shape cache generations, the atlas pages, the raster
+// scratch) is address space reserved here for the limits in desc and committed
+// as it fills, so atlas pages are committed as they are added. One allocation
+// escapes the rule: stb_truetype calls the C library's malloc while it
+// rasterizes a glyph. Trellis cannot route that call, and a tracking allocator
+// cannot see it.
+//
+// On an error the system holds nothing and system_destroy is still safe to call.
 system_init :: proc(s: ^System, fonts: ^Font_Set, desc := System_Desc{}, allocator := context.allocator) -> Error {
 	d := desc
 	if d.mono_page_size == 0 {d.mono_page_size = 2048}
@@ -296,10 +305,12 @@ system_init :: proc(s: ^System, fonts: ^Font_Set, desc := System_Desc{}, allocat
 
 	s^ = {fonts = fonts, desc = d}
 	s.shaper = shaper_create(fonts, allocator)
-	s.raster = Stb_Rasterizer {
-		scratch = make([dynamic]u8, allocator),
-	}
+	s.raster = Stb_Rasterizer{}
 	err := Error.None if s.shaper.kb != nil else .Out_Of_Memory
+	if err == .None {
+		largest_bitmap := max(atlas_bitmap_bytes(.Mono, d.mono_page_size), atlas_bitmap_bytes(.Color, d.color_page_size))
+		err = stb_init(&s.raster.(Stb_Rasterizer), fonts, largest_bitmap)
+	}
 	if err == .None {err = shape_cache_init(&s.shapes, d.shape_cache_max, uint(d.shape_cache_mib) << 20, allocator)}
 	if err == .None {err = glyph_cache_init(&s.glyphs, GLYPH_CACHE_CAPACITY, allocator)}
 	if err == .None {err = atlas_init(&s.mono, .Mono, d.mono_page_size, d.mono_pages_max, allocator)}
