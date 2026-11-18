@@ -64,7 +64,8 @@ popup_is_open :: proc(p: Popup) -> bool {
 // menu items at p.anchor, flipped or clamped to stay inside the window.
 // Blocks the pointer over itself; an outside press closes it and is consumed.
 // Up and Down move a highlight, wrapping and skipping disabled items; Home and
-// End go to the first and last item. Enter chooses, Escape closes.
+// End go to the first and last item. The pointer moving onto an enabled item
+// moves the highlight there too. Enter chooses, Escape closes.
 // Returns false, building nothing, while closed.
 //
 // The menu takes focus in the frame it opens, so its keys apply, and it is a
@@ -239,11 +240,12 @@ menu_item :: proc(cx: ^Context, label: string, shortcut := "", disabled := false
 		}
 	}
 	popup := cx.popups[len(cx.popups) - 1] if len(cx.popups) > 0 else nil
+	open: ^Popup_Open
+	if popup != nil && menu != 0 {open, _ = &popup.(Popup_Open)}
+	index := menu_items(cx, menu).len if open != nil else 0
 	highlighted := false
-	if popup != nil && menu != 0 {
-		if open, is_open := popup^.(Popup_Open); is_open {
-			if at, set := open.highlighted.?; set {highlighted = at == menu_items(cx, menu).len}
-		}
+	if open != nil {
+		if at, set := open.highlighted.?; set {highlighted = at == index}
 	}
 
 	st := Style {
@@ -264,6 +266,13 @@ menu_item :: proc(cx: ^Context, label: string, shortcut := "", disabled := false
 	if b == nil {return {}}
 	defer close_box(cx)
 	s := interact(cx, {.Hover} if disabled else {.Hover, .Click})
+	// Under pointer modality the pointer last moved, so the item under it
+	// takes the highlight; a key press ends that until the pointer moves again.
+	// The items built before this one show the old highlight until the rebuild.
+	if open != nil && !disabled && !highlighted && s.hovered && cx.ix.modality == .Pointer {
+		open.highlighted = index
+		cx.curr.consumed_input = true
+	}
 	caption := strings.clone(label, cx.curr.allocator)
 	b.name = caption
 	if c := add_box(cx, {text_color = th.colors.text_disabled if disabled else th.colors.text}, .Label, 0, loc); c != nil {c.label = caption}

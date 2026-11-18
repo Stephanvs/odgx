@@ -124,6 +124,38 @@ a_click_on_a_menu_item_chooses_it_and_a_disabled_one_does_nothing :: proc(t: ^te
 	testing.expect(t, !ui.popup_is_open(s.menu))
 }
 
+// The highlight follows the pointer onto an item, keys move it on from there,
+// and a pointer resting on an item does not pull it back.
+@(test)
+the_pointer_moving_onto_a_menu_item_moves_the_highlight_there :: proc(t: ^testing.T) {
+	h: uitest.Harness
+	uitest.init(&h, {size = {300, 260}})
+	defer uitest.destroy(&h)
+	s: Menu_Keys_App
+	open_menu(&h, &s)
+	uitest.key(&h, "down")
+	uitest.run(&h, &s, menu_keys_build)
+	testing.expect_value(t, highlighted_item(&h), "Cut")
+
+	delete_item, _ := uitest.find(&h, {role = .Menu_Item, name = "Delete"})
+	uitest.pointer_move(&h, center(delete_item))
+	uitest.run(&h, &s, menu_keys_build)
+	testing.expect_value(t, highlighted_item(&h), "Delete")
+
+	uitest.key(&h, "up")
+	uitest.run(&h, &s, menu_keys_build)
+	testing.expect_value(t, highlighted_item(&h), "Copy")
+
+	paste, _ := uitest.find(&h, {role = .Menu_Item, name = "Paste"})
+	uitest.pointer_move(&h, center(paste))
+	uitest.run(&h, &s, menu_keys_build)
+	testing.expect_value(t, highlighted_item(&h), "Copy") // a disabled item takes no highlight
+
+	uitest.key(&h, "enter")
+	uitest.run(&h, &s, menu_keys_build)
+	testing.expect_value(t, s.chosen, "Copy")
+}
+
 Two_Menus_App :: struct {
 	menus:  [2]ui.Popup,
 	chosen: [2]int,
