@@ -463,6 +463,9 @@ run_due :: proc(h: ^Host, slot: ^Window_Slot, now_ns: i64) {
 run_frame :: proc(h: ^Host, slot: ^Window_Slot, reasons: Frame_Reasons) {
 	info := platform.window_info(&h.platform_layer, slot.os)
 	start_ns := platform.now_ns()
+	// Cleared before the build: a tick re-entered during it adds the reason
+	// for the frame that must follow.
+	slot.pending = {}
 	r := ui.frame(
 		&slot.cx,
 		{
@@ -480,7 +483,6 @@ run_frame :: proc(h: ^Host, slot: ^Window_Slot, reasons: Frame_Reasons) {
 	remove_range(&slot.events, 0, r.taken)
 	slot.next = r.next
 	slot.last_ns = start_ns
-	slot.pending = {}
 
 	// The atlas is shared by every window, so its uploads are applied even when
 	// this window draws nothing.
