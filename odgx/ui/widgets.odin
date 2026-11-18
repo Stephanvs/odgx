@@ -621,14 +621,13 @@ move_caret :: proc(f: ^Text_Field, at: int, extend: bool) {
 // The history is a timeline of states: undo[undo_at] is the text as it is now,
 // the entries before it are what Undo goes back to, and those after it are
 // what Redo goes forward to. An edit drops the entries after undo_at, and when
-// the timeline is full the oldest state goes.
+// the timeline is full the oldest state goes. The caret and the selection move
+// without an edit, so an edit first stores them in the entry of the state it
+// leaves: Undo puts them back where they were just before the edit.
 @(private = "file")
 field_replace :: proc(f: ^Text_Field, lo, hi: int, with: []u8) -> bool {
 	if lo == hi && len(with) == 0 {return false}
-	if f.undo_len == 0 {
-		f.undo[0] = field_snapshot(f)
-		f.undo_len = 1
-	}
+	f.undo[f.undo_at] = field_snapshot(f)
 	copy(f.bytes[lo + len(with):], f.bytes[hi:f.len])
 	copy(f.bytes[lo:], with)
 	f.len += lo + len(with) - hi
