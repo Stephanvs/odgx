@@ -1,5 +1,6 @@
 package ui
 
+import "core:math"
 import "trellis:draw"
 import "trellis:text"
 
@@ -448,9 +449,18 @@ collect_regions :: proc(cx: ^Context, r: ^Routing_Snapshot) {
 			continue
 		}
 		assert(out.region_count < MAX_HIT_REGIONS, "ui: more boxes on the title bar than Window_Out holds hit regions")
-		out.regions[out.region_count] = {h.rect, zone}
+		out.regions[out.region_count] = {painted_rect(h.rect, cx.input.scale), zone}
 		out.region_count += 1
 	}
+}
+
+// `r` as paint draws it: each edge snapped to a whole physical pixel, in
+// logical px. The OS asks about physical pixels, so a region covers exactly
+// the pixels its box is painted on, at any scale.
+@(private = "file")
+painted_rect :: proc(r: Rect, scale: f32) -> Rect {
+	t := draw.rect_to_target(r, scale)
+	return {draw.to_logical({math.round(t.min.x), math.round(t.min.y)}, scale), draw.to_logical({math.round(t.max.x), math.round(t.max.y)}, scale)}
 }
 
 @(private = "file")
