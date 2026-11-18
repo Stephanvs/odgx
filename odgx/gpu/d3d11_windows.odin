@@ -104,6 +104,19 @@ D3D11_Surface :: struct {
 	// Composition only: the window's target and the visual that shows the swap chain.
 	window:     ^IDCompositionTarget,
 	visual:     ^IDCompositionVisual,
+	// Composition only. A resize scales the visual at once, so the frame on
+	// screen fills the new size. Each present carries the inverse of that scale
+	// as the swap chain's own matrix, so a frame shows at 1:1 the moment it
+	// arrives. Neither change waits for the other, and no composed frame mixes
+	// a new scale with an old frame.
+	stretch:    [2]f32, // the visual's scale
+	shown:      Shown_Frame,
+}
+
+// The last frame presented to a composition swap chain.
+Shown_Frame :: struct {
+	size_px: [2]i32, // 0 before the first present
+	undo:    [2]f32, // the scale it was presented with: the inverse of the visual's at that time
 }
 
 @(rodata)
@@ -331,10 +344,27 @@ _surface_resize_impl :: proc(d: ^Device, state: ^Surface_State, size_px: [2]i32)
 	if sb.swap_chain == nil {
 		return .Ok if create_offscreen_target(b, sb, size_px) == .None else .Device_Lost
 	}
+	if sb.visual != nil {
+		if status := stretch_shown_frame(b, sb, size_px); status != .Ok {return status}
+	}
 	b.ctx->Flush()
 	hr := sb.swap_chain->ResizeBuffers(0, u32(size_px.x), u32(size_px.y), .UNKNOWN, SWAP_CHAIN_FLAGS)
 	if hr < 0 {return status_of(hr)}
 	return .Ok if create_back_buffer_views(b, sb, size_px) == .None else .Device_Lost
+}
+
+// Scales the visual so that the frame on screen fills `size_px`, and commits
+// that at once: the compositor shows it before the next frame is rendered.
+stretch_shown_frame :: proc(b: ^D3D11_Device, sb: ^D3D11_Surface, size_px: [2]i32) -> Status {
+	if sb.shown.size_px.x == 0 || sb.shown.size_px.y == 0 {return .Ok}
+	on_screen := [2]f32{f32(sb.shown.size_px.x), f32(sb.shown.size_px.y)} * sb.shown.undo
+	sb.stretch = [2]f32{f32(size_px.x), f32(size_px.y)} / on_screen
+	scale := dxgi.MATRIX_3X2_F {
+		_11 = sb.stretch.x,
+		_22 = sb.stretch.y,
+	}
+	if hr := sb.visual->SetTransform(&scale); hr < 0 {return status_of(hr)}
+	return status_of(b.composition->Commit())
 }
 
 _surface_waitable_impl :: proc(d: ^Device, state: ^Surface_State) -> rawptr {
@@ -400,6 +430,8 @@ create_swap_chain :: proc(b: ^D3D11_Device, sb: ^D3D11_Surface, target: Hwnd_Tar
 		if hr = sb.visual->SetContent((^win32.IUnknown)(sb.swap_chain)); hr < 0 {return error_of(hr, .Surface_Failed)}
 		if hr = sb.window->SetRoot(sb.visual); hr < 0 {return error_of(hr, .Surface_Failed)}
 		if hr = b.composition->Commit(); hr < 0 {return error_of(hr, .Surface_Failed)}
+		sb.stretch = {1, 1}
+		sb.shown.undo = {1, 1}
 	} else {
 		b.factory->MakeWindowAssociation(hwnd, {.NO_ALT_ENTER})
 	}
@@ -556,6 +588,17 @@ _render_impl :: proc(d: ^Device, state: ^Surface_State, list: ^draw.List) -> Sta
 
 	if sb.swap_chain == nil {return .Ok}
 	ctx->CopyResource(sb.last_frame, sb.target)
+	if sb.visual != nil {
+		undo := [2]f32{1, 1} / sb.stretch
+		if undo != sb.shown.undo {
+			scale := dxgi.MATRIX_3X2_F {
+				_11 = undo.x,
+				_22 = undo.y,
+			}
+			if hr := sb.swap_chain->SetMatrixTransform(&scale); hr < 0 {return status_of(hr)}
+		}
+		sb.shown = {state.size_px, undo}
+	}
 	hr := sb.swap_chain->Present(1, {})
 	if hr == dxgi.STATUS_OCCLUDED {return .Occluded}
 	return status_of(hr)

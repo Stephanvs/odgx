@@ -110,3 +110,53 @@ a_window_surface_is_composed :: proc(t: ^testing.T) {
 	testing.expect_value(t, [2]int{img.width, img.height}, [2]int{96, 64})
 	testing.expect_value(t, [4]u8{img.pixels[0], img.pixels[1], img.pixels[2], img.pixels[3]}, [4]u8{0x35, 0x74, 0xF0, 0xFF})
 }
+
+// Grows a shown window in steps, then shrinks it. After each step the surface
+// is resized as a host does on WM_SIZE, and before the next frame is rendered
+// the window's own pixels must show the last frame stretched: its edges at the
+// new edges, and no strip that the compositor filled in. Then the next frame
+// must show at its own size.
+@(test)
+a_resized_window_shows_its_last_frame_stretched_until_the_next :: proc(t: ^testing.T) {
+	size := [2]i32{160, 100}
+	hwnd := open_test_window(size, shown = true)
+	if !testing.expect(t, hwnd != nil, "the test window opened") {return}
+	defer win32.DestroyWindow(hwnd)
+	d, device_err := gpu.device_create({})
+	if !testing.expect_value(t, device_err, gpu.Error.None) {return}
+	defer gpu.device_destroy(d)
+	s, surface_err := gpu.surface_create(d, gpu.Hwnd_Target{rawptr(hwnd)}, size)
+	if !testing.expect_value(t, surface_err, gpu.Error.None) {return}
+	list: draw.List
+	draw.list_init(&list, 4)
+	defer draw.list_destroy(&list)
+	edged_frame(&list, size)
+	testing.expect_value(t, gpu.render(d, s, &list), gpu.Status.Ok)
+	win32.DwmFlush()
+	win32.DwmFlush()
+
+	steps := [?][2]i32{{200, 120}, {240, 150}, {280, 170}, {320, 200}, {250, 130}}
+	for step in steps {
+		win32.SetWindowPos(hwnd, nil, 0, 0, step.x, step.y, win32.SWP_NOMOVE | win32.SWP_NOZORDER | win32.SWP_NOACTIVATE)
+		testing.expect_value(t, gpu.surface_resize(d, s, step), gpu.Status.Ok)
+		win32.DwmFlush()
+		win32.DwmFlush()
+		pixels := print_window(hwnd, step)
+		if !testing.expect(t, pixels != nil, "PrintWindow read the window") {return}
+		right := rgb_at(pixels, step, step.x - 2, step.y / 2)
+		bottom := rgb_at(pixels, step, step.x / 2, step.y - 2)
+		middle := rgb_at(pixels, step, step.x / 3, step.y / 3)
+		testing.expectf(t, near(right, EDGE), "at %v the new right edge shows %06X, not the last frame's edge %06X", step, right, EDGE >> 8)
+		testing.expectf(t, near(bottom, EDGE), "at %v the new bottom edge shows %06X, not the last frame's edge %06X", step, bottom, EDGE >> 8)
+		testing.expectf(t, near(middle, FILL), "at %v the middle shows %06X, not the last frame's fill %06X", step, middle, FILL >> 8)
+
+		edged_frame(&list, step)
+		testing.expect_value(t, gpu.render(d, s, &list), gpu.Status.Ok)
+		win32.DwmFlush()
+		win32.DwmFlush()
+		pixels = print_window(hwnd, step)
+		inside := rgb_at(pixels, step, step.x - EDGE_WIDTH - 2, step.y / 2)
+		edge := rgb_at(pixels, step, step.x - 2, step.y / 2)
+		testing.expectf(t, near(inside, FILL) && near(edge, EDGE), "at %v the new frame shows at its own size: %06X left of its edge, %06X on it", step, inside, edge)
+	}
+}
