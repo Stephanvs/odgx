@@ -5,9 +5,14 @@
 // In any other build each test here logs that and returns.
 package host_test
 
+import "core:fmt"
+import "core:image/png"
 import "core:log"
+import "core:os"
+import "core:slice"
 import "core:sync"
 import "core:testing"
+import "core:time"
 import "trellis:draw"
 import "trellis:gpu"
 import "trellis:host"
@@ -94,4 +99,107 @@ a_window_that_a_lost_frame_asked_for_still_opens :: proc(t: ^testing.T) {
 	defer end_loss(h)
 	testing.expectf(t, run_err == nil, "host.run: %v", run_err)
 	testing.expectf(t, app.child_frames == 2, "the window that frame %d asked for ran %d frames, not its first and the one for its window events", LOSS_FRAME, app.child_frames)
+}
+
+// One loss. The frame after the lost one is the redraw, and it shows what the
+// window showed before: its text, from a glyph atlas uploaded again to the new
+// device. The lost frame presents nothing. Then a retained layer of the host's
+// store draws on the new device, from the store's CPU copy.
+@(test)
+a_lost_frame_is_redrawn_by_the_next_frame_as_it_was_before :: proc(t: ^testing.T) {
+	if !loss_simulated() {return}
+	sync.mutex_lock(&window_tests)
+	defer sync.mutex_unlock(&window_tests)
+	if !script_env(t, "loss-redraw", "wait 600\nquit\n") {return}
+	defer script_env_clear()
+	captures := "build/host-test/loss-redraw"
+	frame_png :: proc(dir: string, frame: int) -> string {return fmt.tprintf("%s/1-%05d.png", dir, frame)}
+	for frame in 1 ..= LOSS_FRAME + 1 {_ = os.remove(frame_png(captures, frame))}
+	_ = os.set_env("TRELLIS_CAPTURE", captures)
+	defer os.unset_env("TRELLIS_CAPTURE")
+
+	store: draw.Retained_Store
+	draw.retained_store_init(&store)
+	defer draw.retained_store_destroy(&store)
+	layer, layer_err := draw.retained_create(&store, 1)
+	if !testing.expect_value(t, layer_err, draw.Error.None) {return}
+	draw.retained_write(&store, layer, 0, {draw.rect_instance({{0, 0}, {8, 8}}, {255, 0, 0, 255})})
+
+	app := Loss_App {
+		losses = 1,
+	}
+	h, run_err, ok := run_loss(t, &app, &store)
+	if !ok {return}
+	defer end_loss(h)
+	testing.expectf(t, run_err == nil, "host.run: %v", run_err)
+	testing.expect_value(t, app.frames, LOSS_FRAME + 1)
+	testing.expectf(t, !os.exists(frame_png(captures, LOSS_FRAME)), "the lost frame %d presented nothing", LOSS_FRAME)
+
+	before, before_err := png.load_from_file(frame_png(captures, 1))
+	if !testing.expectf(t, before_err == nil, "the first frame's capture: %v", before_err) {return}
+	defer png.destroy(before)
+	after, after_err := png.load_from_file(frame_png(captures, LOSS_FRAME + 1))
+	if !testing.expectf(t, after_err == nil, "the redraw's capture: %v", after_err) {return}
+	defer png.destroy(after)
+	testing.expect_value(t, [2]int{after.width, after.height}, [2]int{before.width, before.height})
+	testing.expect(t, slice.equal(before.pixels[:], after.pixels[:]), "the redraw after the loss looks as the first frame did")
+
+	s, surface_err := gpu.surface_create(h.device, gpu.Offscreen_Target{{8, 8}}, {8, 8})
+	if !testing.expect_value(t, surface_err, gpu.Error.None) {return}
+	defer gpu.surface_destroy(h.device, s)
+	list: draw.List
+	draw.list_init(&list, 4)
+	defer draw.list_destroy(&list)
+	draw.list_reset(&list, {8, 8}, {0, 0, 255, 255})
+	testing.expect(t, draw.push_retained(&list, &store, layer, 0, 0), "the layer is drawn whole")
+	testing.expect_value(t, gpu.render(h.device, s, &list), gpu.Status.Ok)
+	img, capture_err := gpu.capture(h.device, s)
+	if !testing.expect_value(t, capture_err, gpu.Error.None) {return}
+	defer delete(img.pixels)
+	testing.expect_value(t, [4]u8{img.pixels[0], img.pixels[1], img.pixels[2], img.pixels[3]}, [4]u8{255, 0, 0, 255})
+}
+
+// The loss comes back at each of the three recovery attempts. `run` stops with
+// Device_Lost after the attempts' waits (50, 250, and 1000 ms), long before the
+// script's quit, and the window runs no frame after the lost one.
+@(test)
+a_loss_that_outlasts_every_recovery_attempt_stops_run_with_device_lost :: proc(t: ^testing.T) {
+	if !loss_simulated() {return}
+	sync.mutex_lock(&window_tests)
+	defer sync.mutex_unlock(&window_tests)
+	if !script_env(t, "loss-stop", "wait 5000\nquit\n") {return}
+	defer script_env_clear()
+
+	app := Loss_App {
+		losses = 1 + host.RECOVER_ATTEMPTS,
+	}
+	start := time.tick_now()
+	h, run_err, ok := run_loss(t, &app)
+	if !ok {return}
+	defer end_loss(h)
+	elapsed := time.tick_since(start)
+	lost, is_gpu := run_err.(gpu.Error)
+	testing.expectf(t, is_gpu && lost == .Device_Lost, "host.run returned %v, not gpu.Error.Device_Lost", run_err)
+	testing.expect_value(t, app.frames, LOSS_FRAME)
+	testing.expectf(t, elapsed < 3 * time.Second, "run stopped after %v, not at the script's quit", elapsed)
+}
+
+// Three losses in a row: the frame, then the first two attempts. The third
+// attempt recovers, and the window is redrawn.
+@(test)
+three_losses_in_a_row_recover_at_the_last_attempt :: proc(t: ^testing.T) {
+	if !loss_simulated() {return}
+	sync.mutex_lock(&window_tests)
+	defer sync.mutex_unlock(&window_tests)
+	if !script_env(t, "loss-three", "wait 3000\nquit\n") {return}
+	defer script_env_clear()
+
+	app := Loss_App {
+		losses = host.RECOVER_ATTEMPTS,
+	}
+	h, run_err, ok := run_loss(t, &app)
+	if !ok {return}
+	defer end_loss(h)
+	testing.expectf(t, run_err == nil, "host.run: %v", run_err)
+	testing.expect_value(t, app.frames, LOSS_FRAME + 1)
 }
