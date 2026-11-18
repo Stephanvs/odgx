@@ -235,7 +235,7 @@ Box :: struct {
 	key_context: u64, // hashed context name; 0 = none
 	float:       Float,
 	canvas:      Canvas_Index,
-	deco:        Decoration, // what a built-in widget adds to its box's paint (caret, scrollbar)
+	deco:        Decoration, // what a built-in widget adds to its box's paint (caret, chrome glyph)
 	slot:        ^Slot, // nil until the box registers; slots only move during eviction, after paint
 	fade_from:   Box_Index, // the box whose fades drive this box's looks (a button's label); 0 = its own slot
 	assumed:     Logical, // size this box was built against (the last layout); 0 = none

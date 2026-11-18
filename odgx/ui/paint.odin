@@ -114,10 +114,10 @@ painted_colors :: proc(th: ^Theme, b: ^Box, t: [3]f32) -> (c: [3]Color) {
 
 // What a built-in widget asks paint to draw beyond its box's style. A tagged
 // union instead of a draw callback: paint switches on it, and adding a variant
-// makes the compiler point at the switch.
+// makes the compiler point at the switch. A list's scrollbar is no decoration:
+// its thumb is a box, which can be hovered and dragged.
 Decoration :: union {
 	Edit_Decoration,
-	Scrollbar_Decoration,
 	Chrome_Glyph,
 }
 
@@ -144,14 +144,6 @@ Edit_Decoration :: struct {
 	placeholder:   bool, // the label is the placeholder: paint it muted
 }
 
-Scrollbar_Decoration :: struct {
-	vertical: bool,
-	offset:   f32, // content px scrolled
-	extent:   f32, // content length
-	viewport: f32,
-	visible:  f32, // 0..1: Zed's scrollbars fade out when idle
-}
-
 // Emits the frame's draw.List from the final pass, in paint order: layer by
 // layer, each layer's tree in pre-order. Converts logical px to target px with
 // draw.to_target and the window scale, and snaps rect edges to whole pixels so
@@ -175,7 +167,7 @@ Scrollbar_Decoration :: struct {
 //           and its subtree emit
 //   limits  draw.push returns false at max_instances: record Limit.Instances in
 //           f.over_limit and stop emitting; the frame shows what fit.
-//   decoration (caret, selection, composition underline, scrollbar, chrome
+//   decoration (caret, selection, composition underline, chrome
 //           glyphs)
 //   canvas  splice the recording: each of its transforms composed with the
 //           canvas origin and the scale and pushed once (a Canvas_Xform_Index
