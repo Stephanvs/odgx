@@ -296,6 +296,7 @@ Routed :: struct {
 	hover_len:     int,
 	hot:           Id, // the first entry with Hover or Click: gets the pointer cursor and hover look
 	pressed:       [Mouse_Button]Id,
+	pressed_any:   bit_set[Mouse_Button], // buttons that went down this frame, on a target or not (a disabled control has none)
 	released:      [Mouse_Button]Id,
 	clicked:       [Mouse_Button]Id,
 	click_count:   int, // 2 on a double click
@@ -741,6 +742,7 @@ move :: proc(ix: ^Interaction, r: ^Routed, pos: Logical, slop: f32) {
 @(private = "file")
 press :: proc(s: ^Routing_Snapshot, ix: ^Interaction, r: ^Routed, e: Pointer_Event, double_click_ns: i64, slop: f32) {
 	ix.scroll_latch = nil
+	r.pressed_any += {e.button}
 	for layer := MAX_LAYERS - 1; layer > 0; layer -= 1 {
 		root := s.dismiss_outside[layer]
 		if root == 0 {continue}

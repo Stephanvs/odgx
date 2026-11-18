@@ -365,9 +365,9 @@ tooltip :: proc(cx: ^Context, target: Id, text: string) {
 			if id == target {hovered = true}
 		}
 	}
-	pressed := false
+	pressed := r.pressed_any != {}
 	for b in Mouse_Button {
-		if r.pressed[b] != 0 || ix.held[b] != 0 {pressed = true}
+		if ix.held[b] != 0 {pressed = true}
 	}
 	switch {
 	case !hovered:
