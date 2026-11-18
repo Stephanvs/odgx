@@ -352,6 +352,37 @@ an_input_method_composes_at_the_caret_and_commits :: proc(t: ^testing.T) {
 	testing.expect_value(t, s.field.compose_len, 0)
 }
 
+// A composition shows in place of the selection. A cancel leaves the text and
+// the selection as they were; a commit replaces the selection in one step,
+// which one undo takes back.
+@(test)
+a_composition_over_a_selection_replaces_it_only_when_it_commits :: proc(t: ^testing.T) {
+	h: uitest.Harness
+	uitest.init(&h, {size = {300, 100}})
+	defer uitest.destroy(&h)
+	s: Field_App
+	ui.text_field_set(&s.field, "old")
+	uitest.run(&h, &s, field_build)
+	uitest.key(&h, "tab")
+	uitest.key(&h, "ctrl-a")
+	uitest.send(&h, ui.Ime_Event{kind = .Compose, text = "に", caret = 3})
+	uitest.run(&h, &s, field_build)
+	field, _ := uitest.find(&h, {role = .Text_Field})
+	testing.expect_value(t, field.text, "に")
+
+	uitest.send(&h, ui.Ime_Event{kind = .Cancel})
+	uitest.run(&h, &s, field_build)
+	testing.expect_value(t, marked_of(&s.field), "^old|")
+
+	uitest.send(&h, ui.Ime_Event{kind = .Compose, text = "新", caret = 3})
+	uitest.send(&h, ui.Ime_Event{kind = .Commit, text = "新"})
+	uitest.run(&h, &s, field_build)
+	testing.expect_value(t, marked_of(&s.field), "新|")
+	uitest.key(&h, "ctrl-z")
+	uitest.run(&h, &s, field_build)
+	testing.expect_value(t, marked_of(&s.field), "^old|")
+}
+
 @(test)
 a_warm_frame_with_key_input_allocates_nothing_outside_the_frame_arena_and_the_fixed_pools :: proc(t: ^testing.T) {
 	track: mem.Tracking_Allocator
