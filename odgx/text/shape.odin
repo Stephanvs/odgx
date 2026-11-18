@@ -328,7 +328,9 @@ shape_cache_swap :: proc(cache: ^Shape_Cache) {
 // system is out of memory.
 shape_cached :: proc(s: ^System, str: string, font: Font) -> ^Shaped_Run {
 	cache := &s.shapes
-	key := Shape_Key{xxhash.XXH3_64_default(transmute([]u8)str), u32(len(str)), font}
+	// xxhash asserts on the nil data pointer of an empty string.
+	hash := xxhash.XXH3_64_default(transmute([]u8)str) if len(str) > 0 else 0
+	key := Shape_Key{hash, u32(len(str)), font}
 	if entry, hit := cache.current[key]; hit && entry.text == str {
 		return &entry.run
 	}
