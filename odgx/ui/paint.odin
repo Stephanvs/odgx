@@ -190,7 +190,7 @@ paint_box :: proc(cx: ^Context, f: ^Frame, b: ^Box) -> bool {
 			text_color = mix(text_color, look.delta.text_color, look.t)
 		}
 	}
-	border_px := max(1, math.floor(b.style.border_w * scale)) if b.style.border_w > 0 else 0
+	border_px := max(1, math.floor(b.style.border_w * scale)) if b.style.border_w > 0 && border.a > 0 else 0
 	if bg.a > 0 || (border_px > 0 && border.a > 0) {
 		inst := draw.rect_instance(rect, bg, radius, border, border_px)
 		for side in b.style.sides {inst.flags += {SIDE_FLAGS[side]}}

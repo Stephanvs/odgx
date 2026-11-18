@@ -78,8 +78,11 @@ button :: proc(
 	if st.cursor == .Arrow {st.cursor = .Not_Allowed if disabled else .Pointer}
 	if st.bg == {} {st.bg = look.box.bg}
 	if st.border == {} && st.border_w == 0 {st.border, st.border_w = look.box.border, look.box.border_w}
+	// A kind without a border gets an invisible one for the focus look to show.
+	if st.border_w == 0 {st.border, st.border_w = transparent(th.colors.border_focused), 1}
 	if !paint_delta_set(st.hover) {st.hover = look.box.hover}
 	if !paint_delta_set(st.active) {st.active = look.box.active}
+	if !paint_delta_set(st.focused) {st.focused = {border = th.colors.border_focused}}
 
 	b := open_box(cx, st, .Button, {.Disabled} if disabled else {}, id, loc)
 	if b == nil {return {}}
@@ -109,6 +112,14 @@ button :: proc(
 		request_focus(cx, s.id, .Explicit)
 	}
 	return s
+}
+
+// `c` with no alpha: a border that is there for a look to fade it in.
+@(private)
+transparent :: proc(c: Color) -> Color {
+	out := c
+	out.a = 0
+	return out
 }
 
 // A button kind's colors, from Zed's ButtonLike styles. The foreground looks
