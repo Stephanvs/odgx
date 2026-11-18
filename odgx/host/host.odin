@@ -52,7 +52,8 @@ Owned :: struct {
 // from every field declared after it.
 Host :: struct {
 	platform_layer: platform.Platform,
-	device:         ^gpu.Device,
+	device:         ^gpu.Device, // nil until the first window needs it: see device_ready
+	creation:       ^gpu.Device_Creation, // the device init started; nil once device_ready has it
 	text_system:    text.System,
 	fonts:          ^text.Font_Set,
 	theme:          ^ui.Theme,
@@ -71,7 +72,7 @@ Host :: struct {
 	failure:        Error, // why `run` stopped early; nil on a normal exit
 	recoveries:     int, // device-loss recoveries in a row without a successful present
 	capture_dir:    string,
-	trace:          bool, // TRELLIS_TRACE: one line per frame with its reason and timings
+	trace:          bit_set[Trace], // what TRELLIS_TRACE asked for
 	observe:        Observe, // what TRELLIS_CAPTURE, TRELLIS_SCRIPT, and TRELLIS_RECORD asked for
 }
 
@@ -124,26 +125,28 @@ Error :: union #shared_nil {
 	Script_Error,
 }
 
-// Starts the platform, the GPU device (hardware, else software), and the text
-// system. Nothing is shown yet. On an error the host holds nothing.
+// Starts the creation of the GPU device (hardware, else software) on a thread
+// of its own, then the platform and the text system. The device takes the
+// longest, so the first open_window waits for it only after its window has
+// opened. Nothing is shown yet. On an error the host holds nothing.
 init :: proc(h: ^Host, desc: Desc) -> (err: Error) {
 	h^ = {
 		adapter     = desc.adapter,
 		limits      = desc.limits,
 		capture_dir = desc.capture_dir,
 	}
+	h.observe.startup.lap = platform.process_start_ns()
+	startup_lap(h, .Before_Init)
 	for &cell, i in h.wake_cells {cell = {host = h, index = u32(i)}}
 	if e := observe_init(h); e != .None {
 		observe_destroy(h)
 		h^ = {}
 		return e
 	}
-	if e := platform.init(&h.platform_layer, {app_name = desc.app_name, on_modal_tick = modal_tick, user = h}); e != .None {
-		observe_destroy(h)
-		h^ = {}
-		return e
-	}
+	h.creation = gpu.device_create_start(device_desc(h))
 	defer if err != nil {destroy(h)}
+	platform.init(&h.platform_layer, {app_name = desc.app_name, on_modal_tick = modal_tick, user = h}) or_return
+	startup_lap(h, .Platform)
 
 	h.fonts = desc.fonts
 	if h.fonts == nil {
@@ -151,7 +154,9 @@ init :: proc(h: ^Host, desc: Desc) -> (err: Error) {
 		text.font_set_load_default(h.fonts) or_return
 		if len(desc.icon_font) > 0 {text.font_set_add_face(h.fonts, .Icons, desc.icon_font) or_return}
 	}
-	text.system_init(&h.text_system, h.fonts) or_return
+	startup_lap(h, .Fonts)
+	text.system_init(&h.text_system, h.fonts, TEXT_DESC) or_return
+	startup_lap(h, .Text_System)
 	h.theme = desc.theme
 	if h.theme == nil {
 		h.owned.theme = ui.theme_one_dark()
@@ -168,28 +173,51 @@ init :: proc(h: ^Host, desc: Desc) -> (err: Error) {
 		draw.retained_store_init(&h.owned.store)
 		h.store = &h.owned.store
 	}
-	h.device = gpu.device_create(device_desc(h)) or_return
+	startup_lap(h, .Services)
 	return nil
 }
 
-// The atlas shape must match the text system's, so it is read from there.
+// The text system's atlases. The device's atlas arrays must have the same
+// shape, and the device is created before the text system exists.
+TEXT_DESC :: text.System_Desc {
+	mono_page_size  = 2048,
+	mono_pages_max  = 8,
+	color_page_size = 1024,
+	color_pages_max = 2,
+}
+
 @(private)
 device_desc :: proc(h: ^Host) -> gpu.Device_Desc {
-	t := h.text_system.desc
 	return {
 		adapter         = h.adapter,
-		mono_page_size  = t.mono_page_size,
-		mono_pages      = t.mono_pages_max,
-		color_page_size = t.color_page_size,
-		color_pages     = t.color_pages_max,
+		mono_page_size  = TEXT_DESC.mono_page_size,
+		mono_pages      = TEXT_DESC.mono_pages_max,
+		color_page_size = TEXT_DESC.color_page_size,
+		color_pages     = TEXT_DESC.color_pages_max,
 		max_instances   = clamp(h.limits.max_instances, 0, gpu.MAX_INSTANCES),
 	}
+}
+
+// The device init started, finished when a window first needs it. When that
+// creation failed, each later window tries again.
+@(private)
+device_ready :: proc(h: ^Host) -> Error {
+	if h.creation != nil {
+		creation := h.creation
+		h.creation = nil
+		h.device = gpu.device_create_finish(creation) or_return
+	}
+	if h.device == nil {h.device = gpu.device_create(device_desc(h)) or_return}
+	return nil
 }
 
 // Closes every window and frees everything init made. Safe after a failed init.
 destroy :: proc(h: ^Host) {
 	for &slot in h.windows {
 		if slot.alive {close_window(h, &slot)}
+	}
+	if h.creation != nil {
+		if device, _ := gpu.device_create_finish(h.creation); device != nil {gpu.device_destroy(device)}
 	}
 	if h.device != nil {gpu.device_destroy(h.device)}
 	if h.text_system.fonts != nil {text.system_destroy(&h.text_system)}
@@ -203,7 +231,9 @@ destroy :: proc(h: ^Host) {
 	h^ = {}
 }
 
-// Creates a window, renders its first frame, then shows it. `build` is called
+// Creates a window, renders its first frame, then shows it. The first window
+// waits for the device init started, so a device that could not be created is
+// that call's error. `build` is called
 // with `user` typed: the one cast from ^T to rawptr happens in here, and the
 // parametric signature guarantees the two match.
 open_window :: proc(h: ^Host, desc: ui.Window_Desc, user: ^$T, build: proc(cx: ^ui.Context, user: ^T)) -> (Window, Error) {
@@ -230,7 +260,14 @@ open_window_raw :: proc(h: ^Host, desc: ui.Window_Desc, user: rawptr, build: ui.
 	}
 	intrinsics.atomic_and(&h.rung, ~(u64(1) << uint(index)))
 
+	startup_lap(h, .Application)
 	slot.os = platform.window_open(&h.platform_layer, desc) or_return
+	startup_lap(h, .Window_Open)
+	if device_err := device_ready(h); device_err != nil {
+		platform.window_close(&h.platform_layer, slot.os)
+		return 0, device_err
+	}
+	startup_lap(h, .Device_Wait)
 	info := platform.window_info(&h.platform_layer, slot.os)
 	surface, surface_err := gpu.surface_create(h.device, platform.surface_target(&h.platform_layer, slot.os), target_size(info))
 	if surface_err != .None {
@@ -238,6 +275,8 @@ open_window_raw :: proc(h: ^Host, desc: ui.Window_Desc, user: rawptr, build: ui.
 		return 0, surface_err
 	}
 	slot.surface = surface
+	startup_lap(h, .Surface)
+	observe_presentation(h, index)
 	context_err := ui.context_init(
 		&slot.cx,
 		{

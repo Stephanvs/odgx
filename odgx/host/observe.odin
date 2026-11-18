@@ -14,7 +14,9 @@ import "trellis:ui"
 
 // Seeing and driving a running program, switched on by environment variables:
 //   TRELLIS_TRACE=1        one line per frame on stderr: why it ran, build passes,
-//                          CPU time, and whether it presented
+//                          CPU time, and whether it presented; and the startup trace
+//   TRELLIS_TRACE=startup  only where the time from process start to the first
+//                          presented frame went, and how each window presents
 //   TRELLIS_CAPTURE=<dir>  every presented frame of each window as <dir>/<window>-<frame>.png
 //   TRELLIS_SCRIPT=<file>  events the host injects, in the format of script.odin; the
 //                          window is shown without taking focus
@@ -38,6 +40,58 @@ Recorder :: struct {
 // Call sites whose finding was printed. Printing stops when the table is full.
 MAX_FINDING_SITES :: 64
 
+// What TRELLIS_TRACE prints.
+Trace :: enum u8 {
+	Frames, // one line per frame, and one per script command
+	Startup, // where the time to the first presented frame went, and each window's presentation
+}
+
+// The parts of startup, in the order they start. Each is measured from the end
+// of the one before, on one clock, from the moment the OS created the process.
+// The device is created on a thread of its own from the start of host.init
+// until the first window waits for it, so its own steps (gpu.Device_Step)
+// overlap the parts up to Device_Wait.
+Startup_Part :: enum u8 {
+	Before_Init, // the OS loader, the runtime, and main up to host.init
+	Platform, // platform.init
+	Fonts, // the default font set and the application's icon font
+	Text_System, // text.system_init
+	Services, // theme, keymap, and retained store
+	Application, // from host.init's return to host.open_window
+	Window_Open, // platform.window_open
+	Device_Wait, // the main thread waiting for the device
+	Surface, // gpu.surface_create
+	First_Frame, // ui.context_init, then the first frame's build, upload, render, and present
+}
+
+@(rodata)
+STARTUP_LABELS := [Startup_Part]string {
+	.Before_Init = "process start to host.init",
+	.Platform    = "platform.init",
+	.Fonts       = "fonts",
+	.Text_System = "text system",
+	.Services    = "theme, keymap, retained store",
+	.Application = "host.init to host.open_window",
+	.Window_Open = "platform.window_open",
+	.Device_Wait = "waiting for the gpu device",
+	.Surface     = "gpu.surface_create",
+	.First_Frame = "first frame, up to its present",
+}
+
+@(rodata)
+DEVICE_STEP_LABELS := [gpu.Device_Step]string {
+	.Device   = "  gpu device and context",
+	.Pipeline = "  gpu shaders and pipeline",
+	.Buffers  = "  gpu instance and table buffers",
+	.Atlases  = "  gpu atlas arrays",
+}
+
+Startup_Trace :: struct {
+	parts: [Startup_Part]i64, // nanoseconds
+	lap:   i64, // when the part being measured began, on the platform.now_ns clock
+	ended: bool, // a window presented its first frame: later windows are not startup
+}
+
 Observe :: struct {
 	started_ns:    i64, // host.init: trace times count from here
 	captures_dir:  string, // TRELLIS_CAPTURE, owned: every presented frame is written there
@@ -45,7 +99,7 @@ Observe :: struct {
 	recorder:      Recorder,
 	finding_sites: [MAX_FINDING_SITES]runtime.Source_Code_Location,
 	finding_count: int,
-	first_present: bool, // the first present has been traced
+	startup:       Startup_Trace,
 	clipboard:     string, // a scripted run's clipboard
 	hidden:        bool, // TRELLIS_HIDDEN: no window is ever shown
 }
@@ -56,7 +110,9 @@ Observe :: struct {
 observe_init :: proc(h: ^Host) -> Script_Error {
 	o := &h.observe
 	o.started_ns = platform.now_ns()
-	if value, found := os.lookup_env("TRELLIS_TRACE", context.temp_allocator); found && value != "" && value != "0" {h.trace = true}
+	if value, found := os.lookup_env("TRELLIS_TRACE", context.temp_allocator); found && value != "" && value != "0" {
+		h.trace = {.Startup} if value == "startup" else {.Frames, .Startup}
+	}
 	if value, found := os.lookup_env("TRELLIS_HIDDEN", context.temp_allocator); found && value != "" && value != "0" {o.hidden = true}
 	if dir, found := os.lookup_env("TRELLIS_CAPTURE", context.temp_allocator); found && dir != "" {
 		o.captures_dir = strings.clone(dir)
@@ -160,7 +216,7 @@ script_step :: proc(h: ^Host, now_ns: i64) {
 		if s.commands[s.next].op in AFTER_QUEUED_EVENTS && len(slot.events) > 0 {return}
 		c := s.commands[s.next]
 		s.next += 1
-		if h.trace {fmt.eprintfln("trellis: script at=%.1fms %s", ms_since(h, platform.now_ns()), script_format(c))}
+		if .Frames in h.trace {fmt.eprintfln("trellis: script at=%.1fms %s", ms_since(h, platform.now_ns()), script_format(c))}
 		switch c.op {
 		case .Wait:
 			// From now, not from the tick: a capture before it may have taken a while.
@@ -279,7 +335,12 @@ observe_frame :: proc(h: ^Host, slot: ^Window_Slot, reasons: Frame_Reasons, r: u
 		o.finding_count += 1
 		fmt.eprintfln("trellis: window %d: finding: %v", index, finding)
 	}
-	if h.trace {
+	if presented && !o.startup.ended {
+		startup_lap(h, .First_Frame, done_ns)
+		o.startup.ended = true
+		if .Startup in h.trace {print_startup(h)}
+	}
+	if .Frames in h.trace {
 		present := fmt.tprintf("%.2fms", f64(done_ns - built_ns) / 1e6) if presented else "no"
 		fmt.eprintfln(
 			"trellis: frame window=%d n=%d at=%.1fms why=%s passes=%d cpu=%.2fms present=%s asap=%v findings=%d",
@@ -293,14 +354,48 @@ observe_frame :: proc(h: ^Host, slot: ^Window_Slot, reasons: Frame_Reasons, r: u
 			r.next.asap,
 			len(r.findings),
 		)
-		if presented && !o.first_present {
-			o.first_present = true
-			wall := time.time_to_unix_nano(time.now())
-			fmt.eprintfln("trellis: first present at=%.1fms after host.init, wall clock %d ms since 1970 UTC", ms_since(h, done_ns), wall / 1_000_000)
-		}
 	}
 	if presented && o.captures_dir != "" {
 		capture_window(h, slot, fmt.tprintf("%s/%d-%05d.png", o.captures_dir, index, slot.cx.frame))
+	}
+}
+
+// Ends the startup part that is being measured, at `now_ns`. Does nothing once
+// startup has ended.
+@(private)
+startup_lap :: proc(h: ^Host, part: Startup_Part, now_ns := i64(0)) {
+	s := &h.observe.startup
+	if s.ended {return}
+	now := now_ns if now_ns != 0 else platform.now_ns()
+	s.parts[part] += now - s.lap
+	s.lap = now
+}
+
+@(private)
+print_startup :: proc(h: ^Host) {
+	s := &h.observe.startup
+	total: i64
+	for duration, part in s.parts {
+		total += duration
+		fmt.eprintfln("trellis: startup  %-34s %8.2f ms", STARTUP_LABELS[part], f64(duration) / 1e6)
+		if part == .Before_Init && h.device != nil {
+			fmt.eprintln("trellis: startup  the device, on a thread of its own from here:")
+			for step_time, step in h.device.created_in {
+				fmt.eprintfln("trellis: startup  %-34s %8.2f ms", DEVICE_STEP_LABELS[step], f64(step_time / time.Nanosecond) / 1e6)
+			}
+		}
+	}
+	fmt.eprintfln("trellis: startup  %-34s %8.2f ms", "first present after process start", f64(total) / 1e6)
+}
+
+// Traces how the window in slot `index` presents, and warns when it fell back
+// to a swap chain of its own, which shows stale edges while it is resized.
+@(private)
+observe_presentation :: proc(h: ^Host, index: int) {
+	presentation := gpu.surface_presentation(h.device, h.windows[index].surface)
+	if .Startup in h.trace {fmt.eprintfln("trellis: window %d: presentation %v", index + 1, presentation)}
+	if presentation == .Window {
+		fmt.eprintfln("trellis: window %d: warning: no DirectComposition; the window presents through a swap chain of its own, and a resize shows what the OS paints until the next frame", index + 1)
 	}
 }
 
