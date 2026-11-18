@@ -115,6 +115,21 @@ renderers_agree_on_a_sample_between_texels_of_a_scaled_sprite :: proc(t: ^testin
 	expect_renderers_agree(t, "sample between texels", &list)
 }
 
+// Pixel (695, 316) samples 0.0002 of a filter weight step short of step 125,
+// at 5.5 target pixels per texel, where one step is 8 of 255. Far from the
+// target's origin, the rounding of WARP's uv plane carries it onto step 125.
+@(test)
+renderers_agree_on_a_sample_just_short_of_a_weight_step_far_from_the_origin :: proc(t: ^testing.T) {
+	list := edge_sprites_scene({673.567139, 315.549438, 717.560913, 321.048676})
+	defer draw.list_destroy(&list)
+	for renderer in Renderer {
+		p := render(t, renderer, &list)
+		defer delete(p.img.pixels)
+		expect_pixel(t, p, 695, 316, {103, 103, 103, 255})
+	}
+	expect_renderers_agree(t, "sample short of a weight step", &list)
+}
+
 // 256 sprites, one per 48 px cell, at fractional positions and uniform scales
 // from 0.75 to 5.5 target pixels per texel.
 @(test)
