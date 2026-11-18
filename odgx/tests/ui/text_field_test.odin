@@ -413,3 +413,31 @@ a_warm_frame_with_key_input_allocates_nothing_outside_the_frame_arena_and_the_fi
 	testing.expect_value(t, track.total_allocation_count - before, 0)
 	testing.expect_value(t, ui.text_field_string(&s.field), "")
 }
+
+two_fields_build :: proc(cx: ^ui.Context, s: ^Two_Fields_App) {
+	if ui.v_flex(cx, {pad = ui.pad_all(10), gap = 8}) {
+		ui.text_field(cx, &s.path, placeholder = "Path")
+		ui.text_field(cx, &s.query, placeholder = "Query")
+	}
+}
+
+// The field a press moves focus to draws the caret in that frame, and the
+// field that loses focus stops drawing it in the same frame.
+@(test)
+a_press_on_another_field_draws_one_caret_in_the_field_that_takes_focus :: proc(t: ^testing.T) {
+	h: uitest.Harness
+	uitest.init(&h, {size = {300, 100}})
+	defer uitest.destroy(&h)
+	s: Two_Fields_App
+	uitest.run(&h, &s, two_fields_build)
+	uitest.key(&h, "tab")
+	uitest.run(&h, &s, two_fields_build)
+	testing.expect_value(t, carets(&h), 1)
+
+	query, _ := uitest.find(&h, {role = .Text_Field, name = "Query"})
+	uitest.send(&h, ui.Pointer_Event{kind = .Down, pos = center(query)})
+	uitest.run(&h, &s, two_fields_build) // the press alone, with no release yet
+	testing.expect_value(t, carets(&h), 1)
+	query, _ = uitest.find(&h, {role = .Text_Field, name = "Query"})
+	testing.expect(t, query.focused)
+}
