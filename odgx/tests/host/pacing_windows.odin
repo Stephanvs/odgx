@@ -40,7 +40,7 @@ build_pacing :: proc(cx: ^ui.Context, app: ^Pacing_App) {
 // The refresh period of the display the window titled `title` is on, from the
 // display's current mode; 0 when it cannot be read.
 display_period_ns :: proc(title: win32.wstring) -> i64 {
-	return monitor_period_ns(win32.MonitorFromWindow(win32.FindWindowW(nil, title), .MONITOR_DEFAULTTONEAREST))
+	return monitor_period_ns(win32.MonitorFromWindow(own_window(title), .MONITOR_DEFAULTTONEAREST))
 }
 
 monitor_period_ns :: proc(monitor: win32.HMONITOR) -> i64 {
@@ -179,7 +179,7 @@ paced_run :: proc(t: ^testing.T, beside_rung: bool) -> (run: Paced_Run, ok: bool
 	_, open_err := host.open_window(&h, {title = PACED_TITLE, size = {240, 120}}, &app, build_paced)
 	if !testing.expectf(t, open_err == nil, "host.open_window: %v", open_err) {return}
 	area := slowest_display()
-	win32.SetWindowPos(win32.FindWindowW(nil, win32.L(PACED_TITLE)), nil, area.left + 64, area.top + 64, 0, 0, win32.SWP_NOSIZE | win32.SWP_NOZORDER | win32.SWP_NOACTIVATE)
+	win32.SetWindowPos(own_window(win32.L(PACED_TITLE)), nil, area.left + 64, area.top + 64, 0, 0, win32.SWP_NOSIZE | win32.SWP_NOZORDER | win32.SWP_NOACTIVATE)
 	ringer: Ringer
 	if beside_rung {
 		rung, rung_err := host.open_window(&h, {title = RUNG_TITLE, size = {240, 120}}, &run.rung_frames, build_rung)

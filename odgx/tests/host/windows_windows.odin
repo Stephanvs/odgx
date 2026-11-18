@@ -30,11 +30,23 @@ script_env_clear :: proc() {
 	os.unset_env("TRELLIS_HIDDEN")
 }
 
-// Whether a top-level window titled `title` exists, hidden or not, and whether
-// it is visible now.
+// Whether a top-level window of this process titled `title` exists, hidden or
+// not, and whether it is visible now.
 window_titled :: proc(title: win32.wstring) -> (found, visible: bool) {
-	hwnd := win32.FindWindowW(nil, title)
+	hwnd := own_window(title)
 	return hwnd != nil, hwnd != nil && bool(win32.IsWindowVisible(hwnd))
+}
+
+// The top-level window of this process titled `title`; nil when there is
+// none. Another checkout's tests may run at the same time with windows of the
+// same titles, and FindWindowW alone would find theirs.
+own_window :: proc(title: win32.wstring) -> win32.HWND {
+	for hwnd := win32.FindWindowExW(nil, nil, nil, title); hwnd != nil; hwnd = win32.FindWindowExW(nil, hwnd, nil, title) {
+		process: win32.DWORD
+		win32.GetWindowThreadProcessId(hwnd, &process)
+		if process == win32.GetCurrentProcessId() {return hwnd}
+	}
+	return nil
 }
 
 KEYS_TITLE :: "trellis host keys test"

@@ -13,7 +13,7 @@ CLOSING_TITLE :: "trellis host closing"
 
 // Asks the OS to close a hidden window, as its close button would.
 post_close :: proc(title: win32.wstring) -> bool {
-	hwnd := win32.FindWindowW(nil, title)
+	hwnd := own_window(title)
 	return hwnd != nil && bool(win32.PostMessageW(hwnd, win32.WM_CLOSE, 0, 0))
 }
 
