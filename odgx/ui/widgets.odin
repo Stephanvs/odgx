@@ -930,7 +930,9 @@ list_scrollbar :: proc(cx: ^Context, state: ^List_State, at: Box_Index, rh: f32,
 	th := cx.desc.theme
 	rect := list.slot.rect
 	width := th.metrics.scrollbar_width
-	thumb := clamp(f32(f64(viewport) * f64(viewport) / extent), th.metrics.scrollbar_min_thumb, viewport)
+	// In a list shorter than two minimum thumbs, the minimum gives way, so the
+	// thumb keeps room to travel.
+	thumb := clamp(f32(f64(viewport) * f64(viewport) / extent), min(th.metrics.scrollbar_min_thumb, viewport / 2), viewport)
 	travel := viewport - thumb
 	scrollable := extent - f64(viewport)
 	pos := list_position(state, rh)
