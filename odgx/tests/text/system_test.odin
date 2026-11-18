@@ -338,3 +338,36 @@ distance_field_glyphs_measure_in_em :: proc(t: ^testing.T) {
 	expect_near(t, slot.offset.x * 48, 4 - text.SDF_RANGE_TEXELS)
 	expect_near(t, slot.offset.y * 48, -34 - text.SDF_RANGE_TEXELS)
 }
+
+@(test)
+empty_glyphs_at_any_size_never_fill_the_glyph_table :: proc(t: ^testing.T) {
+	fs: text.Font_Set
+	load_embedded(t, &fs)
+	defer text.font_set_destroy(&fs)
+	s: text.System
+	testing.expect_value(t, text.system_init(&s, &fs), text.Error.None)
+	defer text.system_destroy(&s)
+
+	// 8,192 sizes by four pen phases: 32,768 keys for a space, 128 a frame.
+	text.begin_frame(&s)
+	space := text.shape_cached(&s, " ", .Ui).glyphs[0]
+	text.end_frame(&s)
+	for frame in 0 ..< 256 {
+		text.begin_frame(&s)
+		for i in 0 ..< 128 {
+			n := frame * 128 + i
+			key, _ := text.glyph_key_for(space, f32(1 + n / 4) / 4, f32(n % 4) / 4, .Coverage)
+			_, status := text.glyph(&s, key)
+			if status != .Empty {
+				testing.expectf(t, false, "space at size_q4 %d, phase %d: %v", key.size_q4, key.subpx, status)
+				return
+			}
+		}
+		text.end_frame(&s)
+	}
+
+	text.begin_frame(&s)
+	_, status := glyph_at_14(&s, "H")
+	testing.expect_value(t, status, text.Glyph_Status.Ready)
+	text.end_frame(&s)
+}
