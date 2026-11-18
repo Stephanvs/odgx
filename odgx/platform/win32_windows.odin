@@ -2,6 +2,7 @@
 package platform
 
 import "base:runtime"
+import "core:math"
 import "core:strings"
 import win32 "core:sys/windows"
 import "trellis:draw"
@@ -44,6 +45,7 @@ Win32 :: struct {
 	// In arrival order. Their text lives in `allocator` until pump moves it.
 	pending_input:     [MAX_PENDING_INPUT]Event_Out,
 	pending_input_len: int,
+	cursors:           [ui.Cursor]win32.HCURSOR,
 	wheel_lines:       u32, // per vertical notch; WHEEL_PAGESCROLL scrolls a page
 	wheel_chars:       u32, // per horizontal notch
 	allocator:         runtime.Allocator,
@@ -76,6 +78,18 @@ _init_impl :: proc(p: ^Platform) -> Error {
 	b.allocator = context.allocator
 	b.ctx = context
 	read_wheel_settings(b)
+	// Windows has no grab hand, so dragging content shows the move arrows.
+	cursor_names := [ui.Cursor]rawptr {
+		.Arrow       = win32._IDC_ARROW,
+		.Pointer     = win32._IDC_HAND,
+		.Text        = win32._IDC_IBEAM,
+		.Resize_EW   = win32._IDC_SIZEWE,
+		.Resize_NS   = win32._IDC_SIZENS,
+		.Grab        = win32._IDC_SIZEALL,
+		.Grabbing    = win32._IDC_SIZEALL,
+		.Not_Allowed = win32._IDC_NO,
+	}
+	for name, cursor in cursor_names {b.cursors[cursor] = win32.LoadCursorW(nil, win32.LPCWSTR(name))}
 	b.wake_event = win32.CreateEventW(nil, false, false, nil)
 	if b.wake_event == nil {
 		free(b)
@@ -143,7 +157,35 @@ _window_open_impl :: proc(p: ^Platform, index: int, desc: ui.Window_Desc) -> Err
 	flags: win32.UINT = win32.SWP_NOMOVE | win32.SWP_NOZORDER | win32.SWP_NOACTIVATE
 	win32.SetWindowPos(hwnd, nil, 0, 0, frame.right - frame.left, frame.bottom - frame.top, flags)
 	read_client_size(state)
+	// The state published so far is the zero one, in which no text field has focus.
+	ImmAssociateContextEx(hwnd, nil, 0)
 	return .None
+}
+
+_window_publish_impl :: proc(p: ^Platform, state: ^Window_State, out: ui.Window_Out) {
+	b := (^Win32)(p.backend)
+	hwnd := win32.HWND(state.native)
+	// Otherwise WM_SETCURSOR applies it when the pointer next moves.
+	if out.cursor != state.published.cursor && cursor_in_client(hwnd) {win32.SetCursor(b.cursors[out.cursor])}
+	if out.ime == state.published.ime {return}
+	if out.ime.active != state.published.ime.active {
+		ImmAssociateContextEx(hwnd, nil, IACE_DEFAULT if out.ime.active else 0)
+	}
+	if out.ime.active {place_ime_windows(hwnd, out.ime.caret, state.info.scale)}
+}
+
+// The composition starts at the caret, and the candidate list sits below it
+// without covering it.
+place_ime_windows :: proc(hwnd: win32.HWND, caret: ui.Rect, scale: f32) {
+	himc := ImmGetContext(hwnd)
+	if himc == nil {return}
+	defer ImmReleaseContext(hwnd, himc)
+	r := draw.rect_to_target(caret, scale)
+	area := win32.RECT{i32(math.floor(r.min.x)), i32(math.floor(r.min.y)), i32(math.ceil(r.max.x)), i32(math.ceil(r.max.y))}
+	composition := COMPOSITIONFORM{dwStyle = CFS_POINT, ptCurrentPos = {area.left, area.top}}
+	ImmSetCompositionWindow(himc, &composition)
+	candidates := CANDIDATEFORM{dwStyle = CFS_EXCLUDE, ptCurrentPos = {area.left, area.bottom}, rcArea = area}
+	ImmSetCandidateWindow(himc, &candidates)
 }
 
 _window_show_impl :: proc(p: ^Platform, state: ^Window_State, activate: bool) {
@@ -320,6 +362,12 @@ window_proc :: proc "system" (hwnd: win32.HWND, msg: win32.UINT, wparam: win32.W
 	switch msg {
 	case win32.WM_SETTINGCHANGE:
 		read_wheel_settings(b)
+	case win32.WM_SETCURSOR:
+		// Elsewhere (a resize border) DefWindowProc picks the cursor.
+		if win32.LOWORD(lparam) == win32.HTCLIENT {
+			win32.SetCursor(b.cursors[state.published.cursor])
+			return 1
+		}
 	case win32.WM_GETMINMAXINFO:
 		// The frame around the client area, as it is now: it differs per chrome and per scale.
 		window, client: win32.RECT

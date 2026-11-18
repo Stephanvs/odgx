@@ -33,7 +33,9 @@
 //                            WM_IME_* to ui.Ime_Event; non-client mouse messages over the
 //                            caption buttons translated to pointer events for hover looks
 //   win32_imm_windows.odin   imm32 bindings Odin does not ship: ImmGetContext, ImmReleaseContext,
-//                            ImmGetCompositionStringW, ImmSetCompositionWindow, ImmSetCandidateWindow
+//                            ImmGetCompositionStringW, ImmSetCompositionWindow, ImmSetCandidateWindow,
+//                            ImmAssociateContextEx (the input method is off while no text field
+//                            has focus, so shortcuts reach the UI)
 //   appkit_darwin.odin       NSApplication and NSWindow (full-size content view, transparent title
 //                            bar, traffic lights inset to the bar); an NSView subclass backed by a
 //                            CAMetalLayer that implements NSTextInputClient from the published
@@ -151,7 +153,9 @@ window_info :: proc(p: ^Platform, w: Window) -> Window_Info {
 // regions) and applies what changed. Idempotent: publishing the same state
 // twice does nothing the second time.
 window_publish :: proc(p: ^Platform, w: Window, out: ^ui.Window_Out) {
-	unimplemented()
+	state := window_state(p, w)
+	_window_publish_impl(p, state, out^)
+	state.published = out^
 }
 
 // Minimize, maximize, close. Clipboard and Open_Window actions are the host's.

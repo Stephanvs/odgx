@@ -30,6 +30,10 @@ _window_close_impl :: proc(p: ^Platform, closed: Window) {
 	unimplemented()
 }
 
+_window_publish_impl :: proc(p: ^Platform, state: ^Window_State, out: ui.Window_Out) {
+	unimplemented()
+}
+
 _surface_target_impl :: proc(state: ^Window_State) -> gpu.Target {
 	unimplemented()
 }
