@@ -38,13 +38,16 @@ a_hover_fades_in_over_real_time_and_stops_asking_for_frames_when_it_ends :: proc
 	testing.expect_value(t, fill_of(r), draw.Color{0x2f, 0x35, 0x3f, 0xff})
 	testing.expect(t, r.next.asap, "a running fade asks for the next frame")
 
-	// 0.825^24 < 0.01, where the fade snaps to its end.
+	// The two fills are 8 levels apart in every channel, so the last frame that
+	// changes a pixel is the first with 8 * 0.825^n under half a level: n = 15.
+	// That frame ends the fade, and no frame after it is asked for.
 	frames := 1
 	for r.next.asap && frames < 100 {
 		r = uitest.run(&h, &s, fade_build)
 		frames += 1
 	}
-	testing.expect_value(t, frames, 24)
+	testing.expect_value(t, frames, 15)
+	testing.expect(t, r.present, "the frame that ends the fade changes the screen")
 	testing.expect_value(t, fill_of(r), draw.Color{0x36, 0x3c, 0x46, 0xff}) // element_hover
 	idle := uitest.run(&h, &s, fade_build)
 	testing.expect(t, !idle.next.asap && !idle.present, "a finished fade asks for nothing")
