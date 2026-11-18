@@ -394,7 +394,8 @@ collect :: proc(cx: ^Context, f: ^Frame) {
 			node_of[i] = parent_node
 		}
 		if b.role == .Dialog && .Focus_Scope in b.flags {r.modal, r.modal_layer = b.id, b.layer}
-		if b.senses == {} {continue}
+		// A disabled control takes a press whether or not it senses anything.
+		if b.senses == {} && .Disabled not_in b.flags {continue}
 		room := b.scroll_room
 		if .Scroll in b.senses && b.flags & {.Scroll_X, .Scroll_Y} == {} {room = ~Scroll_Room{}}
 		append(&r.hitboxes, Hitbox{id = b.id, box = i, rect = draw.rect_intersect(b.rect, b.clip), senses = b.senses, room = room, layer = b.layer, overlay = f.boxes[f.layer_roots[b.layer]].id if b.layer > 0 else 0, disabled = .Disabled in b.flags})

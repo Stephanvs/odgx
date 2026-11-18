@@ -187,7 +187,9 @@ Hitbox :: struct {
 	layer:   u8,
 	overlay: Id, // the overlay root this box belongs to; 0 = base layer
 	// A disabled control takes a press and clicks nothing: no box under it is
-	// pressed. Hover still reaches it, and the boxes under it, as before.
+	// pressed. It has a hit box even when it senses nothing (a list item that
+	// holds only a label). Hover and scrolls still reach it and the boxes under
+	// it, so its tooltip shows and the list it is in scrolls.
 	disabled: bool,
 }
 
