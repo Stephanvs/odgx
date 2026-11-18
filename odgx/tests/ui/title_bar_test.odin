@@ -1,6 +1,7 @@
 package ui_test
 
 import "core:testing"
+import "trellis:draw"
 import "trellis:ui"
 import "trellis:uitest"
 
@@ -71,4 +72,30 @@ a_caption_button_click_is_a_window_action_on_linux_and_none_on_windows :: proc(t
 			testing.expect(t, toggles)
 		}
 	}
+}
+
+// The zone the OS gets for a physical pixel column, found the way the
+// platform finds it: the first region that holds the pixel in logical px.
+zone_at_column :: proc(out: ^ui.Window_Out, x: f32, scale: f32) -> ui.Hit_Zone {
+	p := draw.to_logical({x, 10}, scale)
+	for region in out.regions[:out.region_count] {
+		if draw.rect_contains(region.rect, p) {return region.zone}
+	}
+	return .Client
+}
+
+// At 125% in a 399 px window, Close starts at x = 353, which paint snaps to
+// physical column round(441.25) = 441, and Maximize at 307, column 384. A
+// column answers with the zone of the button painted in it.
+@(test)
+a_caption_button_answers_for_every_pixel_it_paints_at_a_fractional_scale :: proc(t: ^testing.T) {
+	h: uitest.Harness
+	uitest.init(&h, {size = {399, 300}, scale = 1.25, os = .Windows})
+	defer uitest.destroy(&h)
+	s: Title_App
+	r := uitest.run(&h, &s, title_build)
+	testing.expect_value(t, zone_at_column(r.out, 440, 1.25), ui.Hit_Zone.Maximize)
+	testing.expect_value(t, zone_at_column(r.out, 441, 1.25), ui.Hit_Zone.Close)
+	testing.expect_value(t, zone_at_column(r.out, 383, 1.25), ui.Hit_Zone.Minimize)
+	testing.expect_value(t, zone_at_column(r.out, 384, 1.25), ui.Hit_Zone.Maximize)
 }
