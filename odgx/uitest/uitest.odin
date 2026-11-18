@@ -12,6 +12,7 @@ package uitest
 
 import "core:fmt"
 import "core:math"
+import "core:mem/virtual"
 import "core:strings"
 import "trellis:draw"
 import "trellis:text"
@@ -41,6 +42,7 @@ Harness :: struct {
 	size:           ui.Logical, // the window's size now: desc.size until `resize` changes it
 	scale:          f32,
 	queue:          [dynamic]ui.Event,
+	event_arena:    virtual.Arena, // the strings of queued events (see send)
 	pointer:        ui.Logical,
 	clipboard:      string,
 	presented_hash: u64,
@@ -93,6 +95,7 @@ destroy :: proc(h: ^Harness) {
 	if h.desc.fonts == nil {text.font_set_destroy(&h.fonts)}
 	if h.desc.store == nil {draw.retained_store_destroy(&h.store)}
 	delete(h.queue)
+	virtual.arena_destroy(&h.event_arena)
 	delete(h.clipboard)
 	h^ = {}
 }
@@ -132,7 +135,10 @@ run :: proc(h: ^Harness, user: ^$T, build: proc(cx: ^ui.Context, user: ^T)) -> u
 			}
 		}
 		h.time_ns += frame_ns
-		if len(h.queue) == 0 {return r}
+		if len(h.queue) == 0 {
+			free_all(virtual.arena_allocator(&h.event_arena))
+			return r
+		}
 	}
 }
 
@@ -153,17 +159,24 @@ advance :: proc(h: ^Harness, ms: i64) {
 	h.time_ns += ms * 1_000_000
 }
 
+// Every pointer event carries the harness clock as its time, so two clicks
+// queued before one `run` are a double click, and `advance` between them
+// pulls them apart.
 pointer_move :: proc(h: ^Harness, pos: ui.Logical) {
-	unimplemented()
+	append(&h.queue, ui.Pointer_Event{kind = .Move, pos = pos, time_ns = h.time_ns})
+	h.pointer = pos
 }
 
 // Queues a move to the center of `target`, then a press and a release.
 click :: proc(h: ^Harness, target: Node, button := ui.Mouse_Button.Left) {
-	unimplemented()
+	click_at(h, (target.rect.min + target.rect.max) / 2, button)
 }
 
+// Queues a move to `pos`, then a press and a release there.
 click_at :: proc(h: ^Harness, pos: ui.Logical, button := ui.Mouse_Button.Left) {
-	unimplemented()
+	pointer_move(h, pos)
+	append(&h.queue, ui.Pointer_Event{kind = .Down, pos = pos, button = button, time_ns = h.time_ns})
+	append(&h.queue, ui.Pointer_Event{kind = .Up, pos = pos, button = button, time_ns = h.time_ns})
 }
 
 // Queues key down and key up for each keystroke of `chord`, in keymap syntax
@@ -182,8 +195,11 @@ type_text :: proc(h: ^Harness, s: string) {
 	unimplemented()
 }
 
+// Queues one wheel notch's worth of scrolling at `pos`, where the pointer then
+// is. +y scrolls content up, as the wheel turned toward the user does.
 scroll :: proc(h: ^Harness, pos: ui.Logical, delta: ui.Logical) {
-	unimplemented()
+	append(&h.queue, ui.Scroll_Event{pos = pos, delta = delta})
+	h.pointer = pos
 }
 
 // Resizes the window, as dragging its edge or moving it to another monitor
@@ -201,9 +217,31 @@ resize :: proc(h: ^Harness, size: ui.Logical, scale: f32 = 0) {
 //     uitest.send(&h, ui.Ime_Event{kind = .Compose, text = "にほ", caret = 6})
 //     uitest.send(&h, ui.Key_Event{key = .Q, mods = {.Ctrl, .Alt}, down = true, text = "@"})
 //
-// Strings in the event are copied, so a temporary is a fine argument.
+// Strings in the event are copied, so a temporary is a fine argument. The
+// copies live until the queue is empty again at the end of a `run`.
 send :: proc(h: ^Harness, event: ui.Event) {
-	unimplemented()
+	a := virtual.arena_allocator(&h.event_arena)
+	e := event
+	switch &v in e {
+	case ui.Key_Event:
+		v.text = strings.clone(v.text, a)
+	case ui.Text_Event:
+		v.text = strings.clone(v.text, a)
+	case ui.Ime_Event:
+		v.text = strings.clone(v.text, a)
+	case ui.Clipboard_Event:
+		v.text = strings.clone(v.text, a)
+	case ui.Drop_Event:
+		paths := make([]string, len(v.paths), a)
+		for p, i in v.paths {paths[i] = strings.clone(p, a)}
+		v.paths = paths
+	case ui.Pointer_Event:
+		if v.kind != .Leave {h.pointer = v.pos}
+	case ui.Scroll_Event:
+		h.pointer = v.pos
+	case ui.Pinch_Event, ui.Window_Event:
+	}
+	append(&h.queue, e)
 }
 
 // Empty fields match anything. `within` requires an ancestor with that role.
