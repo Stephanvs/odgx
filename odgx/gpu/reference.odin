@@ -37,12 +37,9 @@ import "trellis:draw"
 // result of `capture`. The list must be self-contained, as for capture_list:
 // every atlas page it samples is in its uploads (uitest.last_draw provides
 // that), and the pages have the default sizes of Device_Desc. `store` supplies
-// the instances of the retained layers the list draws. It may be nil when the
-// list holds no Cmd_Retained.
-//
-// It draws what the Direct3D backend draws today: Rect, Shadow, Glyph, and
-// Image. Glyph_Sdf, Line, and Cmd_Retained draw nothing yet, here and in the
-// backend; a later unit adds them to both.
+// the instances of the retained layers the list draws, as a retained_sync just
+// before the draw would leave their buffers. A Cmd_Retained whose layer is gone
+// draws nothing, and so does every Cmd_Retained when `store` is nil.
 reference_render :: proc(list: ^draw.List, store: ^draw.Retained_Store, allocator := context.allocator) -> (image.Image, Error) {
 	if list.size_px.x <= 0 || list.size_px.y <= 0 {return {}, .Surface_Failed}
 	atlases, atlas_err := reference_atlases(list, allocator)
@@ -57,27 +54,48 @@ reference_render :: proc(list: ^draw.List, store: ^draw.Retained_Store, allocato
 		for c in 0 ..< 4 {pixels[i + c] = unorm8(clear[c])}
 	}
 
+	target := Target_Pixels{pixels[:], width, height}
 	for cmd in list.cmds {
 		switch run in cmd {
 		case draw.Cmd_Instances:
 			first := min(int(run.first), len(list.instances))
 			last := min(first + int(run.count), len(list.instances))
-			for inst in list.instances[first:last] {
-				shade := SHADERS[inst.kind]
-				if shade == nil {continue}
-				v := vertex(list, inst)
-				x0, x1 := covered_pixels(v.quad.x, v.quad.z, width)
-				y0, y1 := covered_pixels(v.quad.y, v.quad.w, height)
-				for y in y0 ..< y1 {
-					for x in x0 ..< x1 {
-						blend(pixels[(y * width + x) * 4:][:4], shade(&v, &atlases, {f32(x), f32(y)} + 0.5))
-					}
-				}
-			}
+			for inst in list.instances[first:last] {draw_instance(target, list, &atlases, inst)}
 		case draw.Cmd_Retained:
+			// The store's CPU copy is what a synced layer buffer holds.
+			layer := draw.retained_layer(store, run.layer) if store != nil else nil
+			if layer == nil {continue}
+			first := min(int(run.first), len(layer.instances))
+			last := min(first + int(run.count), len(layer.instances))
+			for inst in layer.instances[first:last] {
+				placed := inst
+				placed.clip, placed.xform = run.clip, run.xform
+				draw_instance(target, list, &atlases, placed)
+			}
 		}
 	}
 	return image.Image{width = width, height = height, channels = 4, depth = 8, pixels = pixels}, .None
+}
+
+@(private = "file")
+Target_Pixels :: struct {
+	pixels:        []u8, // RGBA8, rows top to bottom
+	width, height: int,
+}
+
+// Shades every pixel the instance's quad covers and blends it into the target.
+@(private = "file")
+draw_instance :: proc(target: Target_Pixels, list: ^draw.List, atlases: ^Reference_Atlases, inst: draw.Instance) {
+	shade := SHADERS[inst.kind]
+	if shade == nil {return}
+	v := vertex(list, inst)
+	x0, x1 := covered_pixels(v.quad.x, v.quad.z, target.width)
+	y0, y1 := covered_pixels(v.quad.y, v.quad.w, target.height)
+	for y in y0 ..< y1 {
+		for x in x0 ..< x1 {
+			blend(target.pixels[(y * target.width + x) * 4:][:4], shade(&v, atlases, {f32(x), f32(y)} + 0.5))
+		}
+	}
 }
 
 // What the vertex stage hands the pixel stage for one instance, as in ui.hlsl.

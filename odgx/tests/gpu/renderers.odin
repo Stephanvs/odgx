@@ -14,9 +14,9 @@ Renderer :: enum {
 }
 
 @(rodata)
-RENDER := [Renderer]proc(list: ^draw.List) -> (image.Image, gpu.Error) {
-	.Capture_List = proc(list: ^draw.List) -> (image.Image, gpu.Error) {return gpu.capture_list(list, nil)},
-	.Reference_Render = proc(list: ^draw.List) -> (image.Image, gpu.Error) {return gpu.reference_render(list, nil)},
+RENDER := [Renderer]proc(list: ^draw.List, store: ^draw.Retained_Store) -> (image.Image, gpu.Error) {
+	.Capture_List = proc(list: ^draw.List, store: ^draw.Retained_Store) -> (image.Image, gpu.Error) {return gpu.capture_list(list, store)},
+	.Reference_Render = proc(list: ^draw.List, store: ^draw.Retained_Store) -> (image.Image, gpu.Error) {return gpu.reference_render(list, store)},
 }
 
 // One renderer's picture of a list. Pixel (x, y) has its center at (x + 0.5, y + 0.5).
@@ -25,9 +25,10 @@ Picture :: struct {
 	img:      image.Image,
 }
 
-// Draws `list` with `renderer`. The caller deletes the pixels.
-render :: proc(t: ^testing.T, renderer: Renderer, list: ^draw.List, loc := #caller_location) -> Picture {
-	img, err := RENDER[renderer](list)
+// Draws `list` with `renderer`, its retained layers from `store`. The caller
+// deletes the pixels.
+render :: proc(t: ^testing.T, renderer: Renderer, list: ^draw.List, store: ^draw.Retained_Store = nil, loc := #caller_location) -> Picture {
+	img, err := RENDER[renderer](list, store)
 	testing.expectf(t, err == .None, "%v failed: %v", renderer, err, loc = loc)
 	size := [2]int{img.width, img.height}
 	testing.expectf(t, size == {int(list.size_px.x), int(list.size_px.y)}, "%v drew %v pixels for a list of %v", renderer, size, list.size_px, loc = loc)
@@ -51,10 +52,10 @@ expect_pixel :: proc(t: ^testing.T, p: Picture, x, y: int, expected: [4]u8, tole
 
 // Renders `list` with both renderers and expects every channel of every pixel
 // to agree within GOLDEN_TOLERANCE. Logs the largest difference.
-expect_renderers_agree :: proc(t: ^testing.T, scene: string, list: ^draw.List, loc := #caller_location) {
-	backend := render(t, .Capture_List, list, loc)
+expect_renderers_agree :: proc(t: ^testing.T, scene: string, list: ^draw.List, store: ^draw.Retained_Store = nil, loc := #caller_location) {
+	backend := render(t, .Capture_List, list, store, loc)
 	defer delete(backend.img.pixels)
-	reference := render(t, .Reference_Render, list, loc)
+	reference := render(t, .Reference_Render, list, store, loc)
 	defer delete(reference.img.pixels)
 	if len(backend.img.pixels) != len(reference.img.pixels) || len(backend.img.pixels) == 0 {
 		testing.expectf(t, false, "%s: the renderers return %d and %d bytes", scene, len(backend.img.pixels), len(reference.img.pixels), loc = loc)

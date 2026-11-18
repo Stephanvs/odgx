@@ -50,10 +50,13 @@ SWAP_CHAIN_FLAGS :: dxgi.SWAP_CHAIN{.FRAME_LATENCY_WAITABLE_OBJECT}
 
 // The cbuffer `Draw` of ui.hlsl, rewritten before each instanced draw.
 Draw_Constants :: struct {
-	target_size:    [2]f32,
-	first_instance: u32,
-	_:              u32,
+	target_size:         [2]f32,
+	first_instance:      u32,
+	retained:            b32, // a Cmd_Retained: retained_clip_xform replaces each instance's indices
+	retained_clip_xform: u32, // clip in bits 0..15, xform in bits 16..31
+	_:                   [3]u32,
 }
+#assert(size_of(Draw_Constants) == 32)
 
 Structured_Buffer :: struct {
 	buffer:   ^d3d11.IBuffer,
@@ -78,6 +81,13 @@ D3D11_Device :: struct {
 	constants:     ^d3d11.IBuffer,
 	tables:        [Table]Structured_Buffer,
 	atlases:       [draw.Atlas_Kind]Atlas,
+}
+
+// One retained layer's instances: a default-usage structured buffer, rewritten
+// by dirty range with UpdateSubresource.
+D3D11_Layer :: struct {
+	buffer: ^d3d11.IBuffer,
+	view:   ^d3d11.IShaderResourceView,
 }
 
 D3D11_Surface :: struct {
@@ -377,6 +387,50 @@ _upload_impl :: proc(d: ^Device, list: ^draw.List) -> Status {
 	return .Ok
 }
 
+_layer_create_impl :: proc(d: ^Device, state: ^Layer_State) -> Status {
+	b := (^D3D11_Device)(d.backend)
+	layer := new(D3D11_Layer)
+	if layer == nil {return .Device_Lost}
+	state.backend = layer
+	desc := d3d11.BUFFER_DESC {
+		ByteWidth           = u32(state.capacity * size_of(draw.Instance)),
+		Usage               = .DEFAULT,
+		BindFlags           = {.SHADER_RESOURCE},
+		MiscFlags           = {.BUFFER_STRUCTURED},
+		StructureByteStride = size_of(draw.Instance),
+	}
+	if hr := b.device->CreateBuffer(&desc, nil, &layer.buffer); hr < 0 {return status_of(hr)}
+	view := d3d11.SHADER_RESOURCE_VIEW_DESC {
+		Format        = .UNKNOWN,
+		ViewDimension = .BUFFER,
+	}
+	view.Buffer.NumElements = u32(state.capacity)
+	if hr := b.device->CreateShaderResourceView(layer.buffer, &view, &layer.view); hr < 0 {return status_of(hr)}
+	return .Ok
+}
+
+_layer_destroy_impl :: proc(d: ^Device, state: ^Layer_State) {
+	layer := (^D3D11_Layer)(state.backend)
+	if layer == nil {return}
+	release(&layer.view)
+	release(&layer.buffer)
+	free(layer)
+	state.backend = nil
+}
+
+_layer_write_impl :: proc(d: ^Device, state: ^Layer_State, first: int, instances: []draw.Instance) -> Status {
+	b := (^D3D11_Device)(d.backend)
+	layer := (^D3D11_Layer)(state.backend)
+	box := d3d11.BOX {
+		left   = u32(first * size_of(draw.Instance)),
+		right  = u32((first + len(instances)) * size_of(draw.Instance)),
+		bottom = 1,
+		back   = 1,
+	}
+	b.ctx->UpdateSubresource(layer.buffer, 0, &box, raw_data(instances), 0, 0)
+	return .Ok
+}
+
 _render_impl :: proc(d: ^Device, state: ^Surface_State, list: ^draw.List) -> Status {
 	b := (^D3D11_Device)(d.backend)
 	sb := (^D3D11_Surface)(state.backend)
@@ -411,6 +465,7 @@ _render_impl :: proc(d: ^Device, state: ^Surface_State, list: ^draw.List) -> Sta
 	ctx->PSSetShaderResources(3, len(atlases), &atlases[draw.Atlas_Kind(0)])
 	ctx->PSSetSamplers(0, 1, &b.sampler)
 
+	target_size := [2]f32{f32(state.size_px.x), f32(state.size_px.y)}
 	for cmd in list.cmds {
 		switch c in cmd {
 		case draw.Cmd_Instances:
@@ -418,13 +473,26 @@ _render_impl :: proc(d: ^Device, state: ^Surface_State, list: ^draw.List) -> Sta
 			count := min(int(c.count), instance_count - first)
 			if count <= 0 {continue}
 			constants := Draw_Constants {
-				target_size    = {f32(state.size_px.x), f32(state.size_px.y)},
+				target_size    = target_size,
 				first_instance = c.first,
 			}
 			write_buffer(b, b.constants, mem.ptr_to_bytes(&constants)) or_return
 			ctx->DrawInstanced(4, u32(count), 0, 0)
 		case draw.Cmd_Retained:
-		// Layer buffers arrive with retained_sync; until then a retained draw shows nothing.
+			layer := synced_layer(d, c.layer)
+			if layer == nil {continue}
+			count := min(int(c.count), layer.capacity - int(c.first))
+			if count <= 0 {continue}
+			constants := Draw_Constants {
+				target_size         = target_size,
+				first_instance      = c.first,
+				retained            = true,
+				retained_clip_xform = u32(c.clip) | u32(c.xform) << 16,
+			}
+			write_buffer(b, b.constants, mem.ptr_to_bytes(&constants)) or_return
+			ctx->VSSetShaderResources(0, 1, &(^D3D11_Layer)(layer.backend).view)
+			ctx->DrawInstanced(4, u32(count), 0, 0)
+			ctx->VSSetShaderResources(0, 1, &b.tables[.Instances].view)
 		}
 	}
 

@@ -32,6 +32,18 @@ _upload_impl :: proc(d: ^Device, list: ^draw.List) -> Status {
 	unimplemented()
 }
 
+_layer_create_impl :: proc(d: ^Device, state: ^Layer_State) -> Status {
+	unimplemented()
+}
+
+_layer_destroy_impl :: proc(d: ^Device, state: ^Layer_State) {
+	unimplemented()
+}
+
+_layer_write_impl :: proc(d: ^Device, state: ^Layer_State, first: int, instances: []draw.Instance) -> Status {
+	unimplemented()
+}
+
 _render_impl :: proc(d: ^Device, state: ^Surface_State, list: ^draw.List) -> Status {
 	unimplemented()
 }

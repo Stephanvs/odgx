@@ -47,7 +47,9 @@ struct Xform {
 cbuffer Draw : register(b0) {
 	float2 target_size;
 	uint   first_instance;
-	uint   draw_pad;
+	uint   retained;            // a Cmd_Retained: retained_clip_xform replaces each instance's indices
+	uint   retained_clip_xform; // clip in bits 0..15, xform in bits 16..31
+	uint3  draw_pad;
 };
 
 StructuredBuffer<Instance> instances   : register(t0);
@@ -84,8 +86,9 @@ Varyings vs_main(uint vertex_id : SV_VertexID, uint instance_id : SV_InstanceID)
 	Instance inst = instances[first_instance + instance_id];
 	uint  kind  = (inst.page_kind_flags >> 16) & 0xff;
 	uint  flags = inst.page_kind_flags >> 24;
-	Xform xf    = xforms[inst.clip_xform >> 16];
-	float4 clip = clips[inst.clip_xform & 0xffff];
+	uint  clip_xform = retained != 0 ? retained_clip_xform : inst.clip_xform;
+	Xform xf    = xforms[clip_xform >> 16];
+	float4 clip = clips[clip_xform & 0xffff];
 
 	float4 bounds = float4(inst.rect.xy * xf.scale + xf.offset, inst.rect.zw * xf.scale + xf.offset);
 	if (flags & FLAG_PIXEL_SNAP) {

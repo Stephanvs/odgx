@@ -31,6 +31,9 @@
 //   output   premultiplied alpha; blend ONE, INV_SRC_ALPHA; target B8G8R8A8_UNORM with no
 //            sRGB view, so blending happens in sRGB space, as in browsers and Zed, and
 //            theme colors and translucent overlays look the way their hex values were picked
+//   retained a Cmd_Retained draws from its layer's buffer in place of the frame's
+//            instances, and the command's clip and xform replace each instance's own
+//            indices (an instance's xform in a layer is 0, as retained_write asserts)
 //   tables   clips and xforms in structured buffers (D3D11, Metal) or buffer textures
 //            read with texelFetch (GL 3.3). Not a uniform block: GL 3.3 only guarantees
 //            16 KiB per block, which 4,096 clip rectangles alone would overflow.
@@ -190,10 +193,14 @@ device_create :: proc(desc: Device_Desc) -> (^Device, Error) {
 	return d, .None
 }
 
-// Destroys every surface still alive, then the device.
+// Destroys every surface still alive and every layer buffer, then the device.
 device_destroy :: proc(d: ^Device) {
 	for &state in d.surfaces {
 		if state.alive {_surface_destroy_impl(d, &state)}
+		state = {}
+	}
+	for &state in d.layers {
+		if state.backend != nil {_layer_destroy_impl(d, &state)}
 		state = {}
 	}
 	_device_destroy_impl(d)
@@ -265,16 +272,45 @@ check_upload :: proc(desc: Device_Desc, u: draw.Texture_Upload) {
 // Brings every layer's GPU buffer up to date: uploads dirty ranges, creates
 // buffers for new layers, frees buffers whose generation is gone. Idempotent.
 // Every failure is Device_Lost, because the host answers it by recreating the device.
+//
+// A new buffer, for a new layer or on a new device, receives the layer's whole
+// [0, count), whatever its dirty range, so a recreated device converges without
+// help. A layer whose capacity exceeds MAX_INSTANCES is a programmer error.
 retained_sync :: proc(d: ^Device, store: ^draw.Retained_Store) -> Status {
-	unimplemented()
+	for &layer, slot in store.layers {
+		state := &d.layers[slot]
+		if state.backend != nil && (!layer.alive || state.generation != layer.generation) {
+			_layer_destroy_impl(d, state)
+			state^ = {}
+		}
+		if !layer.alive {continue}
+
+		lo, hi := layer.dirty_lo, layer.dirty_hi
+		if state.backend == nil {
+			ensure(len(layer.instances) <= MAX_INSTANCES, "gpu.retained_sync: a retained layer holds at most gpu.MAX_INSTANCES instances")
+			state^ = {generation = layer.generation, capacity = len(layer.instances)}
+			if _layer_create_impl(d, state) != .Ok {
+				_layer_destroy_impl(d, state)
+				state^ = {}
+				return .Device_Lost
+			}
+			lo, hi = 0, layer.count
+		}
+		if lo < hi {
+			if _layer_write_impl(d, state, lo, layer.instances[lo:hi]) != .Ok {return .Device_Lost}
+		}
+		if layer.dirty_lo < layer.dirty_hi {draw.retained_mark_synced(&layer)}
+	}
+	return .Ok
 }
 
 // Draws the list's commands in order into the surface and presents. One
 // instanced draw per Cmd_Instances run (instances, clips, and xforms uploaded
 // with WRITE_DISCARD) and one per Cmd_Retained. Instances past the device's
-// max_instances are not drawn. Until retained_sync exists, Cmd_Retained draws
-// nothing. Every failure is Device_Lost, because the host answers it by
-// recreating the device.
+// max_instances are not drawn. A Cmd_Retained draws its layer's buffer as the
+// last retained_sync left it; a layer with no buffer of its generation (never
+// synced, or destroyed since) draws nothing. Every failure is Device_Lost,
+// because the host answers it by recreating the device.
 render :: proc(d: ^Device, s: Surface, list: ^draw.List) -> Status {
 	return _render_impl(d, surface_state(d, s), list)
 }
@@ -296,8 +332,22 @@ capture_list :: proc(list: ^draw.List, store: ^draw.Retained_Store, adapter := A
 	defer device_destroy(d)
 	s, surface_err := surface_create(d, Offscreen_Target{list.size_px}, list.size_px)
 	if surface_err != .None {return {}, surface_err}
-	if upload(d, list) != .Ok || render(d, s, list) != .Ok {return {}, .Device_Lost}
+	if upload(d, list) != .Ok {return {}, .Device_Lost}
+	if store != nil && retained_sync(d, store) != .Ok {return {}, .Device_Lost}
+	if render(d, s, list) != .Ok {return {}, .Device_Lost}
 	return capture(d, s, allocator)
+}
+
+// The buffer of the layer `handle` names, or nil when the device holds none of
+// that layer's generation: it was never synced, or was destroyed since. A
+// draw.Retained holds its slot in the low 16 bits and its generation in the high 16.
+@(private)
+synced_layer :: proc(d: ^Device, handle: draw.Retained) -> ^Layer_State {
+	slot, generation := int(u32(handle) & 0xFFFF), u16(u32(handle) >> 16)
+	if slot >= len(d.layers) {return nil}
+	state := &d.layers[slot]
+	if state.backend == nil || state.generation != generation {return nil}
+	return state
 }
 
 // Bytes per texel of each atlas array.
