@@ -2,7 +2,7 @@
 
 Trellis is the working name: the frame a canopy grows on. It is an immediate-mode core with the RAD Debugger's mechanism, GPUI's vocabulary, and Zed's look. One deliberate change sits at the center: input is routed before the build, against the previous frame's layout in paint order, and every frame that consumed input is rebuilt once before it is shown.
 
-**Status.** This is a design. Nothing is implemented: every procedure body in the Odin files next to this plan is `unimplemented()`. Those files do type-check, examples included, for Windows, macOS, and Linux targets. That was the first half of milestone M0; nothing has been linked or run.
+**Status.** Implementation is under way. The milestone table in section 3 marks what is done. A procedure that is not implemented yet is a stub that stops the program with `not yet implemented`.
 
 Contents: 1 Decisions. 2 Repository, packages, build. 3 Milestones. 4 Testing and seeing what was rendered. 5 How the design answers the hard questions. 6 Decisions still open.
 
@@ -42,7 +42,7 @@ Clips and transforms are indices and atlas pages are array slices, so nothing sp
 
 Output is premultiplied, with blend `ONE, INV_SRC_ALPHA`, into a UNORM target. Blending in sRGB space, as browsers and Zed do, makes theme colors and translucent overlays look the way their hex values were chosen. Axis-aligned quads are clamped to their clip in the vertex shader, so clipping costs no discard. Drift between the three files is caught by golden-image tests per backend (section 4).
 
-- DXBC is produced by `tools/build shaders`, which calls `D3DCompile` through `vendor:directx/d3d_compiler`. The blobs are checked in, and a check fails when `ui.hlsl` changes without them, so a normal build needs no Windows SDK and startup compiles nothing.
+- DXBC is produced by `tools/task shaders`, which calls `D3DCompile` through `vendor:directx/d3d_compiler`. The blobs are checked in, and a check fails when `ui.hlsl` changes without them, so a normal build needs no Windows SDK and startup compiles nothing.
 - On macOS, `xcrun metal` builds the `.metallib`.
 - GLSL compiles at startup; drivers cache it.
 
@@ -154,13 +154,13 @@ canopy/                         repository root
 │  ├─ uitest/                   the headless harness
 │  ├─ examples/                 hello, workbench (with its icon font), workbench_test, graph_view
 │  ├─ tests/                    draw, text, ui, gpu (goldens under tests/gpu/golden/<backend>/)
-│  └─ tools/build/              build.odin: check | test | examples | shaders | goldens
+│  └─ tools/task/               task.odin: check | test | examples | shaders | goldens
 └─ app/                         the Canopy application; uses trellis only through the collection
    ├─ README.md
    ├─ src/                      main, plus domain packages: repo/ (git, tree-sitter), graph/, workbench/
    ├─ vendor/tree-sitter/       C sources and the script that builds the static library
    ├─ tests/
-   └─ tools/build/
+   └─ tools/task/
 ```
 
 ### 2.2 Packages
@@ -179,32 +179,20 @@ host ──► platform ──► ui ──► text ──► draw
 
 ### 2.3 Build commands
 
-Run these from `trellis/`, Windows first. Long outputs go to a file, so they do not flood a terminal or an agent's context.
+Run these from `trellis/`, Windows first. Each task prints one line per item and writes the full output to a file under `build/`, so long output does not flood a terminal or an agent's context.
 
-They need Odin dev-2026-11 or later. On Windows, everything except `odin check` also needs the MSVC C++ build tools (the "Desktop development with C++" workload of Visual Studio, or the standalone Build Tools), because Odin links with them.
-
-Type-checking needs no linker, so it runs on any machine and for any target. One package:
+They need Odin dev-2026-11 or later. On Windows they also need the MSVC C++ build tools (the "Desktop development with C++" workload of Visual Studio, or the standalone Build Tools), because Odin links with them.
 
 ```
-odin check ui -no-entry-point -collection:trellis=. -vet -strict-style
-```
-
-Every package and example in one pass. Add `-target:darwin_arm64` or `-target:linux_amd64` to check the code another OS would compile:
-
-```
-odin check draw text ui platform gpu host uitest examples/hello examples/workbench examples/graph_view examples/workbench_test -workspace -no-entry-point -collection:trellis=. -vet -strict-style
-```
-
-The rest build and run:
-
-```
-odin run tools/build -collection:trellis=. -- check               the check above, for all three OS targets
-odin test tests/ui -collection:trellis=. -vet > build/test-ui.txt 2>&1
-odin test examples/workbench_test -collection:trellis=.
-odin run examples/hello -collection:trellis=. -debug
+odin run tools/task -collection:trellis=. -- check               type-check every package for all three OS targets
+odin run tools/task -collection:trellis=. -- test [name...]      run the test packages; logs go to build/test-<name>.txt
+odin run tools/task -collection:trellis=. -- examples            build every example into build/
+odin run tools/task -collection:trellis=. -- shaders             only when ui.hlsl changes; rewrites the DXBC (arrives with M1)
+odin check ui -no-entry-point -collection:trellis=. -vet -strict-style     one package by hand
 odin build examples/workbench -collection:trellis=. -o:speed -subsystem:windows -out:build/workbench.exe
-odin run tools/build -collection:trellis=. -- shaders             only when ui.hlsl changes; rewrites the DXBC
 ```
+
+The tool is `tools/task`, not `tools/build`: `odin run` names its executable after the package directory, and on macOS and Linux an executable called `build` would collide with the `build/` output directory.
 
 From `app/`:
 
@@ -212,7 +200,7 @@ From `app/`:
 odin build src -collection:trellis=../trellis -collection:canopy=src -o:speed -subsystem:windows -out:build/canopy.exe
 ```
 
-`tools/build` is an Odin program, so the same task runner works on every OS with no shell scripts. Linux additionally runs `vendor/kb_text_shape/src/build_unix.sh` and `vendor/stb/src/build_stb.sh` once (the Odin release does not ship those static libraries for Linux).
+`tools/task` is an Odin program, so the same task runner works on every OS with no shell scripts. Linux additionally runs `vendor/kb_text_shape/src/build_unix.sh` and `vendor/stb/src/build_stb.sh` once (the Odin release does not ship those static libraries for Linux).
 
 ---
 
@@ -222,14 +210,14 @@ Windows first. Each milestone ends in something a person or an agent can run and
 
 | # | Builds | Done when |
 | --- | --- | --- |
-| M0 | Done: Odin installed, and every stub package and example type-checks for all three OS targets. The workbench example is included, because its icon font is an optional embed until M6 chooses one. Still to do: the MSVC C++ build tools on the development machine, and the `tools/build` task runner | `odin run tools/build -- check` exits 0 on Windows, which also proves the machine can link an Odin program |
+| M0 | Done. Odin and the MSVC C++ build tools are installed. Every package and example type-checks for all three OS targets, and the examples link. `tools/task` runs the checks, the tests, and the example builds. The workbench example embeds the Lucide icon font | `odin run tools/task -collection:trellis=. -- check` exits 0 |
 | M1 | `draw`; the D3D11 backend (HWND swap chain); a minimal Win32 window; the Rect and Shadow kinds; `gpu.capture_list` on WARP | `examples/rects` shows rounded rects, borders, and shadows; `odin test tests/gpu` matches `golden/d3d11/rects.png` within ±2 per channel |
 | M2 | `text`: Font_Set, kb shaping, stb coverage, atlas, uploads, the Glyph kind | Captures of `examples/text` at 100, 125, 150, and 200% match goldens. Unit tests cover shape-cache keys, line breaking, fallback to a second face, skyline packing, and page eviction. **Decision gate:** the 100% capture goes to the owner next to the same strings in Zed. "Crisp enough" skips M2b |
 | M2b | Only if the gate says so: the DirectWrite rasterizer behind the Rasterizer port (`dwrite_bindings_windows.odin`, `raster_dwrite_windows.odin`) | The same captures with `raster = .Native`, accepted by the owner. Goldens for the native rasterizer live beside the portable ones. Headless tests are unchanged |
 | M3 | The headless `ui` core: Context, ids, State_Table, div and label, layout, paint; `uitest` with `dump_tree` | `odin test tests/ui` covers Fit, Grow, Percent, min and max, wrap before height, truncation, clipping, the duplicate-id assertion, and eviction. hello's `dump_tree` matches a checked-in outline |
 | M4 | Routing, signals, Paint_Delta with real-time fades, the settle pass, button; `host` on Win32 and D3D11 | `hello.odin` runs and counts clicks. A uitest test clicks the button. `TRELLIS_TRACE` shows zero frames during 10 s idle and one presented frame per click |
 | M5 | Keymap, contexts, bubbling, focus order and scopes, Tab; `text_field` with edit operations and clipboard; Win32 IME | Unit tests: chord parsing, innermost-wins, pending chords with timeout, edit operations. A headless typing test. Manual: a Japanese IME composition is underlined and its candidate window sits at the caret (capture attached) |
-| M6 | Layers, Popup, context_menu, modal (scrim, focus trap and restore), tooltip deadlines, uniform_list, list_item, tabs, title bar with hit regions; the example's icon font is chosen and added | `workbench.odin` runs; `headless_test.odin` passes. Scrolling 100,000 rows stays under 2 ms CPU per frame in the trace. Hovering the maximize button shows Windows 11 snap layouts |
+| M6 | Layers, Popup, context_menu, modal (scrim, focus trap and restore), tooltip deadlines, uniform_list, list_item, tabs, title bar with hit regions | `workbench.odin` runs; `headless_test.odin` passes. Scrolling 100,000 rows stays under 2 ms CPU per frame in the trace. Hovering the maximize button shows Windows 11 snap layouts |
 | M7 | Per-monitor DPI changes, live resize through the modal tick, the DirectComposition swap chain, waitable pacing, first frame before show, startup trace | Text stays crisp after a drag from a 100% to a 150% monitor (captures of both). A continuous resize shows no black or stale edges (screen recording). `TRELLIS_TRACE=startup` reports first present under 150 ms on the development machine |
 | M8 | Canvas recording, the retained store and its sync, the Line and Glyph_Sdf kinds, the camera, waker and loader thread, label limits | `graph_view.odin` pans and zooms 50,000 nodes and 150,000 edges at the display rate, under 4 ms CPU per frame, while the loader streams. A uitest test hovers a known node and asserts the application's hovered index |
 | M9 | `ui.open_window`, per-window wakers, simulated device loss (`-define:TRELLIS_SIMULATE_DEVICE_LOSS=true`) | Two windows animate independently. A forced loss recovers within one frame, and a capture after recovery matches the one before. A loss forced three times in a row makes `host.run` return `Device_Lost` instead of spinning |
@@ -256,7 +244,7 @@ Canopy's own work (tree-sitter parsing, graph layout) runs alongside from M8 and
   - `text`: cache keys, wrapping, caret and hit positions, packing, eviction, fallback.
   - `ui`: id derivation; the slot table; every layout case; the router (hover stacks, `Block`, press and release and click, drag threshold, scroll chaining, outside-press dismissal); keymap matching and bubbling; focus scopes; settle-pass triggers; scheduling outputs; text-field edit operations.
 - **Behavior tests through `uitest`**, like `examples/workbench_test`. They drive real application builds with synthetic input on a clock that moves only when the test moves it, and they assert on application state and on the semantic tree (role, name, text, rect, focus). They run on every OS with identical results, because shaping and rasterizing are the same everywhere and the harness uses only embedded fonts.
-- **Golden images.** `gpu.capture_list` renders a self-contained list (`uitest.last_draw`) on a fresh offscreen device. That is WARP on Windows, llvmpipe on Linux, and Metal on macOS. The pixels are compared with PNGs under `tests/gpu/golden/<backend>/`, allowing ±2 per channel. `odin run tools/build -- goldens` regenerates them on purpose.
+- **Golden images.** `gpu.capture_list` renders a self-contained list (`uitest.last_draw`) on a fresh offscreen device. That is WARP on Windows, llvmpipe on Linux, and Metal on macOS. The pixels are compared with PNGs under `tests/gpu/golden/<backend>/`, allowing ±2 per channel. `odin run tools/task -- goldens` regenerates them on purpose.
 - **How an agent sees what was rendered:**
   1. `uitest.dump_tree`: an indented outline of the frame. Role, name, rect, and state per box, readable without a GPU.
   2. `uitest.dump_draw`: one line per instance.
@@ -347,7 +335,7 @@ Each pass is a loop over a pre-order index list, with no recursion.
 - *Not a thread-local:* RAD's "select the state first" step is a known way to build into the wrong window.
 - *Two windows* are two Contexts, owned by the host's window slots. They share the text system, theme, keymap, and retained store, all main-thread only. Their frames run one after another, never at once.
 
-**12. Shaders.** One hand-written source per backend: HLSL, MSL, and GLSL 330, about 300 lines each, implementing one documented contract (section 1.1). HLSL is compiled offline to DXBC by `tools/build shaders` and embedded with `#load`; the blobs are checked in and verified against the source hash. MSL is compiled to a `.metallib` on macOS builds. GLSL is compiled by the driver at startup. Per-backend golden images keep the three in agreement.
+**12. Shaders.** One hand-written source per backend: HLSL, MSL, and GLSL 330, about 300 lines each, implementing one documented contract (section 1.1). HLSL is compiled offline to DXBC by `tools/task shaders` and embedded with `#load`; the blobs are checked in and verified against the source hash. MSL is compiled to a `.metallib` on macOS builds. GLSL is compiled by the driver at startup. Per-backend golden images keep the three in agreement.
 
 **13. Icons and images.** An icon is a glyph: a `ui.Icon` is one codepoint in the `Icons` font stack, shaped, rasterized, cached, and tinted exactly like text, crisp at every DPI, with no SVG rasterizer.
 - *The framework ships no icon set.* Which icons an application uses is part of its look, so the application supplies an icon font (`host.Desc.icon_font`) and names its own codepoints. That also keeps application icons (a function, a git branch) out of the library.
@@ -384,7 +372,7 @@ These are the owner's to make. Each has a default the plan proceeds on until tol
 1. **The mechanism itself.** The plan keeps the RAD Debugger's immediate mode: the application rebuilds the window every frame and reads what happened from return values. The independent reviewer of the three candidate designs preferred the other whole shape, GPUI's retained model carried into Odin (application state in framework-owned entities, `notify` to invalidate, handler procedures registered per element). Its case is stricter ownership and commit rules; its cost in a language without closures is a separate handler procedure, a registration call, and a tag for every interaction. `rationale.md` records both sides. *Default: immediate mode.*
 2. **Text at 100% scale.** Is the portable rasterizer crisp enough next to Zed, or does DirectWrite go in right after the text milestone? Decided on a capture at the end of M2. *Default: decide then.*
 3. **The library's name.** *Default: Trellis.*
-4. **Icons.** Which icon font the application ships, and under which license. The framework ships none. *Default: none chosen; the examples use placeholder codepoints.*
+4. **Icons.** Decided: Lucide, under the ISC license. The workbench example embeds the font from the `lucide-static` package and names the codepoints it uses. The framework still ships no icons.
 5. **The code font.** The library embeds Lilex, as Zed does. The website sets code in JetBrains Mono. *Default: Lilex in the library; the application can put its own face first.*
 6. **Hover fades.** Zed's hover is instant; the RAD Debugger fades. *Default: a 60 ms fade, set by `hover_fade_ms` in the theme; 0 turns it off.*
 7. **Linux.** Is SDL3 acceptable as a system dependency of the published library, or must native Wayland come before the library is extracted? *Default: SDL3.*

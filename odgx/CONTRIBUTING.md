@@ -36,21 +36,16 @@ host ──► platform ──► ui ──► text ──► draw
 
 ## Run the checks
 
-Run every command from this folder. Send long output to a file under `build/`, then search that file.
-
-Type-check every package and example. Run the command once as written, once with `-target:darwin_arm64`, and once with `-target:linux_amd64`:
+Run every command from this folder. Each task prints one line per item and writes the full output to a file under `build/`. Search that file instead of printing it.
 
 ```
-odin check draw text ui platform gpu host uitest examples/hello examples/workbench examples/graph_view examples/workbench_test -workspace -no-entry-point -collection:trellis=. -vet -strict-style
+odin run tools/task -collection:trellis=. -- check
+odin run tools/task -collection:trellis=. -- test draw
 ```
 
-When you create a package directory, add it to the list each time you run the command.
-
-Run one test package:
-
-```
-odin test tests/draw -collection:trellis=. -vet -strict-style
-```
+- `check` type-checks every package directory for Windows, macOS, and Linux. Run it before every commit.
+- `test` runs the test packages you name, or all of them when you name none. A test package is a directory under `tests/` or an `examples/*_test` directory.
+- `odin run` and `odin test` write their executable to the current directory. When you call them yourself, pass `-out:` with a path under `build/`.
 
 ## Test behavior
 

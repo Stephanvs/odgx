@@ -6,9 +6,9 @@ A GPU-rendered UI framework written in Odin. It is built for Canopy and does not
 
 ## Status
 
-This is a design draft. Nothing is implemented: every procedure body is `unimplemented()`.
+Implementation is under way. The milestone table in [docs/plan.md](docs/plan.md) marks what is done.
 
-The types, the signatures, and the calls the examples make do agree with each other. The whole tree passes `odin check` for Windows, macOS, and Linux targets (the first command under [Commands](#commands)). Nothing has been linked or run.
+A procedure that is not implemented yet is a stub. It stops the program with the message `not yet implemented` and the file and line of the stub.
 
 ## Where to start
 
@@ -57,26 +57,20 @@ uitest ──► ui, text, draw
 
 ## Commands
 
-Run these from this folder, with Odin dev-2026-11 or later.
-
-Type-check every package and example in one pass:
+Run these from this folder. They need Odin dev-2026-11 or later. On Windows they also need the MSVC C++ build tools, which Odin links with.
 
 ```
-odin check draw text ui platform gpu host uitest examples/hello examples/workbench examples/graph_view examples/workbench_test -workspace -no-entry-point -collection:trellis=. -vet -strict-style
+odin run tools/task -collection:trellis=. -- check
+odin run tools/task -collection:trellis=. -- test
+odin run tools/task -collection:trellis=. -- examples
 ```
 
-- `-collection:trellis=.` names this folder `trellis`, which is what lets a file write `import "trellis:ui"`.
-- `-workspace` checks the listed packages together. `-no-entry-point` accepts the packages that have no `main`.
-- `-vet -strict-style` turns on the extra checks (unused imports and variables, shadowing, style).
-- Add `-target:darwin_arm64` or `-target:linux_amd64` to check the code another OS would compile. This works from any machine, because checking does not link.
+- `check` type-checks every package for Windows, macOS, and Linux. It finds the package directories itself.
+- `test` runs every package under `tests/` and every `examples/*_test` package. Name packages after `test` to run only those.
+- `examples` builds each example into `build/`.
 
-To check one package, name only that one: `odin check ui -no-entry-point -collection:trellis=. -vet -strict-style`.
+Each command prints one line per item and writes the full compiler or test output to a file under `build/`.
 
-The next two build an executable, so they wait for an implementation behind the stubs. On Windows they also need the MSVC C++ build tools, which Odin links with; `odin check` needs only Odin.
+`-collection:trellis=.` names this folder `trellis`, which is what lets a file write `import "trellis:ui"`.
 
-```
-odin test examples/workbench_test -collection:trellis=.
-odin run examples/hello -collection:trellis=. -debug
-```
-
-The plan lists the rest, including the task runner under `tools/build` that the first milestone adds.
+To check one package by hand, run `odin check ui -no-entry-point -collection:trellis=. -vet -strict-style`. The flag `-no-entry-point` accepts a package that has no `main`.

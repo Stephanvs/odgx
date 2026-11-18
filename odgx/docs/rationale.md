@@ -119,7 +119,7 @@ Three candidate designs were produced independently, from three starting points:
 - From B: entities, `notify`, and listener registration as the application model; bottom-up element construction; a job system inside the UI library; three native text stacks before the first pixel; Vulkan on Linux; one shader source cross-compiled through two tools.
 - From C: graph node and edge types inside the core; a fixed widget kit with no caller styling; text owned by the framework and lost when its widget skips a frame; relayout of the last frame during a resize without calling the application (a growing list cannot acquire its new rows that way); hand-written Wayland as the first Linux target.
 
-**Checked.** The whole tree passes `odin check` with `-vet -strict-style`: seven packages and four examples, for Windows, macOS, and Linux targets. The compiler found three things to fix. A struct field named after an imported package (`text: text.System`) hides the package from the fields after it, so those fields became `text_system` and `platform_layer`. One variable shadowed another in the graph example. The workbench example embedded an icon font that does not exist yet, so the embed became optional. The three examples also compile to object code for Linux and macOS. Nothing has been linked or run: the development machine lacked the MSVC C++ build tools that Odin links with on Windows.
+**Checked.** The whole tree passes `odin check` with `-vet -strict-style`: seven packages and four examples, for Windows, macOS, and Linux targets. The compiler found three things to fix. A struct field named after an imported package (`text: text.System`) hides the package from the fields after it, so those fields became `text_system` and `platform_layer`. One variable shadowed another in the graph example. The workbench example embedded an icon font that does not exist yet, so the embed became optional. The three examples also compile to object code for Linux and macOS. Since then the MSVC C++ build tools were installed, the examples link on Windows, and the workbench example embeds the Lucide icon font.
 
 ## Tradeoffs accepted
 
@@ -154,4 +154,4 @@ The questions for the owner are in section 6 of `plan.md`. The risks:
 
 ## Next implementation step
 
-Finish milestone M0: install the MSVC C++ build tools so Odin can link on Windows, and add the `tools/build` task runner. Then build `draw` and the Direct3D 11 backend far enough to render a hard-coded `draw.List` of rounded rectangles and shadows into a Win32 window and into a WARP capture compared against a golden PNG (milestone M1).
+Build `draw` and the Direct3D 11 backend far enough to render a hard-coded `draw.List` of rounded rectangles and shadows into a Win32 window and into a WARP capture compared against a golden PNG (milestone M1).
