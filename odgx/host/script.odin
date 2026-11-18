@@ -19,8 +19,8 @@ import "trellis:ui"
 //                             syntax: "enter", "ctrl-s", "ctrl-k ctrl-o"
 //   capture <file>            the window's presented frame as a PNG, once its queued
 //                             events have run; relative to TRELLIS_CAPTURE when set
-//   quit                      once the window's queued events have run, close every
-//                             window, so `run` returns
+//   quit                      once the window's queued events have run, stop the
+//                             loop, so `run` returns; the windows close in `destroy`
 //
 // Positions are logical pixels in window space. Blank lines and lines that
 // start with # are ignored. A script drives the first open window.
