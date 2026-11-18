@@ -149,7 +149,7 @@ Context :: struct {
 	input:          Frame_Input,
 	frame:          u64,
 	pass:           int,
-	dt:             f32, // seconds since the previous frame, clamped to [0, 0.05]
+	dt:             f32, // seconds since the previous frame, however many; 0 if the clock went back. A fade is an exponential approach, which is stable for any step
 	stack:          [dynamic]Box_Index, // open boxes, innermost last
 	actions_out:    [dynamic]Window_Action, // kept across passes, in the frame arena: returned, and valid until the next frame
 	focus_requests: [Focus_Priority]Id, // cleared at frame start, kept across passes, resolved once after the last pass
@@ -323,7 +323,7 @@ frame :: proc(cx: ^Context, input: Frame_Input, build: Build_Proc, user: rawptr)
 	cx.request = false
 	cx.wake_at = nil
 	cx.focus_requests = {}
-	cx.dt = clamp(f32(input.time_ns - cx.input.time_ns) / 1e9, 0, 0.05)
+	cx.dt = max(f32(input.time_ns - cx.input.time_ns) / 1e9, 0)
 	cx.input = input
 
 	build_allocator := context.allocator
