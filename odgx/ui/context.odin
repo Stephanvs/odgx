@@ -174,6 +174,7 @@ Frame :: struct {
 	draw:            draw.List,
 	consumed_input:  bool, // a widget reported an input-derived signal this pass
 	size_mismatch:   bool, // a widget built against a size that layout did not confirm
+	moved:           bool, // layout put a box with state somewhere other than the rect its signal reported
 	deferred_glyphs: bool, // some glyphs are not drawn yet (see text.Glyph_Status): ask for another frame
 	over_limit:      Limits_Hit, // limits this frame ran into
 	findings:        [dynamic]Finding, // what the checks found in this frame; empty unless Context_Desc.checks
@@ -225,7 +226,8 @@ Unsettled_Reason :: enum u8 {
 }
 
 // The build procedure is not repeatable. A pass came out settled (it consumed
-// no input, layout confirmed every size it assumed, and hover did not change),
+// no input, layout confirmed every size it assumed and every rect its signals
+// reported, and hover did not change),
 // so building again from the same state has to describe the same window. The
 // check built once more, and it did not. The usual causes: work outside
 // `if !ui.settling(cx)`, a clock other than ui.now_ns, a random number, or
@@ -347,7 +349,7 @@ frame :: proc(cx: ^Context, input: Frame_Input, build: Build_Proc, user: rawptr)
 	for cx.pass = 0;; cx.pass += 1 {
 		run_pass(cx, build, user, build_allocator)
 		hover := route_hover(&cx.curr.routing, &cx.ix)
-		unsettled = f.consumed_input || f.size_mismatch || hover.hover_len != cx.routed.hover_len || hover.hover != cx.routed.hover
+		unsettled = f.consumed_input || f.size_mismatch || f.moved || hover.hover_len != cx.routed.hover_len || hover.hover != cx.routed.hover
 		if !unsettled || cx.pass + 1 >= MAX_PASSES {
 			cx.routed.hover, cx.routed.hover_len, cx.routed.hot = hover.hover, hover.hover_len, hover.hot
 			// Out of passes: show this one, and settle in the next frame.
@@ -366,6 +368,7 @@ frame :: proc(cx: ^Context, input: Frame_Input, build: Build_Proc, user: rawptr)
 		}
 	}
 
+	publish_cursor(cx)
 	if cx.focus_requests != {} {resolve_focus(cx)}
 	// The fades (animate) arrive with routed hover and press; until then no
 	// fade has a target to move toward.
@@ -414,6 +417,7 @@ run_pass :: proc(cx: ^Context, build: Build_Proc, user: rawptr, build_allocator:
 	f.layer_roots = {}
 	f.consumed_input = false
 	f.size_mismatch = false
+	f.moved = false
 	f.over_limit = {}
 
 	append(&f.boxes, Box{})
@@ -439,6 +443,27 @@ run_pass :: proc(cx: ^Context, build: Build_Proc, user: rawptr, build_allocator:
 	ensure(len(cx.stack) == 1, "ui: a box opened in the build was never closed")
 	layout(cx, f)
 	collect(cx, f)
+}
+
+// The cursor of the hot box, or of the held one while a button is held, so a
+// drag keeps its cursor when the pointer outruns the box.
+@(private = "file")
+publish_cursor :: proc(cx: ^Context) {
+	f := cx.curr
+	target := cx.routed.hot
+	for held in cx.ix.held {
+		if held != 0 {
+			target = held
+			break
+		}
+	}
+	cx.out.cursor = .Arrow
+	for &h in f.routing.hitboxes {
+		if target != 0 && h.id == target {
+			cx.out.cursor = f.boxes[h.box].style.cursor
+			return
+		}
+	}
 }
 
 @(private = "file")

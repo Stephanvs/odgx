@@ -268,15 +268,25 @@ Signal :: struct {
 	mods:           Mods, // modifier keys held now: Ctrl+scroll is a zoom on Windows touchpads
 	focused:        bool,
 	pointer:        Logical, // window space
-	rect:           Rect, // the latest layout of this box; zero on its first frame
+	rect:           Rect, // where the last layout put this box (see below); zero until one has
 }
 
 // Which fields are input-derived, and so reported once. A frame that consumed
 // input is built a second time before it is shown (see `frame`). In that second
 // pass `pressed`, `clicked`, `double_clicked`, `right_clicked`, `drag_delta`,
 // `scroll`, and `pinch` are all zero, so a handler never runs twice for one
-// event. `hovered`, `held`, `dragging`, `focused`, `mods`, `pointer`, and `rect`
-// describe state, and are the same in both passes.
+// event. `held`, `dragging`, `focused`, and `mods` describe state, and are the
+// same in both passes.
+//
+// `hovered`, `pointer`, and `rect` describe the last layout, which is a pass
+// newer in the second pass: in the first pass the previous frame's, in the
+// second the first pass's. `hovered` is tested against that same layout, so
+// `pointer - rect.min` is always where the pointer is inside the box as it
+// was hovered. A rect is an input to the build, like hover: a pass that laid a
+// box with state out somewhere other than the rect its signal reported is not
+// settled, and the build runs again against the new rect. So a box's first
+// pass sees a zero rect, and the frame that is shown was built against the
+// rect it shows.
 
 // Containers. Every container is an `if`: the deferred attribute closes the
 // box when the `if` block ends, so a missing end cannot be written. They return
@@ -324,7 +334,7 @@ interact :: proc(cx: ^Context, senses := DEFAULT_SENSES) -> Signal {
 	register(cx, b)
 	b.senses += senses
 	s := signal_for(cx, b.id)
-	if s.pressed || s.clicked || s.right_clicked || s.scroll != 0 || s.pinch != 0 {cx.curr.consumed_input = true}
+	if s.pressed || s.clicked || s.right_clicked || s.drag_delta != 0 || s.scroll != 0 || s.pinch != 0 {cx.curr.consumed_input = true}
 	return s
 }
 

@@ -39,7 +39,8 @@ import "trellis:text"
 // such as a list's viewport height) differs from its final size by more than
 // half a pixel sets Frame.size_mismatch, which earns the frame its second build
 // pass. Final rects and content extents are copied into the boxes' slots, where
-// the next pass's or frame's signals read them.
+// the next pass's or frame's signals read them; a slot whose rect changes sets
+// Frame.moved, which earns the second pass too (see Signal).
 @(private)
 layout :: proc(cx: ^Context, f: ^Frame) {
 	order := paint_order(f)
@@ -64,6 +65,7 @@ layout :: proc(cx: ^Context, f: ^Frame) {
 		assumed := b.assumed
 		if assumed != {} && (abs(assumed.x - size[i].x) > 0.5 || abs(assumed.y - size[i].y) > 0.5) {f.size_mismatch = true}
 		if b.slot != nil {
+			if b.slot.rect != b.rect {f.moved = true}
 			b.slot.rect = b.rect
 			b.slot.content = b.content
 		}
