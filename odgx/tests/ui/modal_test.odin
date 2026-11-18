@@ -122,3 +122,24 @@ a_click_inside_the_modal_reaches_its_button :: proc(t: ^testing.T) {
 	testing.expect_value(t, s.done, 1)
 	testing.expect(t, !ui.popup_is_open(s.dialog))
 }
+
+// A modal opened by setting the application's state has no autofocus frame,
+// so focus stays on the button below it. Tab still goes into the modal.
+@(test)
+tab_from_below_an_open_modal_goes_into_it :: proc(t: ^testing.T) {
+	h: uitest.Harness
+	uitest.init(&h, {size = {400, 300}})
+	defer uitest.destroy(&h)
+	s: Modal_App
+	uitest.run(&h, &s, modal_build)
+	uitest.key(&h, "tab")
+	uitest.run(&h, &s, modal_build)
+	testing.expect_value(t, focused_name(&h), "Open")
+
+	s.dialog = ui.Popup_Open{}
+	uitest.run(&h, &s, modal_build)
+	testing.expect_value(t, focused_name(&h), "Open")
+	uitest.key(&h, "tab")
+	uitest.run(&h, &s, modal_build)
+	testing.expect_value(t, focused_name(&h), "Name")
+}
