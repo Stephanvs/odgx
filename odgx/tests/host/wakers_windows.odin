@@ -49,7 +49,8 @@ ringing_the_waker_of_a_closed_window_runs_no_frame :: proc(t: ^testing.T) {
 	defer script_env_clear()
 
 	h: host.Host
-	init_err := host.init(&h, {app_name = "host test"})
+	// The frames counted here are this test's own; the move to the hardware device would add one.
+	init_err := host.init(&h, {app_name = "host test", wait_for_hardware = true})
 	if !testing.expectf(t, init_err == nil, "host.init: %v", init_err) {return}
 	defer host.destroy(&h)
 	app: Closed_Waker_App

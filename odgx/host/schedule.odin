@@ -22,7 +22,8 @@ import "trellis:ui"
 Frame_Reason :: enum u8 {
 	First, // the window's first frame, rendered before the window is shown
 	Input, // events are queued for it
-	Window, // resized, exposed, rescaled, a lost device recovered, or a tick that could not run it
+	Window, // resized, exposed, rescaled, or a tick that could not run it
+	Device, // its device is new: the windows moved to the hardware device, or a lost device was recreated
 	Wake, // its waker rang
 	Animation, // its last frame set Next_Frame.asap, and its display has refreshed for it since (the pacing rule)
 	Timer, // its Next_Frame.deadline_ns has passed

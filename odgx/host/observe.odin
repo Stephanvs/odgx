@@ -17,7 +17,8 @@ import "trellis:ui"
 //                          CPU time, whether it presented, and the limits it ran
 //                          into, if any; and the startup trace
 //   TRELLIS_TRACE=startup  only where the time from process start to the first
-//                          presented frame went, and how each window presents
+//                          presented frame went, how each window presents, and
+//                          when the windows moved to the hardware device
 //   TRELLIS_CAPTURE=<dir>  every presented frame of each window as <dir>/<window>-<frame>.png
 //   TRELLIS_SCRIPT=<file>  events the host injects, in the format of script.odin; the
 //                          window is shown without taking focus
@@ -102,6 +103,7 @@ Observe :: struct {
 	finding_sites: [MAX_FINDING_SITES]runtime.Source_Code_Location,
 	finding_count: int,
 	startup:       Startup_Trace,
+	hardware_ns:   i64, // when the hardware device of a software-first start was there; 0 = not yet
 	clipboard:     string, // a scripted run's clipboard
 	hidden:        bool, // TRELLIS_HIDDEN: passed to platform.Desc.hidden, which keeps every window hidden
 }
@@ -383,13 +385,45 @@ print_startup :: proc(h: ^Host) {
 		total += duration
 		fmt.eprintfln("trellis: startup  %-34s %8.2f ms", STARTUP_LABELS[part], f64(duration) / 1e6)
 		if part == .Before_Init && h.device != nil {
-			fmt.eprintln("trellis: startup  the device, on a thread of its own from here:")
-			for step_time, step in h.device.created_in {
-				fmt.eprintfln("trellis: startup  %-34s %8.2f ms", DEVICE_STEP_LABELS[step], f64(step_time / time.Nanosecond) / 1e6)
-			}
+			fmt.eprintfln("trellis: startup  the %v device, on a thread of its own from here:", h.device.adapter)
+			print_device_steps(h.device)
 		}
 	}
-	fmt.eprintfln("trellis: startup  %-34s %8.2f ms", "first present after process start", f64(total) / 1e6)
+	fmt.eprintfln("trellis: startup  %-34s %8.2f ms, from the %v device", "first present after process start", f64(total) / 1e6, h.device.adapter)
+}
+
+@(private)
+print_device_steps :: proc(device: ^gpu.Device) {
+	total: time.Duration
+	for step_time, step in device.created_in {
+		total += step_time
+		fmt.eprintfln("trellis: startup  %-34s %8.2f ms", DEVICE_STEP_LABELS[step], f64(step_time / time.Nanosecond) / 1e6)
+	}
+	fmt.eprintfln("trellis: startup  %-34s %8.2f ms", "  gpu device created in", f64(total / time.Nanosecond) / 1e6)
+}
+
+// The hardware device of a software-first start is there, and the windows
+// start to move to it.
+@(private)
+observe_hardware_ready :: proc(h: ^Host, device: ^gpu.Device) {
+	now := platform.now_ns()
+	h.observe.hardware_ns = now
+	if .Startup not_in h.trace {return}
+	fmt.eprintfln("trellis: startup  the Hardware device was there %.2f ms after process start, from its own thread:", f64(now - platform.process_start_ns()) / 1e6)
+	print_device_steps(device)
+}
+
+// The last window that showed a frame of the software device has presented on
+// the hardware device, and the software device is gone.
+@(private)
+observe_moved :: proc(h: ^Host) {
+	if .Startup not_in h.trace {return}
+	now := platform.now_ns()
+	fmt.eprintfln(
+		"trellis: startup  moved every window to the Hardware device %.2f ms after process start, %.2f ms after it was there",
+		f64(now - platform.process_start_ns()) / 1e6,
+		f64(now - h.observe.hardware_ns) / 1e6,
+	)
 }
 
 // Traces how the window in slot `index` presents, and warns when it fell back

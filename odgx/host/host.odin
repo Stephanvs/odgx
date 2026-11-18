@@ -14,7 +14,8 @@
 //   platform.window_publish  cursor, IME caret, hit regions for the next OS question
 //
 // Files of this package:
-//   host.odin      Host, the loop, windows, wakers, window actions, device-loss recovery
+//   host.odin      Host, the loop, windows, wakers, window actions, the move to the
+//                  hardware device, device-loss recovery
 //   schedule.odin  the loop's decisions as pure procedures: which windows are due,
 //                  how long to wait, whether to present
 //   script.odin    the line format of TRELLIS_SCRIPT and TRELLIS_RECORD
@@ -52,8 +53,14 @@ Owned :: struct {
 // from every field declared after it.
 Host :: struct {
 	platform_layer: platform.Platform,
-	device:         ^gpu.Device, // nil until the first window needs it: see device_ready
+	device:         ^gpu.Device, // what every window draws with; nil until the first window needs it: see device_ready
 	creation:       ^gpu.Device_Creation, // the device init started; nil once device_ready has it
+	// The software-first start. The hardware device being created while the
+	// windows draw on the software device; nil once it is there. Then the
+	// software device, while a window still shows a frame of it; nil once every
+	// window has presented on the hardware device.
+	upgrade:        ^gpu.Device_Creation,
+	retired:        ^gpu.Device,
 	text_system:    text.System,
 	fonts:          ^text.Font_Set,
 	theme:          ^ui.Theme,
@@ -94,6 +101,8 @@ Window_Slot :: struct {
 	generation:  u32,
 	os:          platform.Window,
 	surface:     gpu.Surface,
+	// On h.retired: what the window shows until its first present on h.device. 0 = none.
+	retired_surface: gpu.Surface,
 	cx:          ui.Context,
 	build:       ui.Build_Proc,
 	user:        rawptr,
@@ -117,6 +126,11 @@ Desc :: struct {
 	keymap:      ^ui.Keymap, // nil = the framework defaults only
 	store:       ^draw.Retained_Store, // nil = an internal store
 	adapter:     gpu.Adapter,
+	// With adapter = .Hardware, the first frame waits for the hardware device.
+	// false: the first frame comes from the software device, which is ready far
+	// sooner, and every window moves to the hardware device once that is ready,
+	// in a frame that nobody sees change. Ignored with adapter = .Software.
+	wait_for_hardware: bool,
 	limits:      ui.Limits,
 	capture_dir: string, // where F12 (or TRELLIS_CAPTURE) writes presented frames as PNG
 }
@@ -129,10 +143,12 @@ Error :: union #shared_nil {
 	Script_Error,
 }
 
-// Starts the creation of the GPU device (hardware, else software) on a thread
-// of its own, then the platform and the text system. The device takes the
-// longest, so the first open_window waits for it only after its window has
-// opened. Nothing is shown yet. On an error the host holds nothing.
+// Starts the creation of the GPU device on a thread of its own, then the
+// platform and the text system. The device takes the longest, so the first
+// open_window waits for it only after its window has opened. Unless
+// desc.wait_for_hardware, that is the software device, and the hardware device
+// is created on another thread meanwhile: see move_to_hardware. Nothing is
+// shown yet. On an error the host holds nothing.
 init :: proc(h: ^Host, desc: Desc) -> (err: Error) {
 	h^ = {
 		adapter     = desc.adapter,
@@ -147,9 +163,12 @@ init :: proc(h: ^Host, desc: Desc) -> (err: Error) {
 		h^ = {}
 		return e
 	}
-	h.creation = gpu.device_create_start(device_desc(h))
+	software_first := desc.adapter == .Hardware && !desc.wait_for_hardware
+	h.creation = gpu.device_create_start(device_desc(h, .Software if software_first else desc.adapter))
 	defer if err != nil {destroy(h)}
 	platform.init(&h.platform_layer, {app_name = desc.app_name, on_modal_tick = modal_tick, user = h, hidden = h.observe.hidden}) or_return
+	// After platform.init: the creating thread wakes the loop through the platform.
+	if software_first {h.upgrade = gpu.device_create_start(device_desc(h, .Hardware), upgrade_ready, h)}
 	startup_lap(h, .Platform)
 
 	h.fonts = desc.fonts
@@ -191,9 +210,9 @@ TEXT_DESC :: text.System_Desc {
 }
 
 @(private)
-device_desc :: proc(h: ^Host) -> gpu.Device_Desc {
+device_desc :: proc(h: ^Host, adapter: gpu.Adapter) -> gpu.Device_Desc {
 	return {
-		adapter         = h.adapter,
+		adapter         = adapter,
 		mono_page_size  = TEXT_DESC.mono_page_size,
 		mono_pages      = TEXT_DESC.mono_pages_max,
 		color_page_size = TEXT_DESC.color_page_size,
@@ -211,8 +230,81 @@ device_ready :: proc(h: ^Host) -> Error {
 		h.creation = nil
 		h.device = gpu.device_create_finish(creation) or_return
 	}
-	if h.device == nil {h.device = gpu.device_create(device_desc(h)) or_return}
+	if h.device == nil {h.device = gpu.device_create(device_desc(h, h.adapter)) or_return}
 	return nil
+}
+
+// Runs on the thread that created the hardware device: the loop moves the windows.
+@(private)
+upgrade_ready :: proc "contextless" (data: rawptr) {
+	platform.wake(&(^Host)(data).platform_layer)
+}
+
+// The hardware device is there: every window moves to it. Each window keeps
+// showing its last frame of the software device until its next frame is
+// presented on the hardware device, which the frame this sets pending does.
+// A hardware device that could not be created, or that fell back to the
+// software adapter, leaves the windows where they are.
+@(private)
+move_to_hardware :: proc(h: ^Host) {
+	device, err := gpu.device_create_finish(h.upgrade)
+	h.upgrade = nil
+	if err == .None && device.adapter != .Hardware {
+		gpu.device_destroy(device)
+		err = .No_Adapter
+	}
+	if err != .None {
+		if h.trace != {} {fmt.eprintfln("trellis: no hardware device (%v): the windows stay on the software device", err)}
+		return
+	}
+	observe_hardware_ready(h, device)
+	if h.device == nil {
+		h.device = device
+		return
+	}
+	h.retired = h.device
+	h.device = device
+	for &slot in h.windows {
+		if !slot.alive {continue}
+		surface, move_err := gpu.surface_move(h.retired, slot.surface, h.device)
+		if move_err != .None {
+			// Recovery puts every window on a device of its own again.
+			lost_device(h)
+			return
+		}
+		slot.retired_surface = slot.surface
+		slot.surface = surface
+	}
+	redraw_on_new_device(h, paced = true)
+	retire_software_device(h)
+}
+
+// The device the windows draw with is new: the atlas and every retained layer
+// go to it again from their CPU copies, and every window draws a frame on it.
+// The move to the hardware device and the recovery from a lost device share
+// this. With `paced`, an animating window draws its next paced frame on the new
+// device instead of an extra frame now: its last frame stays on screen meanwhile.
+@(private)
+redraw_on_new_device :: proc(h: ^Host, paced := false) {
+	text.atlas_mark_all_dirty(&h.text_system)
+	draw.retained_mark_all_dirty(h.store)
+	for &slot in h.windows {
+		if !slot.alive {continue}
+		slot.presented = 0
+		if !(paced && slot.next.asap) {slot.pending += {.Device}}
+	}
+}
+
+// Destroys the software device once no window shows a frame of it.
+@(private)
+retire_software_device :: proc(h: ^Host) {
+	if h.retired == nil {return}
+	for slot in h.windows {
+		if slot.alive && slot.retired_surface != 0 {return}
+	}
+	gpu.device_destroy(h.retired)
+	h.retired = nil
+	observe_moved(h)
 }
 
 // Closes every window and frees everything init made. Safe after a failed init.
@@ -220,9 +312,11 @@ destroy :: proc(h: ^Host) {
 	for &slot in h.windows {
 		if slot.alive {close_window(h, &slot)}
 	}
-	if h.creation != nil {
-		if device, _ := gpu.device_create_finish(h.creation); device != nil {gpu.device_destroy(device)}
+	for creation in ([]^gpu.Device_Creation{h.creation, h.upgrade}) {
+		if creation == nil {continue}
+		if device, _ := gpu.device_create_finish(creation); device != nil {gpu.device_destroy(device)}
 	}
+	if h.retired != nil {gpu.device_destroy(h.retired)}
 	if h.device != nil {gpu.device_destroy(h.device)}
 	if h.text_system.fonts != nil {text.system_destroy(&h.text_system)}
 	if h.fonts == &h.owned.fonts {text.font_set_destroy(&h.owned.fonts)}
@@ -316,9 +410,11 @@ close_window :: proc(h: ^Host, slot: ^Window_Slot) {
 	ui.context_destroy(&slot.cx)
 	// A recovery that failed left no device and no surface.
 	if h.device != nil && slot.surface != 0 {gpu.surface_destroy(h.device, slot.surface)}
+	if h.retired != nil && slot.retired_surface != 0 {gpu.surface_destroy(h.retired, slot.retired_surface)}
 	platform.window_close(&h.platform_layer, slot.os)
 	delete(slot.events)
 	slot^ = {generation = slot.generation}
+	retire_software_device(h)
 }
 
 // Runs until the last window closes (nil), or until the GPU device stays lost
@@ -424,6 +520,7 @@ tick :: proc(h: ^Host) {
 	h.in_tick = true
 	defer h.in_tick = false
 
+	if h.upgrade != nil && gpu.device_create_ready(h.upgrade) {move_to_hardware(h)}
 	deliver_inbox(h)
 	rung := intrinsics.atomic_exchange(&h.rung, 0)
 	for &slot, i in h.windows {
@@ -553,6 +650,11 @@ run_frame :: proc(h: ^Host, slot: ^Window_Slot, reasons: Frame_Reasons) {
 			slot.presented = r.hash
 			h.recoveries = 0
 			presented = true
+			if slot.retired_surface != 0 {
+				gpu.surface_destroy(h.retired, slot.retired_surface)
+				slot.retired_surface = 0
+				retire_software_device(h)
+			}
 		case .Occluded:
 		case .Device_Lost:
 			lost = true
@@ -639,26 +741,30 @@ recover :: proc(h: ^Host) -> Error {
 		time.sleep(time.Duration(RECOVER_DELAYS_MS[h.recoveries]) * time.Millisecond)
 		h.recoveries += 1
 		if recreate_device(h) != nil {continue}
-		text.atlas_mark_all_dirty(&h.text_system)
-		draw.retained_mark_all_dirty(h.store)
-		for &slot in h.windows {
-			if !slot.alive {continue}
-			slot.presented = 0
-			slot.pending += {.Window}
-		}
+		redraw_on_new_device(h)
 		return nil
 	}
 	return gpu.Error.Device_Lost
 }
 
-// Destroying the device destroys every surface on it. On an error the windows
-// that have no surface yet keep surface 0, which the next attempt replaces.
+// Destroying a device destroys every surface on it. On an error the windows
+// that have no surface yet keep surface 0, which the next attempt replaces. A
+// hardware device still being created is the new device, so a loss before the
+// move ends the software phase.
 @(private)
 recreate_device :: proc(h: ^Host) -> Error {
-	if h.device != nil {gpu.device_destroy(h.device)}
-	h.device = nil
-	for &slot in h.windows {slot.surface = 0}
-	h.device = gpu.device_create(device_desc(h)) or_return
+	for device in ([]^gpu.Device{h.device, h.retired}) {
+		if device != nil {gpu.device_destroy(device)}
+	}
+	h.device, h.retired = nil, nil
+	for &slot in h.windows {slot.surface, slot.retired_surface = 0, 0}
+	if h.upgrade != nil {
+		creation := h.upgrade
+		h.upgrade = nil
+		h.device = gpu.device_create_finish(creation) or_return
+	} else {
+		h.device = gpu.device_create(device_desc(h, h.adapter)) or_return
+	}
 	for &slot in h.windows {
 		if !slot.alive {continue}
 		info := platform.window_info(&h.platform_layer, slot.os)

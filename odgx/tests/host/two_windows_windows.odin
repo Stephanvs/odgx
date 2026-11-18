@@ -139,7 +139,8 @@ a_window_opened_by_a_frame_runs_its_own_frames_and_its_own_fade :: proc(t: ^test
 	defer script_env_clear()
 
 	h: host.Host
-	init_err := host.init(&h, {app_name = "host test"})
+	// The frames counted here are this test's own; the move to the hardware device would add one.
+	init_err := host.init(&h, {app_name = "host test", wait_for_hardware = true})
 	if !testing.expectf(t, init_err == nil, "host.init: %v", init_err) {return}
 	defer host.destroy(&h)
 	app: Windows_App
