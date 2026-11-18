@@ -104,7 +104,7 @@ a_retained_draw_splits_the_immediate_runs_in_paint_order :: proc(t: ^testing.T) 
 	testing.expect_value(
 		t,
 		l.cmds[1],
-		draw.Cmd(draw.Cmd_Retained{layer = layer, first = 0, count = 3, xform = 1, clip = 1, version = 1}),
+		draw.Cmd(draw.Cmd_Retained{layer = layer, first = 0, count = 3, xform = 1, clip = 1, opacity = 1, version = 1}),
 	)
 	testing.expect_value(t, l.cmds[2], draw.Cmd(draw.Cmd_Instances{first = 2, count = 1}))
 }

@@ -55,7 +55,8 @@ Draw_Constants :: struct {
 	first_instance:      u32,
 	retained:            b32, // a Cmd_Retained: retained_clip_xform replaces each instance's indices
 	retained_clip_xform: u32, // clip in bits 0..15, xform in bits 16..31
-	_:                   [3]u32,
+	retained_opacity:    f32, // a Cmd_Retained's opacity, applied to each instance as draw.fade does
+	_:                   [2]u32,
 }
 #assert(size_of(Draw_Constants) == 32)
 
@@ -559,6 +560,7 @@ _render_impl :: proc(d: ^Device, state: ^Surface_State, list: ^draw.List) -> Sta
 				first_instance      = c.first,
 				retained            = true,
 				retained_clip_xform = u32(c.clip) | u32(c.xform) << 16,
+				retained_opacity    = c.opacity,
 			}
 			write_buffer(b, b.constants, mem.ptr_to_bytes(&constants)) or_return
 			ctx->VSSetShaderResources(0, 1, &(^D3D11_Layer)(layer.backend).view)

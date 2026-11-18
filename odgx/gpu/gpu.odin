@@ -36,7 +36,9 @@
 //            theme colors and translucent overlays look the way their hex values were picked
 //   retained a Cmd_Retained draws from its layer's buffer in place of the frame's
 //            instances, and the command's clip and xform replace each instance's own
-//            indices (an instance's xform in a layer is 0, as retained_write asserts)
+//            indices (an instance's xform in a layer is 0, as retained_write asserts).
+//            The vertex stage fades each instance by the command's opacity with the
+//            rule of draw.fade, so the buffer is never rewritten for a fade
 //   tables   clips and xforms in structured buffers (D3D11, Metal) or buffer textures
 //            read with texelFetch (GL 3.3). Not a uniform block: GL 3.3 only guarantees
 //            16 KiB per block, which 4,096 clip rectangles alone would overflow.

@@ -177,7 +177,8 @@ Edit_Decoration :: struct {
 //           good and is reported in the trace. Truncate with "…" when the run
 //           overflows and wrap is off; one line per Frame.lines entry when wrapped.
 //   opacity an opening overlay's Slot.open_t scales the alpha of everything it
-//           and its subtree emit
+//           and its subtree emit, by draw.fade: this frame's instances here,
+//           a retained draw through Cmd_Retained.opacity
 //   limits  at max_instances, or with the clip table full, record
 //           Limit.Instances or Limit.Clips in f.over_limit and stop emitting;
 //           the frame shows what fit.
@@ -203,18 +204,13 @@ paint :: proc(cx: ^Context) {
 		if opens_overlay(f, b) {opacity[i] *= b.slot.open_t}
 		first := len(f.draw.instances)
 		stopped := paint_box(cx, f, b)
-		if stopped == nil && b.canvas != 0 {stopped = paint_canvas(cx, f, b)}
+		if stopped == nil && b.canvas != 0 {stopped = paint_canvas(cx, f, b, opacity[i])}
 		if limit, full := stopped.?; full {
 			limit_hit(cx, limit)
 			return
 		}
-		// A retained layer has no per-instance alpha to scale: it draws opaque
-		// inside an overlay that is still fading in.
 		if opacity[i] < 1 {
-			for &inst in f.draw.instances[first:] {
-				inst.color.a = u8(f32(inst.color.a) * opacity[i])
-				inst.color2.a = u8(f32(inst.color2.a) * opacity[i])
-			}
+			for &inst in f.draw.instances[first:] {inst = draw.fade(inst, opacity[i])}
 		}
 	}
 }
@@ -472,9 +468,12 @@ paint_icon :: proc(cx: ^Context, f: ^Frame, b: ^Box, clip: draw.Rect, color: Col
 // before its children. Each canvas transform is composed with the canvas
 // origin and the window scale and pushed the first time an item uses it; that
 // is where a Canvas_Xform_Index becomes a draw.Xform_Index. Everything is
-// clipped to the canvas. Returns the limit that stopped it, if one did.
+// clipped to the canvas. A retained draw carries `opacity`, the opacity of the
+// overlay the canvas is in, and the GPU fades the layer's instances by it; the
+// caller fades the instances this frame recorded. Returns the limit that
+// stopped it, if one did.
 @(private = "file")
-paint_canvas :: proc(cx: ^Context, f: ^Frame, b: ^Box) -> Maybe(Limit) {
+paint_canvas :: proc(cx: ^Context, f: ^Frame, b: ^Box, opacity: f32) -> Maybe(Limit) {
 	rec := &f.canvases[b.canvas]
 	if len(rec.items) == 0 {return nil}
 	scale := cx.input.scale
@@ -500,7 +499,7 @@ paint_canvas :: proc(cx: ^Context, f: ^Frame, b: ^Box) -> Maybe(Limit) {
 		case Canvas_Retained:
 			xform := push_xform(f, canvas_to_target(v.xform, origin, scale)) or_return
 			index := push_clip(f, clip) or_return
-			if !draw.push_retained(&f.draw, cx.desc.store, v.layer, xform, index) {return .Commands}
+			if !draw.push_retained(&f.draw, cx.desc.store, v.layer, xform, index, opacity) {return .Commands}
 		case Canvas_Text:
 			if v.run == nil {continue}
 			if v.xform == 0 {

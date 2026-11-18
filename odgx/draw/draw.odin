@@ -141,8 +141,13 @@ Cmd_Retained :: struct {
 	first, count: u32, // a range of the layer's instances
 	xform:        Xform_Index, // applied on top of each instance's own xform index (which must be 0)
 	clip:         Clip_Index,
+	// 0 to 1: each instance is drawn as `fade` leaves it at this opacity. The
+	// layer's buffer stays as written; the opacity travels with the draw.
+	opacity:      f32,
+	_:            u32, // explicit, so the hash never reads padding
 	version:      u64, // the layer's version when recorded: part of the frame hash
 }
+#assert(size_of(Cmd_Retained) == 32)
 
 // A paint-ordered run of drawing.
 Cmd :: union {
@@ -271,21 +276,35 @@ push :: proc(l: ^List, inst: Instance) -> bool {
 
 // Appends a retained draw, closing the open immediate run so order is kept.
 // It draws the whole layer as it is now: its count and version are recorded.
+// `opacity`, from 0 to 1, fades every instance of the draw as `fade` does.
 // A stale handle is a programmer error. Returns false, appending nothing, when
 // the command table is full: it holds MAX_CMDS commands, less one slot that
 // stays spare so an instance pushed after this draw can still open its run. The
 // caller records the overflow and keeps going, as with `push`.
-push_retained :: proc(l: ^List, store: ^Retained_Store, layer: Retained, xform: Xform_Index, clip: Clip_Index) -> bool {
+push_retained :: proc(l: ^List, store: ^Retained_Store, layer: Retained, xform: Xform_Index, clip: Clip_Index, opacity: f32 = 1) -> bool {
 	rl := retained_layer(store, layer)
 	ensure(rl != nil, "stale retained handle")
 	assert(int(clip) < len(l.clips), "push_retained: no such clip in this list")
+	assert(opacity >= 0 && opacity <= 1, "push_retained: an opacity lies in 0 ..= 1")
 	assert(
 		rl.extent * l.xforms[xform].scale <= RETAINED_COORD_LIMIT,
 		"retained layer too far from the world origin for this zoom: see retained.odin",
 	)
 	if len(l.cmds) + 2 > cap(l.cmds) {return false}
-	append(&l.cmds, Cmd_Retained{layer = layer, count = u32(rl.count), xform = xform, clip = clip, version = rl.version})
+	append(&l.cmds, Cmd_Retained{layer = layer, count = u32(rl.count), xform = xform, clip = clip, opacity = opacity, version = rl.version})
 	return true
+}
+
+// `inst` as it paints at `opacity`, from 0 to 1: the alpha of its color and of
+// its color2 multiplied by it and truncated to a whole step. ui paint fades the
+// instances of an overlay that is opening with this rule, and the GPU applies
+// the same rule to the instances of a Cmd_Retained, so content looks the same
+// whether it was recorded this frame or retained.
+fade :: proc(inst: Instance, opacity: f32) -> Instance {
+	out := inst
+	out.color.a = u8(f32(inst.color.a) * opacity)
+	out.color2.a = u8(f32(inst.color2.a) * opacity)
+	return out
 }
 
 @(private)
@@ -318,9 +337,9 @@ list_hash :: proc(l: ^List) -> u64 {
 	}
 	xxhash.XXH3_64_update(&state, mem.ptr_to_bytes(&header))
 
-	// Each command is hashed as a Cmd_Retained, which has no padding, so the
-	// union's unused bytes never reach the hash. Live layer handles are never 0,
-	// so an immediate run cannot collide with a retained draw.
+	// Each command is hashed as a Cmd_Retained, which has no implicit padding,
+	// so the union's unused bytes never reach the hash. Live layer handles are
+	// never 0, so an immediate run cannot collide with a retained draw.
 	for cmd in l.cmds {
 		record: Cmd_Retained
 		switch c in cmd {

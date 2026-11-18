@@ -49,7 +49,8 @@ cbuffer Draw : register(b0) {
 	uint   first_instance;
 	uint   retained;            // a Cmd_Retained: retained_clip_xform replaces each instance's indices
 	uint   retained_clip_xform; // clip in bits 0..15, xform in bits 16..31
-	uint3  draw_pad;
+	float  retained_opacity;    // a Cmd_Retained: fades each instance as draw.fade does
+	uint2  draw_pad;
 };
 
 StructuredBuffer<Instance> instances   : register(t0);
@@ -83,11 +84,20 @@ float4 premultiplied(uint packed) {
 	return float4(c.rgb * c.a, c.a);
 }
 
+// draw.fade on one packed color: the alpha byte times opacity, truncated.
+uint faded(uint packed, float opacity) {
+	return (packed & 0x00ffffff) | (uint(float(packed >> 24) * opacity) << 24);
+}
+
 Varyings vs_main(uint vertex_id : SV_VertexID, uint instance_id : SV_InstanceID) {
 	Instance inst = instances[first_instance + instance_id];
 	uint  kind  = (inst.page_kind_flags >> 16) & 0xff;
 	uint  flags = inst.page_kind_flags >> 24;
 	uint  clip_xform = retained != 0 ? retained_clip_xform : inst.clip_xform;
+	if (retained != 0) {
+		inst.color  = faded(inst.color, retained_opacity);
+		inst.color2 = faded(inst.color2, retained_opacity);
+	}
 	Xform xf    = xforms[clip_xform >> 16];
 	float4 clip = clips[clip_xform & 0xffff];
 

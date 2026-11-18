@@ -515,7 +515,7 @@ utf8_first :: proc(s: string) -> rune {
 
 // The last draw list, one draw per line in paint order: an instance's kind,
 // rect, colors, transform when it has one, and clip; a retained layer's
-// handle, instance count, transform, and clip.
+// handle, instance count, transform, clip, and opacity when it is below 1.
 //
 // The clip table comes first, one line per entry, then the transforms after
 // the identity at index 0. Rects are x, y, width, and height in target px, a
@@ -546,7 +546,9 @@ dump_draw :: proc(h: ^Harness, allocator := context.allocator) -> string {
 		case draw.Cmd_Instances:
 			for inst in l.instances[c.first:][:c.count] {write_instance(&sb, inst)}
 		case draw.Cmd_Retained:
-			fmt.sbprintf(&sb, "Retained layer %x count %d xform %d clip %d\n", u32(c.layer), c.count, c.xform, c.clip)
+			fmt.sbprintf(&sb, "Retained layer %x count %d xform %d clip %d", u32(c.layer), c.count, c.xform, c.clip)
+			if c.opacity < 1 {fmt.sbprintf(&sb, " opacity %v", c.opacity)}
+			strings.write_byte(&sb, '\n')
 		}
 	}
 	return strings.to_string(sb)

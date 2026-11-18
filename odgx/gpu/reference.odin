@@ -69,7 +69,7 @@ reference_render :: proc(list: ^draw.List, store: ^draw.Retained_Store, allocato
 			first := min(int(run.first), len(layer.instances))
 			last := min(first + int(run.count), len(layer.instances))
 			for inst in layer.instances[first:last] {
-				placed := inst
+				placed := draw.fade(inst, run.opacity)
 				placed.clip, placed.xform = run.clip, run.xform
 				draw_instance(target, list, &atlases, placed)
 			}
