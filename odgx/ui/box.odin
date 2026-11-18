@@ -459,8 +459,9 @@ paint_delta_set :: proc(d: Paint_Delta) -> bool {
 // Registers a box in the State_Table: claims its slot and checks for a
 // duplicate Id this frame. Only boxes that need state register (senses, focus,
 // scrolling, overlays), so layout-only boxes cost no slot and cannot collide.
-// A duplicate asserts in debug builds with both call sites and the parent
-// chain, which points at the loop whose box needs an `id`.
+// A duplicate asserts in debug builds at the second box's call site, with both
+// call sites and the parent chain in the message, which points at the loop
+// whose box needs an `id`.
 //
 // Release builds salt the second Id with its occurrence count, so both boxes
 // keep their own slot and only a hover fade can jump.
@@ -470,7 +471,7 @@ register :: proc(cx: ^Context, b: ^Box) {
 	slot, duplicate := state_touch(&cx.state, b.id, cx.frame, u8(cx.pass), b.loc)
 	if duplicate {
 		when ODIN_DEBUG {
-			panic(duplicate_message(cx, b, slot))
+			panic(duplicate_message(cx, b, slot), b.loc)
 		}
 		base := b.id
 		for n := 1; duplicate && n <= len(cx.state.slots); n += 1 {

@@ -43,6 +43,8 @@ a_build_past_max_boxes_reports_it_and_still_draws_what_fit :: proc(t: ^testing.T
 	direct_init(t, &d, {max_boxes = 10})
 	defer direct_destroy(&d)
 
+	// A debug build stops at the limit instead, with a message that names it.
+	when ODIN_DEBUG {testing.expect_assert(t, BOX_LIMIT_MESSAGE)}
 	r := ui.frame(&d.cx, {size = {200, 300}, scale = 1}, twenty_filled_boxes, nil)
 	testing.expect_value(t, r.over_limit, ui.Limits_Hit{.Boxes})
 	// The root and the column take two of the ten boxes; eight filled boxes fit.

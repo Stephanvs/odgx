@@ -1,5 +1,6 @@
 package ui_test
 
+import "base:runtime"
 import "core:fmt"
 import "core:testing"
 import "trellis:ui"
@@ -15,6 +16,12 @@ Rows :: struct {
 	count:    int,
 }
 
+// The call site of every row rows_build builds. A debug build asserts at this
+// location when two rows share an id.
+row_site :: proc() -> runtime.Source_Code_Location {
+	return #location()
+}
+
 // Signals are recorded in the first pass only: the settle pass reads the rect
 // that this frame's first layout has just written.
 rows_build :: proc(cx: ^ui.Context, s: ^Rows) {
@@ -22,7 +29,7 @@ rows_build :: proc(cx: ^ui.Context, s: ^Rows) {
 	if ui.v_flex(cx) {
 		for item in s.items {
 			id: ui.Id_Source = item if s.with_ids else nil
-			if ui.div(cx, {w = ui.px(40), h = ui.px(10)}, id = id) {
+			if ui.div(cx, {w = ui.px(40), h = ui.px(10)}, id = id, loc = row_site()) {
 				signal := ui.interact(cx)
 				if !ui.settling(cx) {
 					s.signals[s.count] = signal
@@ -79,12 +86,15 @@ rows_built_in_a_loop_keep_their_slot_by_id_and_not_by_position :: proc(t: ^testi
 	expect_boxes(t, rows_rects(&s), {{0, 10, 40, 10}, {0, 20, 40, 10}})
 }
 
+// Rows without ids share one call site, so a debug build asserts at the second
+// row, as in the duplicate check below.
 @(test)
 rows_without_ids_keep_their_slot_by_position :: proc(t: ^testing.T) {
 	h: uitest.Harness
 	uitest.init(&h, {size = {400, 300}})
 	defer uitest.destroy(&h)
 	s := Rows{items = []int{1, 2, 3}}
+	when ODIN_DEBUG {testing.expect_assert(t, row_site())}
 	uitest.run(&h, &s, rows_build)
 	uitest.run(&h, &s, rows_build)
 	before := s.signals
@@ -97,15 +107,16 @@ rows_without_ids_keep_their_slot_by_position :: proc(t: ^testing.T) {
 	expect_boxes(t, rows_rects(&s), {{0, 0, 40, 10}, {0, 10, 40, 10}})
 }
 
-// The duplicate check, as release builds apply it (debug builds assert
-// instead): the second and third rows of one call site get salted ids, so
-// each row keeps a slot of its own and remembers its own rect.
+// The duplicate check. A release build salts the ids of the second and third
+// rows of one call site, so each row keeps a slot of its own and remembers its
+// own rect. A debug build asserts instead, at the call site of the second row.
 @(test)
 a_duplicate_id_is_salted_so_each_box_keeps_its_own_slot :: proc(t: ^testing.T) {
 	h: uitest.Harness
 	uitest.init(&h, {size = {400, 300}})
 	defer uitest.destroy(&h)
 	s := Rows{items = []int{1, 2, 3}}
+	when ODIN_DEBUG {testing.expect_assert(t, row_site())}
 	uitest.run(&h, &s, rows_build)
 	uitest.run(&h, &s, rows_build)
 	ids := s.signals
