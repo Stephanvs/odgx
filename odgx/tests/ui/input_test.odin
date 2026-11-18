@@ -301,3 +301,36 @@ moves_queued_in_one_run_coalesce_into_one_frame_at_the_last_position :: proc(t: 
 	testing.expect_value(t, s.frames, 1)
 	testing.expect_value(t, s.pointer, ui.Logical{150, 60})
 }
+
+Deep_App :: struct {
+	clicks: int,
+}
+
+// `depth` nested boxes that sense only hover, filling their parent.
+hover_nest :: proc(cx: ^ui.Context, depth: int) {
+	if depth == 0 {return}
+	if ui.div(cx, {w = ui.grow(), h = ui.grow()}) {
+		ui.interact(cx, {.Hover})
+		hover_nest(cx, depth - 1)
+	}
+}
+
+deep_build :: proc(cx: ^ui.Context, s: ^Deep_App) {
+	if ui.div(cx, {w = ui.px(100), h = ui.px(100)}) {
+		if ui.interact(cx).clicked {s.clicks += 1}
+		hover_nest(cx, ui.MAX_HOVER_DEPTH + 1)
+	}
+}
+
+@(test)
+a_click_reaches_a_clickable_box_under_more_hover_boxes_than_the_hover_stack_holds :: proc(t: ^testing.T) {
+	h: uitest.Harness
+	uitest.init(&h, {size = {200, 200}})
+	defer uitest.destroy(&h)
+	s: Deep_App
+	uitest.run(&h, &s, deep_build)
+	uitest.click_at(&h, {50, 50})
+	r := uitest.run(&h, &s, deep_build)
+	testing.expect_value(t, s.clicks, 1)
+	testing.expect_value(t, r.over_limit, ui.Limits_Hit{})
+}

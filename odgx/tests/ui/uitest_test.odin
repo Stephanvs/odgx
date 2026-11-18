@@ -1,5 +1,6 @@
 package ui_test
 
+import "core:mem"
 import "core:testing"
 import "trellis:ui"
 import "trellis:uitest"
@@ -69,4 +70,34 @@ advance_moves_the_clock_the_next_frame_sees :: proc(t: ^testing.T) {
 	r := uitest.run(&h, &s, caption_build)
 	// 10 ms for the first frame, 1000 ms advanced, then 150 ms ahead.
 	testing.expect_value(t, r.next.deadline_ns, i64(1_160_000_000))
+}
+
+// Overwrites what it frees before freeing it, so a read of freed memory shows.
+scribble_on_free :: proc(data: rawptr, mode: mem.Allocator_Mode, size, alignment: int, old_memory: rawptr, old_size: int, loc := #caller_location) -> ([]byte, mem.Allocator_Error) {
+	if mode == .Free && old_memory != nil {mem.set(old_memory, 0xdd, old_size)}
+	backing := (^mem.Allocator)(data)
+	return backing.procedure(backing.data, mode, size, alignment, old_memory, old_size, loc)
+}
+
+// Paste asks for the clipboard; the Copy that follows replaces it before the
+// answer arrives. The answer is what the clipboard held when it was read.
+@(test)
+a_clipboard_read_answers_with_the_text_it_read_though_a_write_follows :: proc(t: ^testing.T) {
+	backing := context.allocator
+	context.allocator = {scribble_on_free, &backing}
+	h: uitest.Harness
+	uitest.init(&h, {size = {300, 100}})
+	defer uitest.destroy(&h)
+	s: Field_App
+	ui.text_field_set(&s.field, "after!")
+	uitest.set_clipboard(&h, "before")
+	uitest.run(&h, &s, field_build)
+
+	uitest.key(&h, "tab")
+	uitest.key(&h, "ctrl-a")
+	uitest.key(&h, "ctrl-v")
+	uitest.key(&h, "ctrl-c")
+	uitest.run(&h, &s, field_build)
+	testing.expect_value(t, uitest.clipboard(&h), "after!")
+	testing.expect_value(t, ui.text_field_string(&s.field), "before")
 }

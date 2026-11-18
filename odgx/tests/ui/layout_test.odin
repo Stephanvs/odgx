@@ -166,6 +166,49 @@ a_label_too_wide_for_its_box_ends_in_an_ellipsis :: proc(t: ^testing.T) {
 	testing.expect_value(t, outside, 0)
 }
 
+// The ellipsis alone is wider than the label, and still nothing of it shows
+// past the label's right edge.
+@(test)
+a_label_narrower_than_its_ellipsis_draws_nothing_outside_its_box :: proc(t: ^testing.T) {
+	build :: proc(cx: ^ui.Context, _: ^Nothing) {
+		ui.label(cx, "abc", {font = .Mono, text_size = 10, w = ui.px(2)})
+	}
+	h: uitest.Harness
+	uitest.init(&h, {size = {400, 300}})
+	defer uitest.destroy(&h)
+	nothing: Nothing
+	r := uitest.run(&h, &nothing, build)
+	for i := 0; r.next.asap && i < 8; i += 1 {r = uitest.run(&h, &nothing, build)}
+	glyphs := 0
+	for inst in r.draw.instances {
+		if inst.kind != .Glyph {continue}
+		glyphs += 1
+		right := min(inst.rect[2], r.draw.clips[inst.clip].max.x)
+		testing.expectf(t, right <= 2, "a glyph shows up to x %v, past the label's 2 px", right)
+	}
+	testing.expect_value(t, glyphs, 1) // the ellipsis
+}
+
+// In a 180 px row the third child stops at its minimum of 90 and the first at
+// 50, and the second, which may go down to 10, gives the rest.
+@(test)
+fit_children_shrink_until_the_row_fits_while_one_can_still_give :: proc(t: ^testing.T) {
+	build :: proc(cx: ^ui.Context, _: ^Nothing) {
+		if ui.div(cx, {w = ui.px(180)}) {
+			for c in ([3][2]f32{{120, 50}, {130, 10}, {160, 90}}) {
+				if ui.div(cx, {w = ui.fit(min = c[1])}) {
+					if ui.div(cx, {w = ui.px(c[0]), h = ui.px(10)}) {}
+				}
+			}
+		}
+	}
+	expect_boxes(
+		t,
+		layout_of(build, .Group),
+		{{0, 0, 180, 10}, {0, 0, 50, 10}, {0, 0, 120, 10}, {50, 0, 40, 10}, {50, 0, 130, 10}, {90, 0, 90, 10}, {90, 0, 160, 10}},
+	)
+}
+
 @(test)
 clip_keeps_children_inside_and_skips_what_is_outside :: proc(t: ^testing.T) {
 	build :: proc(cx: ^ui.Context, _: ^Nothing) {

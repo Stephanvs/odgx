@@ -123,3 +123,47 @@ a_click_on_a_menu_item_chooses_it_and_a_disabled_one_does_nothing :: proc(t: ^te
 	testing.expect_value(t, s.chosen, "Copy")
 	testing.expect(t, !ui.popup_is_open(s.menu))
 }
+
+Two_Menus_App :: struct {
+	menus:  [2]ui.Popup,
+	chosen: [2]int,
+}
+
+// One call site builds a menu under each of two parents with explicit ids.
+two_menus_build :: proc(cx: ^ui.Context, s: ^Two_Menus_App) {
+	if ui.v_flex(cx, {w = ui.grow(), h = ui.grow()}) {
+		for i in 0 ..< 2 {
+			if ui.div(cx, {w = ui.px(100), h = ui.px(20)}, id = i) {
+				if ui.context_menu(cx, &s.menus[i]) {
+					if ui.menu_item(cx, "Go").clicked {s.chosen[i] += 1}
+				}
+			}
+		}
+	}
+}
+
+// A press on the first menu's item, then the second menu replaces the first
+// under the pointer before the release: the release is no click.
+@(test)
+menus_built_at_one_call_site_under_different_parents_are_different_menus :: proc(t: ^testing.T) {
+	h: uitest.Harness
+	uitest.init(&h, {size = {300, 200}})
+	defer uitest.destroy(&h)
+	s: Two_Menus_App
+	s.menus[0] = ui.Popup_Open{anchor = {20, 60}}
+	uitest.run(&h, &s, two_menus_build)
+	first, _ := uitest.find(&h, {role = .Menu_Item, name = "Go"})
+
+	uitest.pointer_move(&h, center(first))
+	uitest.send(&h, ui.Pointer_Event{kind = .Down, pos = center(first)})
+	uitest.run(&h, &s, two_menus_build)
+	s.menus = {nil, ui.Popup_Open{anchor = {20, 60}}}
+	uitest.run(&h, &s, two_menus_build)
+	second, _ := uitest.find(&h, {role = .Menu_Item, name = "Go"})
+	testing.expect_value(t, second.rect, first.rect)
+	testing.expect(t, second.id != first.id, "each menu's item has an id of its own")
+
+	uitest.send(&h, ui.Pointer_Event{kind = .Up, pos = center(first)})
+	uitest.run(&h, &s, two_menus_build)
+	testing.expect_value(t, s.chosen, [2]int{0, 0})
+}

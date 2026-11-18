@@ -1,5 +1,6 @@
 package ui_test
 
+import "core:fmt"
 import "core:math"
 import "core:mem"
 import "core:testing"
@@ -114,6 +115,104 @@ a_warm_frame_with_input_allocates_nothing_outside_the_frame_arena_and_the_fixed_
 	for _ in 0 ..< 5 {interact(&h, &s, center(add))}
 	testing.expect_value(t, track.total_allocation_count - before, 0)
 	testing.expect_value(t, s.count, 8)
+}
+
+// Inits `h` with `track` as the allocator of everything it sets up, so a count
+// taken around a frame sees what the Context and the text system take from the
+// heap, and not what the harness does for the test.
+tracked_init :: proc(h: ^uitest.Harness, track: ^mem.Tracking_Allocator, desc: uitest.Desc) {
+	context.allocator = mem.tracking_allocator(track)
+	uitest.init(h, desc)
+}
+
+Cold_App :: struct {
+	shown: bool,
+}
+
+cold_build :: proc(cx: ^ui.Context, s: ^Cold_App) {
+	if s.shown {ui.label(cx, "Cold text", {font = .Mono, text_size = 10})}
+}
+
+// The first label after a frame with no text shapes, rasterizes, and uploads
+// glyphs no frame has drawn yet.
+@(test)
+the_first_label_after_a_frame_without_text_allocates_nothing_from_the_heap :: proc(t: ^testing.T) {
+	track: mem.Tracking_Allocator
+	mem.tracking_allocator_init(&track, context.allocator)
+	defer mem.tracking_allocator_destroy(&track)
+	h: uitest.Harness
+	tracked_init(&h, &track, {size = {200, 100}})
+	defer uitest.destroy(&h)
+	s: Cold_App
+	uitest.run(&h, &s, cold_build)
+	before := track.total_allocation_count
+	testing.expect(t, len(track.allocation_map) > 0, "the text system holds memory from the tracked allocator")
+
+	s.shown = true
+	r := uitest.run(&h, &s, cold_build)
+	for i := 0; r.next.asap && i < 8; i += 1 {r = uitest.run(&h, &s, cold_build)}
+	testing.expect(t, !r.next.asap, "every glyph is drawn")
+	testing.expect_value(t, track.total_allocation_count - before, 0)
+}
+
+Copies_App :: struct {
+	copies: int,
+}
+
+copies_build :: proc(cx: ^ui.Context, s: ^Copies_App) {
+	if ui.button(cx, "Copy").clicked {
+		for i in 0 ..< s.copies {ui.clipboard_set(cx, fmt.tprint(i))}
+	}
+}
+
+@(test)
+a_click_that_emits_many_window_actions_allocates_nothing_from_the_heap :: proc(t: ^testing.T) {
+	track: mem.Tracking_Allocator
+	mem.tracking_allocator_init(&track, context.allocator)
+	defer mem.tracking_allocator_destroy(&track)
+	h: uitest.Harness
+	tracked_init(&h, &track, {size = {200, 100}})
+	defer uitest.destroy(&h)
+	s := Copies_App{copies = 1}
+	uitest.run(&h, &s, copies_build)
+	copy_button, _ := uitest.find(&h, {role = .Button, name = "Copy"})
+	uitest.click(&h, copy_button) // the harness's event queue grows to hold a click
+	uitest.run(&h, &s, copies_build)
+	before := track.total_allocation_count
+
+	s.copies = 65
+	uitest.click(&h, copy_button)
+	r := uitest.run(&h, &s, copies_build)
+	testing.expect_value(t, track.total_allocation_count - before, 0)
+	testing.expect_value(t, len(r.actions), 65)
+	testing.expect_value(t, uitest.clipboard(&h), "64")
+}
+
+Clip_App :: struct {
+	width: f32,
+}
+
+// A clipping box that draws nothing, around a child that draws nothing.
+clip_build :: proc(cx: ^ui.Context, s: ^Clip_App) {
+	if ui.div(cx, {w = ui.px(s.width), h = ui.px(20), clip = true}) {
+		if ui.div(cx, {w = ui.px(10), h = ui.px(10)}) {}
+	}
+}
+
+@(test)
+a_clip_that_nothing_is_drawn_in_leaves_the_frame_unchanged :: proc(t: ^testing.T) {
+	h: uitest.Harness
+	uitest.init(&h, {size = {200, 100}})
+	defer uitest.destroy(&h)
+	s := Clip_App{width = 20}
+	first := uitest.run(&h, &s, clip_build)
+	testing.expect_value(t, len(first.draw.instances), 0)
+
+	s.width = 30
+	second := uitest.run(&h, &s, clip_build)
+	testing.expect_value(t, len(second.draw.instances), 0)
+	testing.expect_value(t, second.hash, first.hash)
+	testing.expect(t, !second.present, "nothing on screen changed")
 }
 
 scale_build :: proc(cx: ^ui.Context, _: ^Nothing) {

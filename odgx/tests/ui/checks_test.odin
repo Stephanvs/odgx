@@ -56,3 +56,33 @@ a_repeatable_build_has_no_findings :: proc(t: ^testing.T) {
 	testing.expect_value(t, len(r.findings), 0)
 	testing.expect_value(t, r.over_limit, ui.Limits_Hit{})
 }
+
+Drift_App :: struct {
+	menu: ui.Popup,
+}
+
+// The menu's anchor moves each time the build runs again, which a repeatable
+// build never does.
+drifting_menu_build :: proc(cx: ^ui.Context, user: rawptr) {
+	s := (^Drift_App)(user)
+	if open, ok := &s.menu.(ui.Popup_Open); ok && ui.settling(cx) {open.anchor.x += 10}
+	if ui.context_menu(cx, &s.menu) {
+		ui.menu_item(cx, "Item")
+	}
+}
+
+@(test)
+a_menu_that_the_check_places_elsewhere_is_an_unsettled_finding :: proc(t: ^testing.T) {
+	d: Direct
+	direct_init(t, &d, {})
+	defer direct_destroy(&d)
+	s := Drift_App{menu = ui.Popup_Open{anchor = {10, 10}}}
+	// The menu's first frame moves it into place and runs out of passes.
+	ui.frame(&d.cx, {size = {200, 100}, scale = 1}, drifting_menu_build, &s)
+	r := ui.frame(&d.cx, {time_ns = 16_000_000, size = {200, 100}, scale = 1}, drifting_menu_build, &s)
+	if !testing.expect_value(t, len(r.findings), 1) {return}
+	finding, ok := r.findings[0].(ui.Unsettled)
+	testing.expect(t, ok)
+	testing.expect_value(t, finding.reason, ui.Unsettled_Reason.Content)
+	testing.expect_value(t, finding.loc.line, 69)
+}

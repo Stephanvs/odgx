@@ -50,6 +50,26 @@ a_hover_fades_in_over_real_time_and_stops_asking_for_frames_when_it_ends :: proc
 	testing.expect(t, !idle.next.asap && !idle.present, "a finished fade asks for nothing")
 }
 
+// A frame that comes a second after the last one finds the fade long over:
+// a 60 ms half-life leaves 2^(-1000 / 60) of the way to go.
+@(test)
+a_fade_takes_all_the_time_since_the_last_frame_however_long :: proc(t: ^testing.T) {
+	h: uitest.Harness
+	uitest.init(&h, {size = {200, 100}})
+	defer uitest.destroy(&h)
+	s := Fade_App{shown = true}
+	uitest.run(&h, &s, fade_build)
+	button, _ := uitest.find(&h, {role = .Button, name = "Fade"})
+	uitest.pointer_move(&h, center(button))
+	r := uitest.run(&h, &s, fade_build)
+	testing.expect(t, r.next.asap, "the fade has begun")
+
+	uitest.advance(&h, 1000)
+	r = uitest.run(&h, &s, fade_build)
+	testing.expect_value(t, fill_of(r), draw.Color{0x36, 0x3c, 0x46, 0xff}) // element_hover
+	testing.expect(t, !r.next.asap, "a finished fade asks for no frame")
+}
+
 @(test)
 a_key_press_hides_hover_looks_until_the_pointer_moves_somewhere_else :: proc(t: ^testing.T) {
 	f: Instant

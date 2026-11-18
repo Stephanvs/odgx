@@ -124,3 +124,23 @@ the_hovered_button_sets_the_cursor_and_a_transparent_one_mutes_its_label :: proc
 	r = uitest.run(&f.h, &s, buttons_build)
 	testing.expect_value(t, r.out.cursor, ui.Cursor.Arrow)
 }
+
+@(test)
+a_text_color_in_the_style_paints_the_label_and_the_icon :: proc(t: ^testing.T) {
+	build :: proc(cx: ^ui.Context, _: ^Nothing) {
+		ui.button(cx, "Red", icon = ICON_TREE, style = {text_color = {255, 0, 0, 255}})
+	}
+	h: uitest.Harness
+	uitest.init(&h, {size = {200, 100}, icon_font = ICON_FONT})
+	defer uitest.destroy(&h)
+	nothing: Nothing
+	r := uitest.run(&h, &nothing, build)
+	for i := 0; r.next.asap && i < 8; i += 1 {r = uitest.run(&h, &nothing, build)}
+	glyphs := 0
+	for inst in r.draw.instances {
+		if inst.kind != .Glyph {continue}
+		glyphs += 1
+		testing.expect_value(t, inst.color, ui.Color{255, 0, 0, 255})
+	}
+	testing.expect_value(t, glyphs, 4) // the icon and three letters
+}
