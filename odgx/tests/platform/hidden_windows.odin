@@ -71,3 +71,34 @@ a_hidden_window_maximizes_restores_and_minimizes_without_showing_or_taking_the_f
 	testing.expect_value(t, bool(win32.IsWindowVisible(f.hwnd)), false)
 	testing.expect_value(t, win32.GetForegroundWindow(), foreground)
 }
+
+// The system commands that a double-click on the caption, the system menu, or
+// another program sends take the same path as the caption buttons.
+@(test)
+a_hidden_window_takes_the_system_commands_without_showing_or_taking_the_foreground :: proc(t: ^testing.T) {
+	f: Fixture
+	if !fixture_open(&f, t, desc = {app_name = "platform_test", hidden = true}, at_test_dpi = false) {return}
+	defer fixture_close(&f)
+	foreground := win32.GetForegroundWindow()
+
+	post(&f, win32.WM_SYSCOMMAND, win32.SC_MAXIMIZE)
+	pump_events(&f)
+	maximized := platform.window_info(&f.p, f.w)
+	testing.expect_value(t, maximized.maximized, true)
+	testing.expect_value(t, bool(win32.IsWindowVisible(f.hwnd)), false)
+	testing.expect_value(t, win32.GetForegroundWindow(), foreground)
+
+	post(&f, win32.WM_SYSCOMMAND, win32.SC_RESTORE)
+	pump_events(&f)
+	restored := platform.window_info(&f.p, f.w)
+	testing.expect_value(t, restored.maximized, false)
+	testing.expect_value(t, restored.size, TEST_SIZE)
+	testing.expect_value(t, bool(win32.IsWindowVisible(f.hwnd)), false)
+	testing.expect_value(t, win32.GetForegroundWindow(), foreground)
+
+	post(&f, win32.WM_SYSCOMMAND, win32.SC_MINIMIZE)
+	pump_events(&f)
+	testing.expect_value(t, platform.window_info(&f.p, f.w).occluded, true)
+	testing.expect_value(t, bool(win32.IsWindowVisible(f.hwnd)), false)
+	testing.expect_value(t, win32.GetForegroundWindow(), foreground)
+}
