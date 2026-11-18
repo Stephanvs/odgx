@@ -278,7 +278,8 @@ record_command :: proc(event: ui.Event, allocator := context.temp_allocator) -> 
 		return {op = .Type, text = e.text}, true
 	case ui.Key_Event:
 		if !e.down || e.key == .None {return {}, false}
-		if e.text != "" && e.mods <= {.Shift} {return {op = .Type, text = e.text}, true}
+		// The router reads the text, not the modifiers: AltGr arrives as Ctrl+Alt.
+		if e.text != "" {return {op = .Type, text = e.text}, true}
 		b := strings.builder_make(allocator)
 		for name, mod in MOD_NAMES {
 			if mod in e.mods {fmt.sbprintf(&b, "%s-", name)}
