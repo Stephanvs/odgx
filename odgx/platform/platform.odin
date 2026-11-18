@@ -124,7 +124,7 @@ window_show :: proc(p: ^Platform, w: Window, activate := true) {
 
 window_close :: proc(p: ^Platform, w: Window) {
 	state := window_state(p, w)
-	_window_close(p, state)
+	_window_close(p, w)
 	state^ = {}
 }
 

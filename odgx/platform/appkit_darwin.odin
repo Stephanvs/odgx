@@ -21,7 +21,7 @@ _window_show :: proc(p: ^Platform, state: ^Window_State, activate: bool) {
 	unimplemented()
 }
 
-_window_close :: proc(p: ^Platform, state: ^Window_State) {
+_window_close :: proc(p: ^Platform, closed: Window) {
 	unimplemented()
 }
 
