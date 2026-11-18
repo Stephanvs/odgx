@@ -38,8 +38,7 @@ MAX_FINDING_SITES :: 64
 
 Observe :: struct {
 	started_ns:    i64, // host.init: trace times count from here
-	capture_all:   bool, // TRELLIS_CAPTURE: write every presented frame
-	captures_dir:  string, // owned copy of TRELLIS_CAPTURE
+	captures_dir:  string, // TRELLIS_CAPTURE, owned: every presented frame is written there
 	script:        Script_Run,
 	recorder:      Recorder,
 	finding_sites: [MAX_FINDING_SITES]runtime.Source_Code_Location,
@@ -57,7 +56,6 @@ observe_init :: proc(h: ^Host) -> Script_Error {
 	if value, found := os.lookup_env("TRELLIS_TRACE", context.temp_allocator); found && value != "" && value != "0" {h.trace = true}
 	if dir, found := os.lookup_env("TRELLIS_CAPTURE", context.temp_allocator); found && dir != "" {
 		o.captures_dir = strings.clone(dir)
-		o.capture_all = true
 		h.capture_dir = o.captures_dir
 	}
 	if h.capture_dir != "" {_ = os.make_directory_all(h.capture_dir)}
@@ -291,7 +289,7 @@ observe_frame :: proc(h: ^Host, slot: ^Window_Slot, reasons: Frame_Reasons, r: u
 			fmt.eprintfln("trellis: first present at=%.1fms after host.init, wall clock %d ms since 1970 UTC", ms_since(h, done_ns), wall / 1_000_000)
 		}
 	}
-	if presented && o.capture_all {
+	if presented && o.captures_dir != "" {
 		capture_window(h, slot, fmt.tprintf("%s/%d-%05d.png", o.captures_dir, index, slot.cx.frame))
 	}
 }
