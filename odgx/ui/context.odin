@@ -176,7 +176,7 @@ Frame :: struct {
 	size_mismatch:   bool, // a widget built against a size that layout did not confirm
 	moved:           bool, // layout put a box with state somewhere other than the rect its signal reported
 	deferred_glyphs: bool, // some glyphs are not drawn yet (see text.Glyph_Status): ask for another frame
-	over_limit:      Limits_Hit, // limits this frame ran into
+	over_limit:      Limits_Hit, // limits this frame ran into, in any of its passes
 	findings:        [dynamic]Finding, // what the checks found in this frame; empty unless Context_Desc.checks
 }
 
@@ -337,6 +337,7 @@ frame :: proc(cx: ^Context, input: Frame_Input, build: Build_Proc, user: rawptr)
 	free_all(f.allocator)
 	f.findings = make([dynamic]Finding, f.allocator)
 	f.deferred_glyphs = false
+	f.over_limit = {}
 
 	// Routing reads only the previous frame's snapshot.
 	routed, taken := route(&cx.prev.routing, &cx.ix, cx.desc.keymap, input, cx.desc.settings)
@@ -418,7 +419,6 @@ run_pass :: proc(cx: ^Context, build: Build_Proc, user: rawptr, build_allocator:
 	f.consumed_input = false
 	f.size_mismatch = false
 	f.moved = false
-	f.over_limit = {}
 
 	append(&f.boxes, Box{})
 	append(
