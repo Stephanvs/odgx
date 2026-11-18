@@ -45,6 +45,7 @@ Observe :: struct {
 	finding_sites: [MAX_FINDING_SITES]runtime.Source_Code_Location,
 	finding_count: int,
 	first_present: bool, // the first present has been traced
+	clipboard:     string, // a scripted run's clipboard
 }
 
 // Reads the environment. A script that cannot be read or parsed stops init,
@@ -92,6 +93,7 @@ observe_destroy :: proc(h: ^Host) {
 	delete(o.script.commands)
 	delete(o.script.source)
 	delete(o.captures_dir)
+	delete(o.clipboard)
 }
 
 @(private)

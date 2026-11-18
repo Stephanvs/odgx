@@ -26,6 +26,7 @@ import "core:fmt"
 import "core:math"
 import "core:mem"
 import "core:mem/virtual"
+import "core:strings"
 import "trellis:draw"
 import "trellis:gpu"
 import "trellis:platform"
@@ -466,21 +467,25 @@ run_frame :: proc(h: ^Host, slot: ^Window_Slot, reasons: Frame_Reasons) {
 	slot.last_ns = start_ns
 	slot.pending = {}
 
-	status := gpu.surface_resize(h.device, slot.surface, r.draw.size_px)
-	if status != .Device_Lost {status = gpu.upload(h.device, r.draw)}
-	if status != .Device_Lost {status = gpu.retained_sync(h.device, h.store)}
+	// The atlas is shared by every window, so its uploads are applied even when
+	// this window draws nothing.
+	resized := gpu.surface_resize(h.device, slot.surface, r.draw.size_px)
+	lost := resized == .Device_Lost || gpu.upload(h.device, r.draw) == .Device_Lost || gpu.retained_sync(h.device, h.store) == .Device_Lost
 	built_ns := platform.now_ns()
 	presented := false
-	if status != .Device_Lost && should_present(r.present, len(slot.events)) {
-		status = gpu.render(h.device, slot.surface, r.draw)
-		if status == .Ok {
+	if !lost && resized == .Ok && should_present(r.present, len(slot.events)) {
+		switch gpu.render(h.device, slot.surface, r.draw) {
+		case .Ok:
 			slot.presented = r.hash
 			h.recoveries = 0
 			presented = true
+		case .Occluded:
+		case .Device_Lost:
+			lost = true
 		}
 	}
 	done_ns := platform.now_ns()
-	if status == .Device_Lost {
+	if lost {
 		lost_device(h)
 		return
 	}
@@ -492,6 +497,39 @@ run_frame :: proc(h: ^Host, slot: ^Window_Slot, reasons: Frame_Reasons) {
 		slot.shown = true
 	}
 	observe_frame(h, slot, reasons, r, start_ns, built_ns, done_ns, presented)
+	apply_actions(h, slot, r.actions)
+}
+
+// The frame's one-shot requests, in order, after the frame. A clipboard read
+// queues its answer, so the window stays due and the answer runs next. A
+// scripted run keeps its clipboard in the host and never touches the system's.
+@(private)
+apply_actions :: proc(h: ^Host, slot: ^Window_Slot, actions: []ui.Window_Action) {
+	for action in actions {
+		switch a in action {
+		case ui.Clipboard_Write:
+			if scripted(h) {
+				delete(h.observe.clipboard)
+				h.observe.clipboard = strings.clone(a.text)
+			} else {
+				platform.clipboard_write(&h.platform_layer, a.text)
+			}
+		case ui.Clipboard_Read:
+			text: string
+			if scripted(h) {
+				text = strings.clone(h.observe.clipboard, event_allocator(h))
+			} else {
+				text, _ = platform.clipboard_read(&h.platform_layer, event_allocator(h))
+			}
+			append(&slot.events, ui.Clipboard_Event{target = a.target, text = text})
+		case ui.Minimize_Window, ui.Toggle_Maximize, ui.Close_Window:
+			platform.window_act(&h.platform_layer, slot.os, action)
+		case ui.Open_Window:
+			if _, err := open_window_raw(h, a.desc, a.user, a.build); err != nil {
+				fmt.eprintfln("trellis: window %d: cannot open window %q: %v", slot.cell.index + 1, a.desc.title, err)
+			}
+		}
+	}
 }
 
 @(private)
