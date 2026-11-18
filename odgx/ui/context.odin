@@ -221,7 +221,7 @@ Finding :: union {
 
 Unsettled_Reason :: enum u8 {
 	Structure, // a box appeared, disappeared, or changed place in the tree
-	Content, // the same box was described differently: style, text, flags, senses, or scroll offset
+	Content, // the same box was described differently: style, text, flags, senses, scrolling, placement (Float), or decoration
 	Action, // the extra pass emitted a Window_Action: the build acts with no input to react to
 }
 
@@ -528,7 +528,7 @@ first_difference :: proc(a, b: []Box) -> (Unsettled, bool) {
 		if x.id != y.id || x.parent != y.parent || x.role != y.role || x.layer != y.layer {
 			return {reason = .Structure, id = y.id, loc = y.loc}, true
 		}
-		if x.style != y.style || x.label != y.label || x.name != y.name || x.flags != y.flags || x.senses != y.senses || x.scroll != y.scroll || x.key_context != y.key_context {
+		if x.style != y.style || x.label != y.label || x.name != y.name || x.flags != y.flags || x.senses != y.senses || x.scroll != y.scroll || x.scroll_room != y.scroll_room || x.key_context != y.key_context || x.float != y.float || x.deco != y.deco {
 			return {reason = .Content, id = y.id, loc = y.loc}, true
 		}
 	}
