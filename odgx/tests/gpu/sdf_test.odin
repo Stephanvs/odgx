@@ -130,6 +130,21 @@ renderers_agree_on_a_sample_just_short_of_a_weight_step_far_from_the_origin :: p
 	expect_renderers_agree(t, "sample short of a weight step", &list)
 }
 
+// The right edge lies at 31903.498 / 256 px, which rounds down onto the
+// subpixel grid. The vertex stage hands it over in clip space, and back in
+// target pixels it is 31903.5 / 256, which rounds up to the even step.
+@(test)
+renderers_agree_on_an_edge_that_reaches_the_rasterizer_through_clip_space :: proc(t: ^testing.T) {
+	list := edge_sprites_scene({104.478165, 104.259857, 124.623039, 106.777969})
+	defer draw.list_destroy(&list)
+	for renderer in Renderer {
+		p := render(t, renderer, &list)
+		defer delete(p.img.pixels)
+		expect_pixel(t, p, 114, 104, {105, 105, 105, 255})
+	}
+	expect_renderers_agree(t, "edge through clip space", &list)
+}
+
 // 256 sprites, one per 48 px cell, at fractional positions and uniform scales
 // from 0.75 to 5.5 target pixels per texel.
 @(test)
