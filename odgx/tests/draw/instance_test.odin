@@ -3,6 +3,7 @@ package draw_test
 
 import "core:testing"
 import "trellis:draw"
+import "trellis:text"
 
 @(test)
 instance_is_64_bytes_in_shader_field_order :: proc(t: ^testing.T) {
@@ -57,9 +58,23 @@ line_shadow_and_sprite_constructors_fill_their_fields :: proc(t: ^testing.T) {
 	)
 	testing.expect_value(
 		t,
-		draw.sprite_instance({{10, 10}, {18, 26}}, {0.25, 0.5, 0.375, 0.75}, 3, ink, .Glyph_Sdf),
-		draw.Instance{kind = .Glyph_Sdf, rect = {10, 10, 18, 26}, data = {0.25, 0.5, 0.375, 0.75}, color = ink, page = 3},
+		draw.sprite_instance({{10, 10}, {18, 26}}, {0.25, 0.5, 0.375, 0.75}, 3, ink, .Glyph),
+		draw.Instance{kind = .Glyph, rect = {10, 10, 18, 26}, data = {0.25, 0.5, 0.375, 0.75}, color = ink, page = 3},
 	)
+}
+
+@(test)
+a_distance_field_glyph_carries_the_range_its_field_was_written_with :: proc(t: ^testing.T) {
+	ink := draw.hex(0x80FF00FF)
+	// Without the range the shader reads every texel as the outline, and the
+	// glyph draws as a translucent box.
+	testing.expect_value(
+		t,
+		draw.sprite_instance({{10, 10}, {18, 26}}, {0.25, 0.5, 0.375, 0.75}, 3, ink, .Glyph_Sdf),
+		draw.Instance{kind = .Glyph_Sdf, rect = {10, 10, 18, 26}, data = {0.25, 0.5, 0.375, 0.75}, color = ink, param = {4, 0}, page = 3},
+	)
+	// The rasterizer writes its fields with this range.
+	testing.expect_value(t, draw.SDF_RANGE_TEXELS, text.SDF_RANGE_TEXELS)
 }
 
 @(test)

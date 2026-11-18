@@ -392,9 +392,20 @@ sprite_kinds := [Sprite_Kind]Kind {
 	.Image     = .Image,
 }
 
-// An atlas sprite: uv is u0, v0, u1, v1 on atlas page `page`.
+// The distance a Glyph_Sdf field spans on each side of the outline, in texels
+// of the atlas: the outline is 128, and each texel outward subtracts
+// 128 / SDF_RANGE_TEXELS, each texel inward adds it, clamped to 0 and 255. The
+// rasterizer that writes the field and the shader that reads it (param.x) both
+// follow this one value.
+SDF_RANGE_TEXELS :: 4
+
+// An atlas sprite: uv is u0, v0, u1, v1 on atlas page `page`. A Glyph_Sdf
+// carries SDF_RANGE_TEXELS in param.x, which the shader needs to turn the field
+// into coverage.
 sprite_instance :: proc(r: Rect, uv: [4]f32, page: Page_Index, tint: Color, kind: Sprite_Kind) -> Instance {
-	return {kind = sprite_kinds[kind], rect = {r.min.x, r.min.y, r.max.x, r.max.y}, data = uv, color = tint, page = page}
+	inst := Instance{kind = sprite_kinds[kind], rect = {r.min.x, r.min.y, r.max.x, r.max.y}, data = uv, color = tint, page = page}
+	if kind == .Glyph_Sdf {inst.param.x = SDF_RANGE_TEXELS}
+	return inst
 }
 
 // ---------------------------------------------------------------------------

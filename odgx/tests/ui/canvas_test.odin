@@ -80,6 +80,52 @@ a_rect_a_line_and_a_text_run_land_at_their_canvas_place_clipped_to_the_canvas ::
 	testing.expect_value(t, canvas_pixel(img, 300, 95), clear) // the line's path, past the canvas
 }
 
+draws_world_text :: proc(cx: ^ui.Context, s: ^Draw_App) {
+	if ui.div(cx, INSET) {
+		if ui.canvas(cx, {w = ui.px(180), h = ui.px(80)}) {
+			ui.draw_text_run(cx, s.run, {2, 14}, 10, WHITE, xf = draw.Xform{scale = 4})
+		}
+	}
+}
+
+@(test)
+world_text_draws_distance_field_glyphs_with_a_clear_counter_and_clear_corners :: proc(t: ^testing.T) {
+	h: uitest.Harness
+	uitest.init(&h, {size = {200, 100}})
+	defer uitest.destroy(&h)
+	shaper := text.shaper_create(&h.fonts)
+	defer text.shaper_destroy(&shaper)
+	run := text.shape(&shaper, "o", .Mono)
+	defer text.shaped_run_destroy(&run)
+	s := Draw_App{run = &run}
+	r := uitest.run(&h, &s, draws_world_text)
+	for i := 0; r.next.asap && i < 10; i += 1 {r = uitest.run(&h, &s, draws_world_text)}
+
+	// One glyph, a 4x zoom of 10 world units: 40 px of text from one field.
+	testing.expect_value(
+		t,
+		uitest.dump_draw(&h, context.temp_allocator),
+		"List 200x100 clear #3b414dff\n" +
+		"Clip 0 [0 0 200 100]\n" +
+		"Clip 1 [10 10 180 80]\n" +
+		"Xform 1 scale 4 offset 10 10\n" +
+		"Glyph_Sdf [1.79 7.75 6.46 7.29] #ffffffff page 0 range 4 xform 1 clip 1\n",
+	)
+
+	// The quad covers target (17, 41) to (43, 70).
+	img, err := gpu.reference_render(uitest.last_draw(&h), nil)
+	defer delete(img.pixels)
+	testing.expect_value(t, err, gpu.Error.None)
+	clear := draw.Color{0x3b, 0x41, 0x4d, 0xff}
+	testing.expect_value(t, canvas_pixel(img, 18, 42), clear) // a corner of the quad
+	testing.expect_value(t, canvas_pixel(img, 30, 55), clear) // the counter
+	// Across the left stroke at mid height: background, a one-pixel edge, the
+	// solid stroke, and background again.
+	row: [7]draw.Color
+	for &c, i in row {c = canvas_pixel(img, 19 + i, 55)}
+	testing.expect_value(t, row, [7]draw.Color{clear, {111, 115, 124, 255}, WHITE, WHITE, WHITE, clear, clear})
+}
+
 Layer_App :: struct {
 	layer:  draw.Retained,
 	camera: draw.Camera,
