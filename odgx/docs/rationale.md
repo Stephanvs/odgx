@@ -86,7 +86,7 @@ Three candidate designs were produced independently, from three starting points:
 **The judge's findings against A were right, and are fixed in this version:**
 
 - Input is routed against the most recent frame *built*, which inside a burst of queued events is not the frame on screen. The documents now say so, and say why that is wanted (type-ahead).
-- A glyph that found the atlas full was skipped with no frame scheduled to draw it. It is now deferred and the frame asks for another; a frame whose text can never fit is reported, not retried.
+- A glyph that found the atlas full was skipped with no frame scheduled to draw it. It is now deferred and the frame asks for another; a frame whose text can never fit draws what fits and asks for no other frame.
 - The frame hash included upload rectangles. It now covers only what determines pixels.
 - State eviction could not tell a discarded first pass from the final one. It now takes the pass.
 - The shape cache trusted a 64-bit hash alone, and returned pointers into a map. Entries now keep and compare their text, live in the generation's arena, and are valid for one frame.
