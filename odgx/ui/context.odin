@@ -38,6 +38,7 @@ package ui
 import "base:runtime"
 import "core:mem"
 import "core:mem/virtual"
+import "core:slice"
 import "core:strings"
 import "trellis:draw"
 import "trellis:text"
@@ -227,7 +228,7 @@ Finding :: union {
 
 Unsettled_Reason :: enum u8 {
 	Structure, // a box appeared, disappeared, or changed place in the tree
-	Content, // the same box was described differently: style, text, flags, senses, scrolling, placement (Float), or decoration
+	Content, // the same box was described differently: style, text, flags, senses, scrolling, placement (Float), decoration, or what a canvas recorded
 	Action, // the extra pass emitted a Window_Action: the build acts with no input to react to
 }
 
@@ -512,6 +513,7 @@ utf16_offset :: proc(s: string, at: int) -> (n: int) {
 settle_check :: proc(cx: ^Context, build: Build_Proc, user: rawptr, build_allocator: mem.Allocator) {
 	f := cx.curr
 	settled := f.boxes[:]
+	recorded := f.canvases[:]
 	actions := len(cx.actions_out)
 	focus := cx.focus_requests
 	cx.routed = routed_quiet(cx.routed, cx.routed)
@@ -520,7 +522,7 @@ settle_check :: proc(cx: ^Context, build: Build_Proc, user: rawptr, build_alloca
 	cx.focus_requests = focus
 	acted := len(cx.actions_out) > actions
 	resize(&cx.actions_out, actions)
-	if finding, differs := first_difference(settled, f.boxes[:]); differs {
+	if finding, differs := first_difference(settled, f.boxes[:], recorded, f.canvases[:]); differs {
 		append(&f.findings, finding)
 	} else if acted {
 		append(&f.findings, Unsettled{reason = .Action, id = f.boxes[1].id, loc = f.boxes[1].loc})
@@ -528,15 +530,21 @@ settle_check :: proc(cx: ^Context, build: Build_Proc, user: rawptr, build_alloca
 }
 
 // The first box, in pre-order, that two builds of the same state describe
-// differently.
+// differently. A canvas box is described by its recording too: its items and
+// its transforms. A retained draw is its layer and its transform; the layer's
+// contents are not compared. A text run is compared by its address.
 @(private = "file")
-first_difference :: proc(a, b: []Box) -> (Unsettled, bool) {
+first_difference :: proc(a, b: []Box, a_canvases, b_canvases: []Canvas_Rec) -> (Unsettled, bool) {
 	for i in 1 ..< min(len(a), len(b)) {
 		x, y := &a[i], &b[i]
 		if x.id != y.id || x.parent != y.parent || x.role != y.role || x.layer != y.layer {
 			return {reason = .Structure, id = y.id, loc = y.loc}, true
 		}
 		if x.style != y.style || x.label != y.label || x.name != y.name || x.flags != y.flags || x.senses != y.senses || x.scroll != y.scroll || x.scroll_room != y.scroll_room || x.key_context != y.key_context || x.float != y.float || x.deco != y.deco {
+			return {reason = .Content, id = y.id, loc = y.loc}, true
+		}
+		recorded, again := a_canvases[x.canvas], b_canvases[y.canvas]
+		if !slice.equal(recorded.items[:], again.items[:]) || !slice.equal(recorded.xforms[:], again.xforms[:]) {
 			return {reason = .Content, id = y.id, loc = y.loc}, true
 		}
 	}
