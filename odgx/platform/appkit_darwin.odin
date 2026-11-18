@@ -13,6 +13,11 @@ _destroy_impl :: proc(p: ^Platform) {
 	unimplemented()
 }
 
+_wake_impl :: proc "contextless" (p: ^Platform) {
+	context = runtime.default_context()
+	unimplemented()
+}
+
 _window_open_impl :: proc(p: ^Platform, index: int, desc: ui.Window_Desc) -> Error {
 	unimplemented()
 }

@@ -180,7 +180,7 @@ pump :: proc(p: ^Platform, timeout_ms: i64, waitables: []rawptr, out: ^[dynamic]
 // Unblocks pump from any thread. Contextless and lock-free: SetEvent, CFRunLoopSourceSignal
 // plus CFRunLoopWakeUp, SDL_PushEvent.
 wake :: proc "contextless" (p: ^Platform) {
-	// _wake_impl(p)
+	_wake_impl(p)
 }
 
 clipboard_read :: proc(p: ^Platform, allocator := context.allocator) -> (text: string, ok: bool) {

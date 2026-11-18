@@ -13,8 +13,16 @@ WINDOW_STYLE :: win32.WS_OVERLAPPEDWINDOW
 DEFAULT_WINDOW_SIZE :: ui.Logical{1280, 800}
 DEFAULT_MIN_SIZE :: ui.Logical{360, 240}
 
-// MsgWaitForMultipleObjects takes at most MAXIMUM_WAIT_OBJECTS - 1 handles besides the message queue.
-MAX_WAITABLES :: 63
+// MsgWaitForMultipleObjects takes at most MAXIMUM_WAIT_OBJECTS - 1 handles
+// besides the message queue, and the wake event is one of them.
+MAX_WAITABLES :: 62
+
+// Messages one pump dispatches at most. The rest wait for the next pump, which
+// then does not block.
+MAX_MESSAGES_PER_PUMP :: 4096
+
+// The timer that keeps frames coming while Windows runs its size or move loop.
+MODAL_TIMER :: 1
 
 // Input events from messages handled outside pump, kept for the next pump. In
 // practice only a lost capture's releases and a pointer leave arrive there.
@@ -22,6 +30,8 @@ MAX_PENDING_INPUT :: 64
 
 Win32 :: struct {
 	instance:          win32.HINSTANCE,
+	// Auto-reset: a wake that comes while no pump waits ends the next wait.
+	wake_event:        win32.HANDLE,
 	// The window being created, so WM_NCCREATE can record its HWND.
 	creating:          int,
 	windows:           [MAX_WINDOWS]Win32_Window,
@@ -49,6 +59,7 @@ Win32_Window :: struct {
 	tracking:       bit_set[Tracking], // the area TrackMouseEvent watches for a leave
 	held:           bit_set[ui.Mouse_Button], // pressed inside the window; the window holds the capture while any is
 	high_surrogate: u16, // the first half of a character that arrives in two WM_CHAR messages
+	in_size_move:   bool, // between WM_ENTERSIZEMOVE and WM_EXITSIZEMOVE
 }
 
 Tracking :: enum u8 {
@@ -65,6 +76,11 @@ _init_impl :: proc(p: ^Platform) -> Error {
 	b.allocator = context.allocator
 	b.ctx = context
 	read_wheel_settings(b)
+	b.wake_event = win32.CreateEventW(nil, false, false, nil)
+	if b.wake_event == nil {
+		free(b)
+		return .Init_Failed
+	}
 	class := win32.WNDCLASSEXW {
 		cbSize        = size_of(win32.WNDCLASSEXW),
 		lpfnWndProc   = window_proc,
@@ -73,6 +89,7 @@ _init_impl :: proc(p: ^Platform) -> Error {
 		lpszClassName = win32.L(WINDOW_CLASS),
 	}
 	if win32.RegisterClassExW(&class) == 0 {
+		win32.CloseHandle(b.wake_event)
 		free(b)
 		return .Init_Failed
 	}
@@ -84,7 +101,12 @@ _destroy_impl :: proc(p: ^Platform) {
 	b := (^Win32)(p.backend)
 	discard_pending_input(b)
 	win32.UnregisterClassW(win32.L(WINDOW_CLASS), b.instance)
+	win32.CloseHandle(b.wake_event)
 	free(b)
+}
+
+_wake_impl :: proc "contextless" (p: ^Platform) {
+	win32.SetEvent((^Win32)(p.backend).wake_event)
 }
 
 _window_open_impl :: proc(p: ^Platform, index: int, desc: ui.Window_Desc) -> Error {
@@ -151,7 +173,7 @@ _surface_target_impl :: proc(state: ^Window_State) -> gpu.Target {
 }
 
 _pump_impl :: proc(p: ^Platform, timeout_ms: i64, waitables: []rawptr, out: ^[dynamic]Event_Out, event_allocator: runtime.Allocator) {
-	assert(len(waitables) <= MAX_WAITABLES, "platform.pump waits on at most 63 objects")
+	assert(len(waitables) <= MAX_WAITABLES, "platform.pump waits on at most 62 objects")
 	b := (^Win32)(p.backend)
 	b.out = out
 	b.event_allocator = event_allocator
@@ -168,17 +190,28 @@ _pump_impl :: proc(p: ^Platform, timeout_ms: i64, waitables: []rawptr, out: ^[dy
 		kinds = {}
 	}
 
-	handles: [MAX_WAITABLES]win32.HANDLE
-	for waitable, i in waitables {handles[i] = win32.HANDLE(waitable)}
+	handles: [MAX_WAITABLES + 1]win32.HANDLE
+	handles[0] = b.wake_event
+	for waitable, i in waitables {handles[i + 1] = win32.HANDLE(waitable)}
 	msg: win32.MSG
+	// The wait only reports messages that arrived after the queue was last
+	// looked at, so a message already queued must skip it.
 	if !had_pending && !win32.PeekMessageW(&msg, nil, 0, 0, win32.PM_NOREMOVE) {
 		timeout := win32.INFINITE if timeout_ms < 0 else win32.DWORD(min(timeout_ms, i64(win32.INFINITE - 1)))
-		win32.MsgWaitForMultipleObjects(u32(len(waitables)), &handles[0], false, timeout, win32.QS_ALLINPUT)
+		win32.MsgWaitForMultipleObjects(u32(len(waitables) + 1), &handles[0], false, timeout, win32.QS_ALLINPUT)
 	}
-	for win32.PeekMessageW(&msg, nil, 0, 0, win32.PM_REMOVE) {
+	for _ in 0 ..< MAX_MESSAGES_PER_PUMP {
+		if !win32.PeekMessageW(&msg, nil, 0, 0, win32.PM_REMOVE) {break}
 		win32.TranslateMessage(&msg)
 		win32.DispatchMessageW(&msg)
 	}
+}
+
+// Lets the host run due frames while Windows holds the thread in a loop of its
+// own. Only from inside pump: elsewhere the host is already running.
+modal_tick :: proc(p: ^Platform) {
+	b := (^Win32)(p.backend)
+	if b.out != nil && p.desc.on_modal_tick != nil {p.desc.on_modal_tick(p.desc.user)}
 }
 
 _now_ns_impl :: proc() -> i64 {
@@ -306,7 +339,20 @@ window_proc :: proc "system" (hwnd: win32.HWND, msg: win32.UINT, wparam: win32.W
 		state.info.maximized = wparam == win32.SIZE_MAXIMIZED
 		if !state.info.occluded {read_client_size(state)}
 		emit(b, w, .Resized)
+		// The new size is presented before Windows draws the next step of the drag.
+		if b.windows[w - 1].in_size_move {modal_tick(p)}
 		return 0
+	case win32.WM_ENTERSIZEMOVE:
+		b.windows[w - 1].in_size_move = true
+		win32.SetTimer(hwnd, MODAL_TIMER, win32.USER_TIMER_MINIMUM, nil)
+	case win32.WM_EXITSIZEMOVE:
+		b.windows[w - 1].in_size_move = false
+		win32.KillTimer(hwnd, MODAL_TIMER)
+	case win32.WM_TIMER:
+		if wparam == MODAL_TIMER {
+			modal_tick(p)
+			return 0
+		}
 	case win32.WM_DPICHANGED:
 		state.info.scale = f32(win32.HIWORD(u32(wparam))) / 96
 		suggested := (^win32.RECT)(rawptr(uintptr(lparam)))
@@ -327,6 +373,7 @@ window_proc :: proc "system" (hwnd: win32.HWND, msg: win32.UINT, wparam: win32.W
 	case win32.WM_PAINT:
 		win32.ValidateRect(hwnd, nil)
 		emit(b, w, .Exposed)
+		if b.windows[w - 1].in_size_move {modal_tick(p)}
 		return 0
 	}
 	return win32.DefWindowProcW(hwnd, msg, wparam, lparam)
