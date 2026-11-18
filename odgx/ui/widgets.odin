@@ -476,16 +476,22 @@ field_compose :: proc(f: ^Text_Field, e: Ime_Event) -> bool {
 // The word that contains byte `at`, or an empty range at `at` between words.
 @(private = "file")
 word_around :: proc(s: string, at: int) -> (lo, hi: int) {
-	lo, hi = at, at
-	for lo > 0 {
-		c, width := utf8.decode_last_rune_in_string(s[:lo])
-		if !is_word_rune(c) {break}
-		lo -= width
-	}
-	for hi < len(s) {
-		c, width := utf8.decode_rune_in_string(s[hi:])
-		if !is_word_rune(c) {break}
-		hi += width
+	hi = at
+	start := 0
+	it := utf8.decode_grapheme_iterator_make(s)
+	for {
+		cluster, _, ok := utf8.decode_grapheme_iterate(&it)
+		if !ok {break}
+		end := start + len(cluster)
+		switch {
+		case end <= at:
+			if !is_word_cluster(cluster) {lo = end}
+		case !is_word_cluster(cluster):
+			return
+		case:
+			hi = end
+		}
+		start = end
 	}
 	return
 }
@@ -542,7 +548,8 @@ text_field_insert :: proc(f: ^Text_Field, s: string) -> bool {
 // select all). Clipboard actions are not handled here: they need the host.
 //
 // Moves step over grapheme clusters, so "é" written as e and a combining
-// accent is one step. A word is a run of letters, digits, and underscores.
+// accent is one step. A word is a run of grapheme clusters that each begin
+// with a letter, a digit, or an underscore, so an accent stays with its letter.
 // Returns whether the text changed.
 text_field_edit :: proc(f: ^Text_Field, a: Std) -> bool {
 	s := text_field_string(f)
@@ -689,35 +696,44 @@ next_char :: proc(s: string, at: int) -> int {
 	return at + len(text) if ok else len(s)
 }
 
-@(private)
-is_word_rune :: proc(c: rune) -> bool {
+// A grapheme cluster belongs to a word when its first rune does, so a letter
+// keeps the combining marks that follow it.
+@(private = "file")
+is_word_cluster :: proc(cluster: string) -> bool {
+	c, _ := utf8.decode_rune_in_string(cluster)
 	return c == '_' || unicode.is_letter(c) || unicode.is_digit(c)
 }
 
 // The start of the word before `at`, past any spaces and punctuation.
 @(private = "file")
 prev_word :: proc(s: string, at: int) -> int {
-	i := at
-	for in_word in ([2]bool{false, true}) {
-		for i > 0 {
-			c, width := utf8.decode_last_rune_in_string(s[:i])
-			if is_word_rune(c) != in_word {break}
-			i -= width
-		}
+	word_start, start := 0, 0
+	in_word := false
+	it := utf8.decode_grapheme_iterator_make(s[:at])
+	for {
+		cluster, _, ok := utf8.decode_grapheme_iterate(&it)
+		if !ok {break}
+		word := is_word_cluster(cluster)
+		if word && !in_word {word_start = start}
+		in_word = word
+		start += len(cluster)
 	}
-	return i
+	return word_start
 }
 
 // The end of the word after `at`, past any spaces and punctuation.
 @(private = "file")
 next_word :: proc(s: string, at: int) -> int {
 	i := at
-	for in_word in ([2]bool{false, true}) {
-		for i < len(s) {
-			c, width := utf8.decode_rune_in_string(s[i:])
-			if is_word_rune(c) != in_word {break}
-			i += width
-		}
+	in_word := false
+	it := utf8.decode_grapheme_iterator_make(s[at:])
+	for {
+		cluster, _, ok := utf8.decode_grapheme_iterate(&it)
+		if !ok {break}
+		word := is_word_cluster(cluster)
+		if in_word && !word {break}
+		in_word ||= word
+		i += len(cluster)
 	}
 	return i
 }
