@@ -83,7 +83,9 @@ D3D11_Device :: struct {
 	constants:     ^d3d11.IBuffer,
 	tables:        [Table]Structured_Buffer,
 	atlases:       [draw.Atlas_Kind]Atlas,
-	// Created with the first window surface, so an offscreen device never loads it.
+	// Created with the first window surface, so an offscreen device never loads
+	// it. It belongs to no Direct3D device: a surface that moves to another
+	// device keeps its target and visual on it.
 	composition:   ^IDCompositionDevice,
 }
 
@@ -98,9 +100,17 @@ D3D11_Surface :: struct {
 	swap_chain: ^dxgi.ISwapChain2, // nil for an offscreen target
 	target:     ^d3d11.ITexture2D, // what render draws into: the back buffer or the offscreen texture
 	view:       ^d3d11.IRenderTargetView,
-	// Composition only: the window's target and the visual that shows the swap chain.
-	window:     ^IDCompositionTarget,
-	visual:     ^IDCompositionVisual,
+	// Composition only: the window's target, the visual that shows the swap
+	// chain, and the composition device both live on. A surface that moved from
+	// another device shares all three with the surface it moved from.
+	window:      ^IDCompositionTarget,
+	visual:      ^IDCompositionVisual,
+	composition: ^IDCompositionDevice,
+	// A moved surface whose first frame has not been presented yet: the visual
+	// still shows the old surface's swap chain. `waitable` says when the first
+	// present has reached the compositor.
+	takes_over:  bool,
+	waitable:    win32.HANDLE,
 	// Composition only. A resize scales the visual at once, so the frame on
 	// screen fills the new size. Each present carries the inverse of that scale
 	// as the swap chain's own matrix, so a frame shows at 1:1 the moment it
@@ -128,7 +138,7 @@ _device_create_impl :: proc(d: ^Device) -> Error {
 	if b == nil {return .Out_Of_Memory}
 	d.backend = b
 	lap := time.tick_now()
-	err := create_device(b, d.desc)
+	err := create_device(b, d.desc, &d.adapter)
 	d.created_in[.Device] = time.tick_lap_time(&lap)
 	if err == .None {err = create_pipeline(b)}
 	d.created_in[.Pipeline] = time.tick_lap_time(&lap)
@@ -168,7 +178,7 @@ _device_destroy_impl :: proc(d: ^Device) {
 	d.backend = nil
 }
 
-create_device :: proc(b: ^D3D11_Device, desc: Device_Desc) -> Error {
+create_device :: proc(b: ^D3D11_Device, desc: Device_Desc, adapter_used: ^Adapter) -> Error {
 	levels := [1]d3d11.FEATURE_LEVEL{._11_0}
 	hr: win32.HRESULT
 	found: for driver in ADAPTER_DRIVERS[desc.adapter] {
@@ -177,7 +187,10 @@ create_device :: proc(b: ^D3D11_Device, desc: Device_Desc) -> Error {
 			flags := d3d11.CREATE_DEVICE_FLAGS{.BGRA_SUPPORT}
 			if debug {flags += {.DEBUG}}
 			hr = d3d11.CreateDevice(nil, driver, nil, flags, &levels[0], 1, d3d11.SDK_VERSION, &b.device, nil, &b.ctx)
-			if hr >= 0 {break found}
+			if hr >= 0 {
+				adapter_used^ = .Hardware if driver == .HARDWARE else .Software
+				break found
+			}
 		}
 	}
 	if b.device == nil {return error_of(hr, .No_Adapter)}
@@ -312,6 +325,16 @@ _surface_create_impl :: proc(d: ^Device, state: ^Surface_State) -> Error {
 	return err
 }
 
+_surface_move_impl :: proc(from: ^Device, old: ^Surface_State, to: ^Device, state: ^Surface_State) -> Error {
+	b := (^D3D11_Device)(to.backend)
+	sb := new(D3D11_Surface)
+	if sb == nil {return .Out_Of_Memory}
+	state.backend = sb
+	err := create_swap_chain(b, sb, state.target.(Hwnd_Target), state.size_px, .Composition, (^D3D11_Surface)(old.backend))
+	if err != .None {_surface_destroy_impl(to, state)}
+	return err
+}
+
 _surface_destroy_impl :: proc(d: ^Device, state: ^Surface_State) {
 	b := (^D3D11_Device)(d.backend)
 	sb := (^D3D11_Surface)(state.backend)
@@ -327,7 +350,9 @@ release_surface :: proc(b: ^D3D11_Device, sb: ^D3D11_Surface) {
 	release_frame_views(sb)
 	release(&sb.visual)
 	release(&sb.window)
+	release(&sb.composition)
 	release(&sb.swap_chain)
+	if sb.waitable != nil {win32.CloseHandle(sb.waitable)}
 	sb^ = {}
 }
 
@@ -360,7 +385,7 @@ stretch_shown_frame :: proc(b: ^D3D11_Device, sb: ^D3D11_Surface, size_px: [2]i3
 		_22 = sb.stretch.y,
 	}
 	if hr := sb.visual->SetTransform(&scale); hr < 0 {return status_of(hr)}
-	return status_of(b.composition->Commit())
+	return status_of(sb.composition->Commit())
 }
 
 create_offscreen_target :: proc(b: ^D3D11_Device, sb: ^D3D11_Surface, size_px: [2]i32) -> Error {
@@ -385,7 +410,10 @@ create_offscreen_target :: proc(b: ^D3D11_Device, sb: ^D3D11_Surface, size_px: [
 // window's composition target shows it; for .Window it is bound to the window.
 // Flip-sequential, not flip-discard: only a sequential swap chain lets the
 // presented buffer be read, so capture reads it there and render copies nothing.
-create_swap_chain :: proc(b: ^D3D11_Device, sb: ^D3D11_Surface, target: Hwnd_Target, size_px: [2]i32, presentation: Presentation) -> Error {
+// With `shown_by`, the surface of another device that the window shows, the new
+// swap chain shares that surface's target and visual, and takes the visual over
+// at its first present.
+create_swap_chain :: proc(b: ^D3D11_Device, sb: ^D3D11_Surface, target: Hwnd_Target, size_px: [2]i32, presentation: Presentation, shown_by: ^D3D11_Surface = nil) -> Error {
 	hwnd := dxgi.HWND(target.hwnd)
 	desc := dxgi.SWAP_CHAIN_DESC1 {
 		Width       = u32(size_px.x),
@@ -402,11 +430,8 @@ create_swap_chain :: proc(b: ^D3D11_Device, sb: ^D3D11_Surface, target: Hwnd_Tar
 	swap_chain: ^dxgi.ISwapChain1
 	hr: win32.HRESULT
 	if presentation == .Composition {
-		if b.composition == nil {
-			dxgi_device: ^dxgi.IDevice
-			if hr = b.device->QueryInterface(dxgi.IDevice_UUID, (^rawptr)(&dxgi_device)); hr < 0 {return error_of(hr, .Surface_Failed)}
-			defer dxgi_device->Release()
-			if hr = DCompositionCreateDevice(dxgi_device, IDCompositionDevice_UUID, (^rawptr)(&b.composition)); hr < 0 {return error_of(hr, .Surface_Failed)}
+		if b.composition == nil && shown_by == nil {
+			if hr = DCompositionCreateDevice2(nil, IDCompositionDevice_UUID, (^rawptr)(&b.composition)); hr < 0 {return error_of(hr, .Surface_Failed)}
 		}
 		hr = b.factory->CreateSwapChainForComposition((^dxgi.IUnknown)(b.device), &desc, nil, &swap_chain)
 	} else {
@@ -416,13 +441,27 @@ create_swap_chain :: proc(b: ^D3D11_Device, sb: ^D3D11_Surface, target: Hwnd_Tar
 	defer swap_chain->Release()
 	if hr = swap_chain->QueryInterface(dxgi.ISwapChain2_UUID, (^rawptr)(&sb.swap_chain)); hr < 0 {return error_of(hr, .Surface_Failed)}
 	if hr = sb.swap_chain->SetMaximumFrameLatency(1); hr < 0 {return error_of(hr, .Surface_Failed)}
-	if presentation == .Composition {
+	if presentation == .Composition && shown_by != nil {
+		sb.composition, sb.window, sb.visual = shown_by.composition, shown_by.window, shown_by.visual
+		sb.composition->AddRef()
+		sb.window->AddRef()
+		sb.visual->AddRef()
+		sb.waitable = sb.swap_chain->GetFrameLatencyWaitableObject()
+		if sb.waitable == nil {return .Surface_Failed}
+		// The waitable starts signaled. Taken now, it next signals once the first present reached the compositor.
+		win32.WaitForSingleObject(sb.waitable, 0)
+		sb.takes_over = true
+		sb.stretch = {1, 1}
+		sb.shown.undo = {1, 1}
+	} else if presentation == .Composition {
+		sb.composition = b.composition
+		sb.composition->AddRef()
 		// Topmost: above anything GDI draws into the window.
-		if hr = b.composition->CreateTargetForHwnd(hwnd, true, &sb.window); hr < 0 {return error_of(hr, .Surface_Failed)}
-		if hr = b.composition->CreateVisual(&sb.visual); hr < 0 {return error_of(hr, .Surface_Failed)}
+		if hr = sb.composition->CreateTargetForHwnd(hwnd, true, &sb.window); hr < 0 {return error_of(hr, .Surface_Failed)}
+		if hr = sb.composition->CreateVisual(&sb.visual); hr < 0 {return error_of(hr, .Surface_Failed)}
 		if hr = sb.visual->SetContent((^win32.IUnknown)(sb.swap_chain)); hr < 0 {return error_of(hr, .Surface_Failed)}
 		if hr = sb.window->SetRoot(sb.visual); hr < 0 {return error_of(hr, .Surface_Failed)}
-		if hr = b.composition->Commit(); hr < 0 {return error_of(hr, .Surface_Failed)}
+		if hr = sb.composition->Commit(); hr < 0 {return error_of(hr, .Surface_Failed)}
 		sb.stretch = {1, 1}
 		sb.shown.undo = {1, 1}
 	} else {
@@ -583,7 +622,30 @@ _render_impl :: proc(d: ^Device, state: ^Surface_State, list: ^draw.List) -> Sta
 	}
 	hr := sb.swap_chain->Present(1, {})
 	if hr == dxgi.STATUS_OCCLUDED {return .Occluded}
+	if hr >= 0 && sb.takes_over {return take_over_visual(sb)}
 	return status_of(hr)
+}
+
+// The longest a moved surface's first present may take to reach the
+// compositor. A display that sends no refresh may never signal it, and nobody
+// sees that display anyway.
+TAKE_OVER_WAIT_MS :: 100
+
+// Shows a moved surface's swap chain in the window's visual, at 1:1, once its
+// first present has reached the compositor. Changing the content before then
+// shows nothing for a composition pass: the FF1 prototype saw black in 7 of 80
+// moves without the wait, and none in 80 with it.
+take_over_visual :: proc(sb: ^D3D11_Surface) -> Status {
+	win32.WaitForSingleObject(sb.waitable, TAKE_OVER_WAIT_MS)
+	identity := dxgi.MATRIX_3X2_F {
+		_11 = 1,
+		_22 = 1,
+	}
+	if hr := sb.visual->SetTransform(&identity); hr < 0 {return status_of(hr)}
+	if hr := sb.visual->SetContent((^win32.IUnknown)(sb.swap_chain)); hr < 0 {return status_of(hr)}
+	if hr := sb.composition->Commit(); hr < 0 {return status_of(hr)}
+	sb.takes_over = false
+	return .Ok
 }
 
 write_table :: proc(b: ^D3D11_Device, table: Table, bytes: []u8) -> Status {

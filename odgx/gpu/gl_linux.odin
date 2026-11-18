@@ -16,6 +16,10 @@ _surface_create_impl :: proc(d: ^Device, state: ^Surface_State) -> Error {
 	unimplemented()
 }
 
+_surface_move_impl :: proc(from: ^Device, old: ^Surface_State, to: ^Device, state: ^Surface_State) -> Error {
+	unimplemented()
+}
+
 _surface_destroy_impl :: proc(d: ^Device, state: ^Surface_State) {
 	unimplemented()
 }

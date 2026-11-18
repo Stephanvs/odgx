@@ -1,7 +1,9 @@
 package gpu_test
 
+import "base:intrinsics"
 import win32 "core:sys/windows"
 import "core:testing"
+import "core:thread"
 import "core:time"
 import "trellis:draw"
 import "trellis:gpu"
@@ -274,4 +276,109 @@ a_resized_window_shows_its_last_frame_stretched_until_the_next :: proc(t: ^testi
 		edge := rgb_at(shown, step, step.x - 2, step.y / 2)
 		testing.expectf(t, near(inside, FILL) && near(edge, EDGE), "at %v the new frame shows at its own size: %06X left of its edge, %06X on it", step, inside, edge)
 	}
+}
+
+
+// What a thread that reads the compositor's view of a window counts.
+Watch :: struct {
+	hwnd:    win32.HWND,
+	size:    [2]i32,
+	want:    []u32, // 0xRRGGBB per pixel
+	running: bool, // atomic
+	samples: int,
+	wrong:   int, // samples in which a pixel is off by more than 2 in a channel
+	first:   [2]u32, // a wrong sample's first wrong pixel: what it showed, what it should
+}
+
+watch_window :: proc(w: ^Watch) {
+	got := make([]u32, len(w.want))
+	defer delete(got)
+	for intrinsics.atomic_load(&w.running) {
+		pixels := print_window(w.hwnd, w.size, context.allocator)
+		if pixels == nil {continue}
+		defer delete(pixels)
+		w.samples += 1
+		for p, i in pixels {
+			if !near(p & 0xFFFFFF, w.want[i] << 8, 2) {
+				if w.wrong == 0 {w.first = {p & 0xFFFFFF, w.want[i]}}
+				w.wrong += 1
+				break
+			}
+		}
+	}
+}
+
+// PrintWindow from another thread waits for this one to answer the window's
+// messages, so the test thread pumps while it waits.
+pump_for :: proc(duration: time.Duration) {
+	start := time.tick_now()
+	for time.tick_since(start) < duration {
+		msg: win32.MSG
+		for win32.PeekMessageW(&msg, nil, 0, 0, win32.PM_REMOVE) {win32.DispatchMessageW(&msg)}
+		time.sleep(time.Millisecond)
+	}
+}
+
+// A shown, cloaked window moves ten times between a software device and a
+// hardware one (a second software one where there is no hardware), with the
+// same frame on each. Another thread reads what the compositor shows of the
+// window as often as it can, and every read must be that frame: never nothing,
+// never a stale size, never a flash between the old device's last frame and the
+// new one's first.
+@(test)
+a_window_moved_to_another_device_always_shows_a_whole_frame :: proc(t: ^testing.T) {
+	size := [2]i32{160, 100}
+	hwnd := open_test_window(size, shown = true)
+	if !testing.expect(t, hwnd != nil, "the test window opened") {return}
+	defer win32.DestroyWindow(hwnd)
+	devices: [2]^gpu.Device
+	for adapter, i in ([2]gpu.Adapter{.Software, .Hardware}) {
+		err: gpu.Error
+		devices[i], err = gpu.device_create({adapter = adapter})
+		if !testing.expect_value(t, err, gpu.Error.None) {return}
+	}
+	defer for d in devices {gpu.device_destroy(d)}
+	testing.expect_value(t, devices[0].adapter, gpu.Adapter.Software)
+
+	list: draw.List
+	draw.list_init(&list, 4)
+	defer draw.list_destroy(&list)
+	edged_frame(&list, size)
+	want := make([]u32, int(size.x * size.y))
+	defer delete(want)
+	for y in 0 ..< size.y {
+		for x in 0 ..< size.x {
+			want[y * size.x + x] = (EDGE if x >= size.x - EDGE_WIDTH || y >= size.y - EDGE_WIDTH else FILL) >> 8
+		}
+	}
+
+	on := 0
+	s, surface_err := gpu.surface_create(devices[on], gpu.Hwnd_Target{rawptr(hwnd)}, size)
+	if !testing.expect_value(t, surface_err, gpu.Error.None) {return}
+	testing.expect_value(t, gpu.render(devices[on], s, &list), gpu.Status.Ok)
+	first := read_when_shown(hwnd, size, {{{size.x - 2, size.y / 2}, EDGE}, {{size.x / 3, size.y / 3}, FILL}})
+	if !testing.expect(t, first != nil, "PrintWindow read the window") {return}
+	delete(first)
+
+	watch := Watch{hwnd = hwnd, size = size, want = want, running = true}
+	watcher := thread.create_and_start_with_poly_data(&watch, watch_window)
+	MOVES :: 10
+	for _ in 0 ..< MOVES {
+		pump_for(40 * time.Millisecond)
+		to := 1 - on
+		moved, move_err := gpu.surface_move(devices[on], s, devices[to])
+		if !testing.expect_value(t, move_err, gpu.Error.None) {break}
+		testing.expect_value(t, gpu.surface_presentation(devices[to], moved), gpu.Presentation.Composition)
+		pump_for(20 * time.Millisecond)
+		testing.expect_value(t, gpu.render(devices[to], moved, &list), gpu.Status.Ok)
+		gpu.surface_destroy(devices[on], s)
+		s, on = moved, to
+	}
+	pump_for(60 * time.Millisecond)
+	intrinsics.atomic_store(&watch.running, false)
+	for !thread.is_done(watcher) {pump_for(time.Millisecond)}
+	thread.join(watcher)
+	thread.destroy(watcher)
+	testing.expectf(t, watch.samples >= MOVES * 3, "the compositor was read %d times across %d moves", watch.samples, MOVES)
+	testing.expectf(t, watch.wrong == 0, "%d of %d reads showed something other than the frame; the first showed %06X where the frame has %06X", watch.wrong, watch.samples, watch.first[0], watch.first[1])
 }

@@ -100,6 +100,7 @@ Device :: struct {
 	desc:       Device_Desc,
 	surfaces:   [MAX_SURFACES]Surface_State,
 	layers:     [draw.RETAINED_MAX_LAYERS]Layer_State,
+	adapter:    Adapter, // what the device runs on: desc.adapter, or Software where Hardware fell back to it
 	created_in: [Device_Step]time.Duration, // what device_create spent on each step, for startup traces
 	backend:    rawptr, // the OS file's state: ID3D11Device and context; MTLDevice; GL function table
 }
@@ -198,9 +199,12 @@ Error :: enum u8 {
 SIMULATE_DEVICE_LOSS :: #config(TRELLIS_SIMULATE_DEVICE_LOSS, false)
 
 when SIMULATE_DEVICE_LOSS {
-	// The next `times` calls of device_create, surface_create, surface_resize,
-	// upload, retained_sync, and render, in whatever order they come, report a
-	// lost device and do nothing else. Call it from the thread that renders.
+	// The next `times` calls of device_create, device_create_finish,
+	// surface_create, surface_move, surface_resize, upload, retained_sync, and
+	// render, in whatever order they come, report a lost device and do nothing
+	// else. Call it from the thread that renders. A creation that
+	// device_create_start runs on its own thread takes none of them; its
+	// device_create_finish does.
 	simulate_device_loss :: proc(times: int) {
 		simulated_losses = max(times, 0)
 	}
@@ -231,8 +235,13 @@ DEVICE_DEFAULTS :: Device_Desc {
 // A max_instances outside 0 ..= MAX_INSTANCES is a programmer error and stops
 // the program, because the desc is the host's own code, not run-time input.
 device_create :: proc(desc: Device_Desc) -> (^Device, Error) {
-	ensure(desc.max_instances >= 0 && desc.max_instances <= MAX_INSTANCES, "gpu.device_create: max_instances must lie in 0 ..= gpu.MAX_INSTANCES")
 	when SIMULATE_DEVICE_LOSS {if simulated_loss() {return nil, .Device_Lost}}
+	return create(desc)
+}
+
+@(private)
+create :: proc(desc: Device_Desc) -> (^Device, Error) {
+	ensure(desc.max_instances >= 0 && desc.max_instances <= MAX_INSTANCES, "gpu.device_create: max_instances must lie in 0 ..= gpu.MAX_INSTANCES")
 	d := new(Device)
 	if d == nil {return nil, .Out_Of_Memory}
 	d.desc = desc
@@ -256,20 +265,30 @@ Device_Creation :: struct {
 	thread: ^thread.Thread, // nil when no thread could start: device_create already ran
 	device: ^Device,
 	err:    Error,
+	notify: proc "contextless" (data: rawptr), // called on the creating thread once the device or its error is there; nil = none
+	data:   rawptr,
 }
 
 // Starts device_create(desc) on a new thread and returns at once. The device
 // may be used on any one thread at a time, so it can be created on one and
-// rendered with on another. Pass the result to device_create_finish once.
-device_create_start :: proc(desc: Device_Desc) -> ^Device_Creation {
+// rendered with on another. When the device or its error is there, the thread
+// calls `notify(data)`, which must be safe to call from any thread. Pass the
+// result to device_create_finish once.
+device_create_start :: proc(desc: Device_Desc, notify: proc "contextless" (data: rawptr) = nil, data: rawptr = nil) -> ^Device_Creation {
 	creation := new(Device_Creation)
 	if creation == nil {return nil}
-	creation.desc = desc
+	creation^ = {desc = desc, notify = notify, data = data}
 	creation.thread = thread.create_and_start_with_poly_data(creation, proc(c: ^Device_Creation) {
-		c.device, c.err = device_create(c.desc)
+		c.device, c.err = create(c.desc)
+		if c.notify != nil {c.notify(c.data)}
 	}, context)
-	if creation.thread == nil {creation.device, creation.err = device_create(desc)}
+	if creation.thread == nil {creation.device, creation.err = create(desc)}
 	return creation
+}
+
+// Whether device_create_finish would return at once.
+device_create_ready :: proc(creation: ^Device_Creation) -> bool {
+	return creation == nil || creation.thread == nil || thread.is_done(creation.thread)
 }
 
 // Waits for the creation device_create_start began, frees it, and returns what
@@ -282,6 +301,12 @@ device_create_finish :: proc(creation: ^Device_Creation) -> (^Device, Error) {
 	}
 	device, err := creation.device, creation.err
 	free(creation)
+	when SIMULATE_DEVICE_LOSS {
+		if simulated_loss() {
+			if device != nil {device_destroy(device)}
+			return nil, .Device_Lost
+		}
+	}
 	return device, err
 }
 
@@ -305,6 +330,29 @@ surface_create :: proc(d: ^Device, target: Target, size_px: [2]i32) -> (Surface,
 		if state.alive {continue}
 		state = {target = target, size_px = {max(size_px.x, 1), max(size_px.y, 1)}}
 		if err := _surface_create_impl(d, &state); err != .None {
+			state = {}
+			return 0, err
+		}
+		state.alive = true
+		return Surface(i + 1), .None
+	}
+	return 0, .Surface_Failed
+}
+
+// A surface on `to` for the window that `s` on `from` shows, at the size of
+// `s`. The window goes on showing the last frame of `s` until the new surface
+// presents its first frame, and shows the new surface's frames from that
+// present on, so that nobody sees the change of device. Destroy `s` after that
+// present. Only a .Composition surface can move this way; for any other the
+// result is Surface_Failed, and `s` is left as it was.
+surface_move :: proc(from: ^Device, s: Surface, to: ^Device) -> (Surface, Error) {
+	old := surface_state(from, s)
+	when SIMULATE_DEVICE_LOSS {if simulated_loss() {return 0, .Device_Lost}}
+	if old.presentation != .Composition {return 0, .Surface_Failed}
+	for &state, i in to.surfaces {
+		if state.alive {continue}
+		state = {target = old.target, size_px = old.size_px, presentation = .Composition}
+		if err := _surface_move_impl(from, old, to, &state); err != .None {
 			state = {}
 			return 0, err
 		}

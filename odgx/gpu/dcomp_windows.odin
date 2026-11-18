@@ -17,7 +17,9 @@ foreign import dcomp "system:Dcomp.lib"
 
 @(default_calling_convention = "system")
 foreign dcomp {
-	DCompositionCreateDevice :: proc(dxgi_device: ^dxgi.IDevice, iid: ^win32.IID, device: ^rawptr) -> win32.HRESULT ---
+	// With no rendering device: a swap chain of any Direct3D device can be the
+	// content of its visuals, so a window's visual outlives the device it started on.
+	DCompositionCreateDevice2 :: proc(rendering_device: ^win32.IUnknown, iid: ^win32.IID, device: ^rawptr) -> win32.HRESULT ---
 }
 
 IDCompositionDevice_UUID := &win32.IID{0xC37EA93A, 0xE7AA, 0x450D, {0xB1, 0x6F, 0x97, 0x46, 0xCB, 0x04, 0x07, 0xF3}}
