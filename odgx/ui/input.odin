@@ -191,7 +191,7 @@ Hitbox :: struct {
 Focus_Stop :: struct {
 	id:    Id,
 	box:   Box_Index,
-	scope: Id, // nearest Focus_Scope ancestor; 0 = the window
+	scope: Id, // the nearest Focus_Scope box, this one included (a menu is focusable and a scope); 0 = the window
 }
 
 // One box on the action path (Box_Flag.Dispatch), as routing needs it: which

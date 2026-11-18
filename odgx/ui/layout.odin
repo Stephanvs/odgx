@@ -396,7 +396,7 @@ collect :: proc(cx: ^Context, f: ^Frame) {
 		append(&r.hitboxes, Hitbox{id = b.id, box = i, rect = draw.rect_intersect(b.rect, b.clip), senses = b.senses, room = room, layer = b.layer, overlay = f.boxes[f.layer_roots[b.layer]].id if b.layer > 0 else 0})
 		if .Focus in b.senses {
 			scope: Id
-			for p := b.parent; p != 0; p = f.boxes[p].parent {
+			for p := i; p != 0; p = f.boxes[p].parent {
 				if .Focus_Scope in f.boxes[p].flags {
 					scope = f.boxes[p].id
 					break
