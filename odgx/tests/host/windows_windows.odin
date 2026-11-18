@@ -3,6 +3,7 @@
 package host_test
 
 import "core:fmt"
+import "core:log"
 import "core:os"
 import "core:sync"
 import win32 "core:sys/windows"
@@ -95,8 +96,10 @@ tab_then_enter_in_a_script_clicks_the_button_of_a_hidden_window :: proc(t: ^test
 }
 
 Reentry_App :: struct {
-	h:      ^host.Host,
-	frames: int,
+	h:         ^host.Host,
+	frames:    int,
+	in_move:   bool, // the callback runs in the first frame on the hardware device, not in frame 2
+	called_in: int, // the frame that ran the callback, from 1; 0 = none
 }
 
 // Frame 2 runs the platform's modal callback, as a native dialog opened from a
@@ -104,7 +107,9 @@ Reentry_App :: struct {
 build_reentry :: proc(cx: ^ui.Context, app: ^Reentry_App) {
 	if !ui.settling(cx) {
 		app.frames += 1
-		if app.frames == 2 {
+		due := app.h.device.adapter == .Hardware if app.in_move else app.frames == 2
+		if due && app.called_in == 0 {
+			app.called_in = app.frames
 			p := &app.h.platform_layer
 			p.desc.on_modal_tick(p.desc.user)
 		}
@@ -136,6 +141,37 @@ a_modal_callback_during_a_frame_leaves_the_window_due :: proc(t: ^testing.T) {
 	run_err := host.run(&h)
 	testing.expectf(t, run_err == nil, "host.run: %v", run_err)
 	testing.expect_value(t, app.frames, 3)
+}
+
+// The same on the default path, with the callback in the window's frame of the
+// move to the hardware device. The window is idle after the move, so exactly
+// one frame follows the one that ran the callback.
+@(test)
+a_modal_callback_during_the_frame_of_the_move_leaves_the_window_due :: proc(t: ^testing.T) {
+	sync.mutex_lock(&window_tests)
+	defer sync.mutex_unlock(&window_tests)
+	if !hardware_present() {
+		log.info("skipped: no hardware device on this machine, so nothing moves")
+		return
+	}
+	if !script_env(t, "reentry-moved", "wait 1000\nquit\n") {return}
+	defer script_env_clear()
+
+	h: host.Host
+	init_err := host.init(&h, {app_name = "host test"})
+	if !testing.expectf(t, init_err == nil, "host.init: %v", init_err) {return}
+	defer host.destroy(&h)
+	app := Reentry_App {
+		h       = &h,
+		in_move = true,
+	}
+	_, open_err := host.open_window(&h, {title = "reentry", size = {240, 120}}, &app, build_reentry)
+	if !testing.expectf(t, open_err == nil, "host.open_window: %v", open_err) {return}
+
+	run_err := host.run(&h)
+	testing.expectf(t, run_err == nil, "host.run: %v", run_err)
+	if !testing.expect(t, app.called_in > 0, "a frame drew on the hardware device and ran the callback") {return}
+	testing.expectf(t, app.frames == app.called_in + 1, "%d frames followed the one that ran the callback, not 1", app.frames - app.called_in)
 }
 
 Field_App :: struct {

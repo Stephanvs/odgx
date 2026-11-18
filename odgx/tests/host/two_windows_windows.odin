@@ -132,6 +132,18 @@ run_windows :: proc(t: ^testing.T, h: ^host.Host, app: ^Windows_App, steps: []Pr
 // and no more.
 @(test)
 a_window_opened_by_a_frame_runs_its_own_frames_and_its_own_fade :: proc(t: ^testing.T) {
+	// The frames counted here are this test's own; the move to the hardware device would add one.
+	expect_own_fade(t, {app_name = "host test", wait_for_hardware = true}, move_frames = 0)
+}
+
+// The same on the default path, where each window may run one more frame for
+// its move to the hardware device.
+@(test)
+a_window_opened_by_a_frame_runs_its_own_fade_on_the_default_path :: proc(t: ^testing.T) {
+	expect_own_fade(t, {app_name = "host test"}, move_frames = 1)
+}
+
+expect_own_fade :: proc(t: ^testing.T, desc: host.Desc, move_frames: int) {
 	sync.mutex_lock(&window_tests)
 	defer sync.mutex_unlock(&window_tests)
 	refreshes := display_refreshes()
@@ -139,8 +151,7 @@ a_window_opened_by_a_frame_runs_its_own_frames_and_its_own_fade :: proc(t: ^test
 	defer script_env_clear()
 
 	h: host.Host
-	// The frames counted here are this test's own; the move to the hardware device would add one.
-	init_err := host.init(&h, {app_name = "host test", wait_for_hardware = true})
+	init_err := host.init(&h, desc)
 	if !testing.expectf(t, init_err == nil, "host.init: %v", init_err) {return}
 	defer host.destroy(&h)
 	app: Windows_App
@@ -148,10 +159,10 @@ a_window_opened_by_a_frame_runs_its_own_frames_and_its_own_fade :: proc(t: ^test
 	if !ok || !testing.expect(t, app.period_ns > 0, "the display's refresh period is known") {return}
 
 	testing.expect(t, app.hovered, "the move reached the first window's button")
-	most := 4 + int(FADE_LIMIT_NS / paced_interval_ns(refreshes, app.period_ns))
-	log.infof("%s; the first window ran %d frames, at most %d allowed; the second %d", state_name(refreshes), app.frames[0], most, app.frames[1])
+	most := 4 + move_frames + int(FADE_LIMIT_NS / paced_interval_ns(refreshes, app.period_ns))
+	log.infof("%s; the first window ran %d frames, at most %d allowed; the second %d; the last frame drew on the %v device", state_name(refreshes), app.frames[0], most, app.frames[1], h.device.adapter)
 	testing.expectf(t, app.frames[0] > 3 && app.frames[0] <= most, "the first window ran %d frames: more than 3 with a fade, and at most %d with one that ends", app.frames[0], most)
-	testing.expect_value(t, app.frames[1], 2)
+	testing.expectf(t, app.frames[1] >= 2 && app.frames[1] <= 2 + move_frames, "the second window ran %d frames: its first two, and at most %d for the move", app.frames[1], move_frames)
 }
 
 // The hover fade ends well within this. Its frames are counted from the move.
