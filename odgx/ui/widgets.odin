@@ -859,12 +859,24 @@ _uniform_list_end :: proc(
 	if pressed := cx.routed.pressed[.Left]; pressed != 0 {
 		for i in int(at) + 1 ..< len(f.boxes) {
 			if f.boxes[i].id != pressed {continue}
-			if .Focus not_in f.boxes[i].senses {request_focus(cx, f.boxes[at].id, .Explicit)}
+			if row_of(f, Box_Index(i), at) {request_focus(cx, f.boxes[at].id, .Explicit)}
 			break
 		}
 	}
 	list_scrollbar(cx, state, at, rh, f64(count) * f64(rh), loc)
 	close_box(cx)
+}
+
+// Whether a press on box `i` focuses list `list`: `i` is inside the list, and
+// neither it nor a box between it and the list is a tab stop of its own (a
+// text field in a row, a nested list).
+@(private = "file")
+row_of :: proc(f: ^Frame, i, list: Box_Index) -> bool {
+	for p := i; p != 0; p = f.boxes[p].parent {
+		if p == list {return true}
+		if .Focus in f.boxes[p].senses {return false}
+	}
+	return false
 }
 
 // A key of the List context and how many rows it moves the selection.
