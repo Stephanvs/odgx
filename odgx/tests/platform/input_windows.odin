@@ -89,6 +89,25 @@ characters_no_key_press_typed_arrive_as_text :: proc(t: ^testing.T) {
 	expect_events(t, pump_events(&f), {ui.Text_Event{text = "é"}, ui.Text_Event{text = "😀"}, ui.Text_Event{text = "😀"}})
 }
 
+// A character queued behind a press that types nothing came from elsewhere.
+@(test)
+a_character_no_press_typed_is_not_attached_to_the_press_before_it :: proc(t: ^testing.T) {
+	f: Fixture
+	if !fixture_open(&f, t) {return}
+	defer fixture_close(&f)
+
+	post(&f, win32.WM_KEYDOWN, win32.VK_LEFT, key_lparam(SCAN_LEFT, extended = true))
+	post(&f, win32.WM_CHAR, 0xE9)
+	post(&f, win32.WM_KEYDOWN, win32.VK_NUMPAD7, key_lparam(SCAN_NUMPAD_7))
+	post(&f, win32.WM_KEYUP, win32.VK_NUMPAD7, key_lparam(SCAN_NUMPAD_7, up = true))
+	expect_events(t, pump_events(&f), {
+		ui.Key_Event{key = .Left, down = true},
+		ui.Text_Event{text = "é"},
+		ui.Key_Event{key = .Num_7, down = true, text = "7"},
+		ui.Key_Event{key = .Num_7},
+	})
+}
+
 @(test)
 pointer_moves_and_presses_arrive_in_logical_pixels :: proc(t: ^testing.T) {
 	f: Fixture
