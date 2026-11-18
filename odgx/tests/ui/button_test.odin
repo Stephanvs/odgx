@@ -1,0 +1,126 @@
+package ui_test
+
+import "core:os"
+import "core:strings"
+import "core:testing"
+import "trellis:ui"
+import "trellis:uitest"
+
+Buttons_App :: struct {
+	clicks: [ui.Button_Kind]int,
+	icon_clicks, disabled_clicks: int,
+}
+
+buttons_build :: proc(cx: ^ui.Context, s: ^Buttons_App) {
+	if ui.v_flex(cx, {pad = ui.pad_all(8), gap = 6}) {
+		if ui.button(cx, "Subtle").clicked {s.clicks[.Subtle] += 1}
+		if ui.button(cx, "Filled", kind = .Filled).clicked {s.clicks[.Filled] += 1}
+		if ui.button(cx, "Outlined", kind = .Outlined).clicked {s.clicks[.Outlined] += 1}
+		if ui.button(cx, "Transparent", kind = .Transparent).clicked {s.clicks[.Transparent] += 1}
+		if ui.button(cx, "Disabled", kind = .Filled, disabled = true).clicked {s.disabled_clicks += 1}
+		if ui.button(cx, "", icon = ICON_TREE, name = "Tree").clicked {s.icon_clicks += 1}
+		ui.button(cx, "Icon and label", icon = ICON_TREE, kind = .Filled)
+	}
+}
+
+buttons_init :: proc(f: ^Instant) {
+	f.theme = ui.theme_one_dark()
+	f.theme.metrics.hover_fade_ms = 0
+	uitest.init(&f.h, {size = {200, 240}, theme = &f.theme, icon_font = ICON_FONT})
+}
+
+@(test)
+the_buttons_outline_matches_the_checked_in_one :: proc(t: ^testing.T) {
+	f: Instant
+	buttons_init(&f)
+	defer uitest.destroy(&f.h)
+	s: Buttons_App
+	uitest.run(&f.h, &s, buttons_build)
+	got := uitest.dump_tree(&f.h, context.temp_allocator)
+	want, _ := strings.replace_all(#load("outlines/buttons.txt", string), "\r\n", "\n", context.temp_allocator)
+	if got != want {
+		os.make_directory_all("build")
+		path := "build/buttons-outline.txt"
+		_ = os.write_entire_file(path, transmute([]u8)got)
+		testing.expectf(t, false, "the outline differs from tests/ui/outlines/buttons.txt; this frame's is in %s", path)
+	}
+}
+
+// Subtle and Transparent draw no fill until hovered; Outlined draws only its
+// border; the disabled button keeps a fill in element_disabled.
+@(test)
+each_kind_draws_its_own_fill_and_border :: proc(t: ^testing.T) {
+	f: Instant
+	buttons_init(&f)
+	defer uitest.destroy(&f.h)
+	s: Buttons_App
+	uitest.run(&f.h, &s, buttons_build)
+	rects := make([dynamic]string, context.temp_allocator)
+	for line in strings.split_lines(uitest.dump_draw(&f.h, context.temp_allocator), context.temp_allocator) {
+		if strings.has_prefix(line, "Rect") {append(&rects, line)}
+	}
+	testing.expect_value(
+		t,
+		strings.join(rects[:], "\n", context.temp_allocator),
+		"Rect [8 36 51 22] #2e343eff radius 4 clip 0\n" +
+		"Rect [8 64 70 22] #00000000 border #363c46ff 1 radius 4 clip 0\n" +
+		"Rect [8 120 71 22] #2e343eff radius 4 clip 0\n" +
+		"Rect [8 176 123 22] #2e343eff radius 4 clip 0",
+	)
+}
+
+@(test)
+a_click_reaches_every_enabled_kind_and_never_a_disabled_button :: proc(t: ^testing.T) {
+	f: Instant
+	buttons_init(&f)
+	defer uitest.destroy(&f.h)
+	s: Buttons_App
+	uitest.run(&f.h, &s, buttons_build)
+	for name in ([?]string{"Subtle", "Filled", "Outlined", "Transparent", "Disabled", "Tree"}) {
+		n, found := uitest.find(&f.h, {role = .Button, name = name})
+		testing.expectf(t, found, "a button named %q", name)
+		uitest.click(&f.h, n)
+		uitest.run(&f.h, &s, buttons_build)
+	}
+	testing.expect_value(t, s.clicks, [ui.Button_Kind]int{.Subtle = 1, .Filled = 1, .Outlined = 1, .Transparent = 1})
+	testing.expect_value(t, s.icon_clicks, 1)
+	testing.expect_value(t, s.disabled_clicks, 0)
+	disabled, _ := uitest.find(&f.h, {role = .Button, name = "Disabled"})
+	testing.expect(t, disabled.disabled)
+}
+
+@(test)
+the_hovered_button_sets_the_cursor_and_a_transparent_one_mutes_its_label :: proc(t: ^testing.T) {
+	f: Instant
+	buttons_init(&f)
+	defer uitest.destroy(&f.h)
+	s: Buttons_App
+	uitest.run(&f.h, &s, buttons_build)
+	transparent, _ := uitest.find(&f.h, {role = .Button, name = "Transparent"})
+	disabled, _ := uitest.find(&f.h, {role = .Button, name = "Disabled"})
+
+	glyph_colors :: proc(r: ui.Frame_Result, within: ui.Rect) -> (colors: [dynamic]ui.Color) {
+		colors.allocator = context.temp_allocator
+		for inst in r.draw.instances {
+			if inst.kind == .Glyph && inst.rect[1] >= within.min.y && inst.rect[3] <= within.max.y {append(&colors, inst.color)}
+		}
+		return
+	}
+	r := uitest.run(&f.h, &s, buttons_build)
+	idle := glyph_colors(r, transparent.rect)
+	testing.expect(t, len(idle) > 0 && idle[0] == f.theme.colors.text)
+
+	uitest.pointer_move(&f.h, center(transparent))
+	r = uitest.run(&f.h, &s, buttons_build)
+	testing.expect_value(t, r.out.cursor, ui.Cursor.Pointer)
+	hovered := glyph_colors(r, transparent.rect)
+	testing.expect_value(t, len(hovered), len(idle))
+	for c in hovered {testing.expect_value(t, c, f.theme.colors.text_muted)}
+
+	uitest.pointer_move(&f.h, center(disabled))
+	r = uitest.run(&f.h, &s, buttons_build)
+	testing.expect_value(t, r.out.cursor, ui.Cursor.Not_Allowed)
+	uitest.pointer_move(&f.h, {190, 230})
+	r = uitest.run(&f.h, &s, buttons_build)
+	testing.expect_value(t, r.out.cursor, ui.Cursor.Arrow)
+}
