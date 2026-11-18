@@ -502,14 +502,16 @@ input_message :: proc(p: ^Platform, w: Window, hwnd: win32.HWND, msg: win32.UINT
 			}
 			win.composing = false
 		}
-		if flags & GCS_COMPSTR != 0 {
+		// A caret moved inside an unchanged composition comes as GCS_CURSORPOS
+		// alone. Compose carries the caret, so it is read the same way.
+		if flags & (GCS_COMPSTR | GCS_CURSORPOS) != 0 {
 			text, caret := composition_string(b, himc, GCS_COMPSTR)
 			emit_input(b, w, ui.Ime_Event{kind = .Compose, text = text, caret = caret})
 			win.composing = text != ""
 		}
 		// Handled here, DefWindowProc does not turn the result into WM_IME_CHAR
 		// and then WM_CHAR, which would type it twice.
-		return 0, flags & (GCS_RESULTSTR | GCS_COMPSTR) != 0
+		return 0, flags & (GCS_RESULTSTR | GCS_COMPSTR | GCS_CURSORPOS) != 0
 
 	case win32.WM_IME_ENDCOMPOSITION:
 		if win.composing {
