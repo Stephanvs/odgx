@@ -155,6 +155,79 @@ a_canvas_past_its_transform_table_reports_it_and_keeps_what_fit :: proc(t: ^test
 	testing.expect_value(t, len(r.draw.instances), 65_534 + 2_233)
 }
 
+Menu_Canvases_App :: struct {
+	menu:  ui.Popup,
+	app:  Canvases_App,
+}
+
+// The canvases of alternating_transforms, in an open context menu.
+canvases_in_a_menu :: proc(cx: ^ui.Context, user: rawptr) {
+	s := (^Menu_Canvases_App)(user)
+	if ui.context_menu(cx, &s.menu) {alternating_transforms(cx, &s.app)}
+}
+
+// A menu fades in from an opacity of 0 in the frame it opens. The second
+// canvas fills the draw list's transform table, and what it drew before that
+// fades with the menu like everything else in it.
+@(test)
+what_a_full_table_stopped_in_a_fading_overlay_takes_the_overlays_opacity :: proc(t: ^testing.T) {
+	d: Direct
+	direct_init(t, &d, {frame_arena_mib = 256})
+	defer direct_destroy(&d)
+	s := Menu_Canvases_App {
+		menu = ui.Popup_Open{anchor = {10, 10}},
+		app  = {canvases = 2, rects = 40_000},
+	}
+
+	when ODIN_DEBUG {testing.expect_assert(t, TRANSFORM_LIMIT_MESSAGE)}
+	r := ui.frame(&d.cx, {size = {200, 100}, scale = 1}, canvases_in_a_menu, &s)
+	testing.expect_value(t, r.over_limit, ui.Limits_Hit{.Transforms})
+	visible := 0
+	for inst in r.draw.instances {
+		if inst.color.a > 0 {visible += 1}
+	}
+	// The menu's two shadows and its fill, the first canvas's 40,000 rects,
+	// each under a transform of its own after the identity, and the 25,534 of
+	// the second's that the rest of the table holds.
+	testing.expect_value(t, len(r.draw.instances), 3 + 40_000 + 25_534)
+	testing.expect_value(t, visible, 0)
+}
+
+// What a debug build panics with at max_instances, or when a canvas
+// recording runs out of frame arena.
+INSTANCE_LIMIT_MESSAGE :: "TRELLIS: instance limit; raise Limits.max_instances"
+
+Same_Rects_App :: struct {
+	rects: int,
+}
+
+// The same `rects` rects in every pass.
+same_rects :: proc(cx: ^ui.Context, user: rawptr) {
+	s := (^Same_Rects_App)(user)
+	if ui.canvas(cx, {w = ui.px(100), h = ui.px(100)}) {
+		for _ in 0 ..< s.rects {ui.draw_rect(cx, {{0, 0}, {1, 1}}, {255, 0, 0, 255})}
+	}
+}
+
+// An 8 MiB frame arena holds fewer rects in the check's extra pass than in
+// the pass before it, because both passes' boxes share the arena. The two
+// recordings then differ only where the limit cut them, and over_limit says
+// so already: the build is repeatable.
+@(test)
+a_recording_that_a_limit_cut_short_is_no_unsettled_finding :: proc(t: ^testing.T) {
+	d: Direct
+	direct_init(t, &d, {frame_arena_mib = 8})
+	defer direct_destroy(&d)
+	s := Same_Rects_App{rects = 50_000}
+
+	when ODIN_DEBUG {testing.expect_assert(t, INSTANCE_LIMIT_MESSAGE)}
+	for frame in 0 ..< 2 {
+		r := ui.frame(&d.cx, {time_ns = i64(frame) * 16_000_000, size = {200, 200}, scale = 1}, same_rects, &s)
+		testing.expect_value(t, r.over_limit, ui.Limits_Hit{.Instances})
+		testing.expectf(t, len(r.findings) == 0, "frame %d: %v", frame, r.findings)
+	}
+}
+
 @(test)
 a_frame_past_the_draw_lists_transform_table_reports_it_and_draws_what_fit :: proc(t: ^testing.T) {
 	d: Direct

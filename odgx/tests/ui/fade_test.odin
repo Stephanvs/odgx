@@ -116,6 +116,59 @@ a_box_that_appears_under_the_pointer_starts_with_its_hover_look :: proc(t: ^test
 	testing.expect(t, !r.next.asap, "a new box never asks for frames")
 }
 
+// A black button whose hover look is black too and whose active look is red.
+press_fade_build :: proc(cx: ^ui.Context, _: ^Nothing) {
+	ui.button(cx, "Press", style = {bg = {0, 0, 0, 255}, hover = {bg = ui.Color{0, 0, 0, 255}}, active = {bg = ui.Color{255, 0, 0, 255}}})
+}
+
+// The press frame steps toward the target the active fade had before it, 0,
+// and starts toward 1 from there. The release frame, 16.67 ms later, first
+// steps 17.5% of the way toward that 1 and then starts back toward 0, so it
+// paints a fifth of the red: 255 * 0.175 = 44.6.
+@(test)
+a_press_released_one_frame_later_paints_part_of_the_active_look :: proc(t: ^testing.T) {
+	h: uitest.Harness
+	uitest.init(&h, {size = {200, 100}})
+	defer uitest.destroy(&h)
+	n: Nothing
+	uitest.run(&h, &n, press_fade_build)
+	button, _ := uitest.find(&h, {role = .Button, name = "Press"})
+	uitest.pointer_move(&h, center(button))
+	uitest.run(&h, &n, press_fade_build)
+
+	uitest.send(&h, ui.Pointer_Event{kind = .Down, pos = center(button), button = .Left, time_ns = h.time_ns})
+	r := uitest.run(&h, &n, press_fade_build)
+	testing.expect_value(t, fill_of(r), draw.Color{0, 0, 0, 255})
+	testing.expect(t, r.next.asap, "the fade toward the active look has begun")
+	uitest.send(&h, ui.Pointer_Event{kind = .Up, pos = center(button), button = .Left, time_ns = h.time_ns})
+	r = uitest.run(&h, &n, press_fade_build)
+	testing.expect_value(t, fill_of(r), draw.Color{45, 0, 0, 255})
+	testing.expect(t, r.next.asap, "the fade back has begun")
+}
+
+// A hover that turns on and off in successive frames: each frame steps toward
+// the target of the frame before, so the look moves, first up 17.5%, then
+// down 17.5% of what it holds, and so on.
+@(test)
+a_hover_that_turns_on_and_off_in_successive_frames_makes_progress :: proc(t: ^testing.T) {
+	h: uitest.Harness
+	uitest.init(&h, {size = {200, 100}})
+	defer uitest.destroy(&h)
+	s := Fade_App{shown = true}
+	uitest.run(&h, &s, fade_build)
+	button, _ := uitest.find(&h, {role = .Button, name = "Fade"})
+
+	r: ui.Frame_Result
+	for k in 0 ..< 8 {
+		uitest.pointer_move(&h, center(button) if k % 2 == 0 else {190, 90})
+		r = uitest.run(&h, &s, fade_build)
+	}
+	// After eight frames the hover fade stands at 0.43: 3.4 of the 8 levels
+	// between element_background and element_hover.
+	testing.expect_value(t, fill_of(r), draw.Color{0x31, 0x37, 0x41, 0xff})
+	testing.expect(t, r.next.asap, "the fade still moves")
+}
+
 // The time since the last frame includes the idle period before the hover,
 // so the frame where a fade starts moves it no step at all, and the frames
 // after it step by the time between them.

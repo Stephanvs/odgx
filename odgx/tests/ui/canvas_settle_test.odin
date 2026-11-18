@@ -64,6 +64,35 @@ a_canvas_whose_transform_moves_in_the_check_is_an_unsettled_finding :: proc(t: ^
 	uitest.run(&h, &s, moves_its_camera_in_the_check)
 }
 
+Reshaping_App :: struct {
+	shaper: text.Shaper,
+}
+
+// Shapes its text again in every pass, into the frame arena: the run only has
+// to live through paint.
+shapes_in_every_pass :: proc(cx: ^ui.Context, user: rawptr) {
+	s := (^Reshaping_App)(user)
+	if ui.canvas(cx, CANVAS_STYLE) {
+		run := new(text.Shaped_Run, cx.curr.allocator)
+		run^ = text.shape(&s.shaper, "same text", .Mono, cx.curr.allocator)
+		ui.draw_text_run(cx, run, {5, 25}, 14, WHITE)
+	}
+}
+
+// Two runs at different addresses with the same glyphs are the same text.
+@(test)
+text_shaped_again_in_each_pass_with_the_same_glyphs_is_no_unsettled_finding :: proc(t: ^testing.T) {
+	d: Direct
+	direct_init(t, &d, {})
+	defer direct_destroy(&d)
+	s := Reshaping_App{shaper = text.shaper_create(&d.fonts)}
+	defer text.shaper_destroy(&s.shaper)
+	for frame in 0 ..< 3 {
+		r := ui.frame(&d.cx, {time_ns = i64(frame) * 16_000_000, size = {200, 100}, scale = 1}, shapes_in_every_pass, &s)
+		testing.expectf(t, len(r.findings) == 0, "frame %d: %v", frame, r.findings)
+	}
+}
+
 Steady_App :: struct {
 	run:   ^text.Shaped_Run,
 	layer: draw.Retained,

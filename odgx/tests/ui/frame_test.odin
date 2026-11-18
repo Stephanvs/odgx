@@ -63,6 +63,51 @@ an_idle_frame_asks_for_nothing_and_a_request_asks_for_its_time :: proc(t: ^testi
 	testing.expect_value(t, asap.next, ui.Next_Frame{asap = true})
 }
 
+Refilter_App :: struct {
+	due_ns: i64, // when the refilter runs; 0 = none is waiting
+	built:  [8]i64, // the time of each frame, in order
+	frames: int,
+	ran_at: i64,
+}
+
+// Refilters once the frame clock reaches due_ns, and asks for that frame.
+refilter_build :: proc(cx: ^ui.Context, s: ^Refilter_App) {
+	if !ui.settling(cx) && s.frames < len(s.built) {
+		s.built[s.frames] = ui.now_ns(cx)
+		s.frames += 1
+	}
+	if s.due_ns == 0 {return}
+	if ui.now_ns(cx) >= s.due_ns {
+		s.ran_at, s.due_ns = ui.now_ns(cx), 0
+	} else {
+		ui.request_frame_at(cx, s.due_ns)
+	}
+}
+
+// The harness plays the host: it runs the next frame at once when asap is
+// set, and otherwise moves the clock to the deadline and runs a frame there.
+@(test)
+a_frame_requested_150_ms_ahead_runs_at_that_time_and_none_runs_before_it :: proc(t: ^testing.T) {
+	h: uitest.Harness
+	uitest.init(&h, {size = {200, 100}, frame_ms = 10})
+	defer uitest.destroy(&h)
+	s: Refilter_App
+	uitest.run(&h, &s, refilter_build)
+
+	// The second frame runs at 10 ms and asks for one at 160 ms.
+	s.due_ns = 160_000_000
+	r := uitest.run(&h, &s, refilter_build)
+	testing.expect_value(t, r.next, ui.Next_Frame{deadline_ns = 160_000_000})
+	for k := 0; (r.next.asap || r.next.deadline_ns != 0) && k < 10; k += 1 {
+		if !r.next.asap {uitest.advance(&h, (r.next.deadline_ns - h.time_ns) / 1_000_000)}
+		r = uitest.run(&h, &s, refilter_build)
+	}
+	testing.expect_value(t, s.frames, 3)
+	testing.expect_value(t, s.built, [8]i64{0, 10_000_000, 160_000_000, 0, 0, 0, 0, 0})
+	testing.expect_value(t, s.ran_at, 160_000_000)
+	testing.expect_value(t, r.next, ui.Next_Frame{})
+}
+
 // The harness runs with checks on, so layout and paint already run under the
 // panic allocator. This also counts what the build side of the core (opening
 // boxes, copying labels) and the text system take from the heap once warm.
