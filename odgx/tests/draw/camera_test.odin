@@ -12,7 +12,7 @@ expect_near :: proc(t: ^testing.T, got, want: [2]f32, loc := #caller_location) {
 the_zero_camera_is_the_identity :: proc(t: ^testing.T) {
 	testing.expect_value(t, draw.camera_scale({}), f32(1))
 	testing.expect_value(t, draw.camera_xform({}), draw.Xform{scale = 1})
-	testing.expect_value(t, draw.camera_to_canvas({}, {12, -7}), [2]f32{12, -7})
+	testing.expect_value(t, draw.camera_to_canvas({}, {12, -7}), draw.Logical{12, -7})
 }
 
 @(test)
@@ -25,20 +25,20 @@ zoom_log2_is_a_power_of_two_scale :: proc(t: ^testing.T) {
 @(test)
 world_and_canvas_points_round_trip :: proc(t: ^testing.T) {
 	c := draw.Camera{offset = {10, 20}, zoom_log2 = 1}
-	testing.expect_value(t, draw.camera_to_canvas(c, {3, 4}), [2]f32{16, 28})
+	testing.expect_value(t, draw.camera_to_canvas(c, {3, 4}), draw.Logical{16, 28})
 	testing.expect_value(t, draw.camera_to_world(c, {16, 28}), [2]f32{3, 4})
 
 	odd := draw.Camera{offset = {-123.25, 456.5}, zoom_log2 = 0.37}
 	for p in ([][2]f32{{0, 0}, {1000, -250}, {-31.5, 77.25}}) {
 		expect_near(t, draw.camera_to_world(odd, draw.camera_to_canvas(odd, p)), p)
-		expect_near(t, draw.camera_to_canvas(odd, draw.camera_to_world(odd, p)), p)
+		expect_near(t, cast([2]f32)draw.camera_to_canvas(odd, draw.camera_to_world(odd, draw.Logical(p))), p)
 	}
 }
 
 @(test)
 zoom_at_keeps_the_point_under_the_pivot :: proc(t: ^testing.T) {
 	c := draw.Camera{offset = {100, 50}}
-	pivot := [2]f32{300, 200} // over world (200, 150)
+	pivot := draw.Logical{300, 200} // over world (200, 150)
 
 	draw.camera_zoom_at(&c, pivot, 1)
 	testing.expect_value(t, c, draw.Camera{offset = {-100, -100}, zoom_log2 = 1})

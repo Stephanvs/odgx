@@ -18,24 +18,46 @@ import "trellis:text"
 //
 // Children of a canvas are ordinary boxes, laid out inside it and painted
 // above its content (a toolbar, a legend).
+//
+// Units. The recording procedures take plain draw geometry ([2]f32 and
+// draw.Rect), in the units of their transform: world units with `xf`, canvas
+// pixels without. That is the same rule draw.Instance follows. A value read
+// from a Signal is a Logical, in window space, and the compiler will not take
+// it here as it is. For world units, pass it through draw.camera_to_world. To
+// draw in canvas pixels, subtract the canvas origin (`s.pointer - s.rect.min`)
+// and convert with `[2]f32(p)`.
 
 Canvas_Retained :: struct {
 	layer: draw.Retained,
 	xform: draw.Xform,
 }
 
+// An index into one canvas's own transform table (Canvas_Rec.xforms). Not a
+// draw.Xform_Index: that one indexes the List's table, which does not exist
+// until paint. Two types, so an index from one table cannot be used in the
+// other.
+Canvas_Xform_Index :: distinct u16 // 0 = canvas coordinates
+
 Canvas_Text :: struct {
 	run:    ^text.Shaped_Run, // must stay valid until this frame's paint
 	origin: [2]f32, // baseline start
 	size:   f32, // em size, in the units of the xform
 	color:  Color,
-	xform:  u16, // into Canvas_Rec.xforms; 0 = canvas coordinates
+	xform:  Canvas_Xform_Index,
 }
 
-// An Instance's own xform field indexes Canvas_Rec.xforms here; paint remaps
-// it into the List's table.
+// One instance recorded on a canvas, with the transform it was recorded under.
+// The instance's own `clip` and `xform` stay 0 while it is recorded. Paint
+// fills both in when it splices the instance into the List: the clip of the
+// canvas, and the List index of this transform composed with the canvas origin
+// and the window scale.
+Canvas_Instance :: struct {
+	instance: draw.Instance,
+	xform:    Canvas_Xform_Index,
+}
+
 Canvas_Item :: union {
-	draw.Instance,
+	Canvas_Instance,
 	Canvas_Retained,
 	Canvas_Text,
 }
@@ -67,7 +89,7 @@ _canvas_end :: proc(cx: ^Context, _: Style, _: Id_Source, _: runtime.Source_Code
 
 // A rounded rectangle. With xf, the rect and radius scale with zoom; the border
 // width stays in screen pixels, so outlines stay crisp at every zoom.
-draw_rect :: proc(cx: ^Context, r: Rect, fill: Color, radius: f32 = 0, border := Color{}, border_w: f32 = 0, xf: Maybe(draw.Xform) = nil) {
+draw_rect :: proc(cx: ^Context, r: draw.Rect, fill: Color, radius: f32 = 0, border := Color{}, border_w: f32 = 0, xf: Maybe(draw.Xform) = nil) {
 	unimplemented()
 }
 

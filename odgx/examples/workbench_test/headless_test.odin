@@ -48,11 +48,11 @@ palette_runs_a_command_from_the_keyboard :: proc(t: ^testing.T) {
 	tabs_before := len(f.app.docs)
 
 	step(&f) // the first frame: now there is a layout for input to land on
-	testing.expect(t, !f.app.palette.popup.open)
+	testing.expect(t, !ui.popup_is_open(f.app.palette.popup))
 
 	uitest.key(&f.h, "mod-shift-p")
 	step(&f)
-	testing.expect(t, f.app.palette.popup.open, "the binding opens the palette")
+	testing.expect(t, ui.popup_is_open(f.app.palette.popup), "the binding opens the palette")
 	query, found := uitest.find(&f.h, {role = .Text_Field, name = "Execute a command…"})
 	testing.expect(t, found && query.focused, "a modal focuses its first field when it opens")
 
@@ -67,7 +67,7 @@ palette_runs_a_command_from_the_keyboard :: proc(t: ^testing.T) {
 
 	uitest.key(&f.h, "enter")
 	step(&f)
-	testing.expect(t, !f.app.palette.popup.open, "running a command closes the palette")
+	testing.expect(t, !ui.popup_is_open(f.app.palette.popup), "running a command closes the palette")
 	testing.expect_value(t, len(f.app.docs), tabs_before - 1)
 }
 
@@ -83,14 +83,14 @@ right_click_menu_copies_the_symbol_name :: proc(t: ^testing.T) {
 
 	uitest.click(&f.h, rows[2], .Right)
 	step(&f)
-	testing.expect(t, f.app.symbol_menu.open)
+	testing.expect(t, ui.popup_is_open(f.app.symbol_menu))
 	testing.expect_value(t, f.app.list.selected, 2)
 
 	item, found := uitest.find(&f.h, {role = .Menu_Item, contains = "Copy Name"})
 	if !testing.expect(t, found) {return}
 	uitest.click(&f.h, item)
 	step(&f)
-	testing.expect(t, !f.app.symbol_menu.open, "choosing an item closes its menu")
+	testing.expect(t, !ui.popup_is_open(f.app.symbol_menu), "choosing an item closes its menu")
 	testing.expect_value(t, uitest.clipboard(&f.h), f.app.symbols[f.app.filtered[2]].name)
 }
 

@@ -11,21 +11,44 @@ import "base:runtime"
 // its tooltip and menu roots built first and a blacklist rectangle; GPUI needs
 // deferred draws; here it is the same paint order everything else uses.
 //
-// Open or closed is application state (Popup). The framework closes a popup by
-// writing `open = false` during the call that receives it: on an outside press,
-// on Cancel (Escape), or when a menu item is chosen.
+// Open or closed is application state (Popup). The framework closes a popup
+// with popup_close during the call that receives it: on an outside press, on
+// Cancel (Escape), or when a menu item is chosen. The application closes one
+// the same way.
 
-Popup :: struct {
-	open:         bool, // set false to close; open with popup_open
-	anchor:       [2]f32, // window space, logical px
+// An overlay's open state, owned by the application. nil (the zero value) =
+// closed. A tagged union, so the anchor, the opening frame, and the box that
+// gets focus back exist only while the popup is open: a closed popup holds
+// nothing stale to read, and there is no flag the framework must keep in step.
+// Open it with popup_open, close it with popup_close, read it with
+// popup_is_open.
+Popup :: union {
+	Popup_Open,
+}
+
+Popup_Open :: struct {
+	anchor:       Logical, // window space
 	opened_frame: u64, // the press that opened it does not count as an outside press
-	return_focus: Id, // restored when the popup closes
-	was_open:     bool, // bookkeeping: notices a close the application made
+	return_focus: Id, // focused again when the popup closes
 }
 
 // Opens `p` at the pointer and remembers where focus returns on close.
-// Opening an open popup moves it to the pointer.
+// Opening an open popup moves it to the pointer and keeps where focus returns.
 popup_open :: proc(cx: ^Context, p: ^Popup) {
+	unimplemented()
+}
+
+// Closes `p` and asks for focus to go back to the box that had it when `p`
+// opened. That is a Restore request, the lowest priority, so a take_focus in
+// the same frame wins over it. Closing a closed popup does nothing.
+popup_close :: proc(cx: ^Context, p: ^Popup) {
+	// open, ok := p.(Popup_Open); if !ok { return }
+	// request_focus(cx, open.return_focus, .Restore); p^ = nil
+	unimplemented()
+}
+
+popup_is_open :: proc(p: Popup) -> bool {
+	// return p != nil
 	unimplemented()
 }
 
@@ -36,17 +59,17 @@ popup_open :: proc(cx: ^Context, p: ^Popup) {
 // Returns false, building nothing, while closed.
 @(deferred_in_out = _context_menu_end)
 context_menu :: proc(cx: ^Context, p: ^Popup, style := Style{}, loc := #caller_location) -> bool {
-	// if p.was_open && !p.open { request_focus(cx, p.return_focus, .Restore); p.was_open = false }
-	// if !p.open { return false }
-	// if cx.routed.dismissed == overlay root id { p.open = false; ...restore; return false }
-	// open an overlay root in layer current+1 (Dismiss_Outside, Block), then the menu box
+	// open, ok := p.(Popup_Open); if !ok { return false }
+	// if cx.routed.dismissed == overlay root id { popup_close(cx, p); return false }
+	// open an overlay root in layer current+1 (Dismiss_Outside, Block), then the
+	// menu box, floated with Float_At_Point{open.anchor}
 	// push p on cx.popups so menu_item can close it
 	unimplemented()
 }
 
 @(private)
 _context_menu_end :: proc(cx: ^Context, p: ^Popup, _: Style, _: runtime.Source_Code_Location, opened: bool) {
-	// if opened { if action(cx, Std.Cancel) { p.open = false }; pop cx.popups; close boxes; p.was_open = p.open }
+	// if opened { if action(cx, Std.Cancel) { popup_close(cx, p) }; pop cx.popups; close boxes }
 	unimplemented()
 }
 

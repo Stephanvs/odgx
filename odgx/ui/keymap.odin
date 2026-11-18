@@ -130,14 +130,21 @@ parse_chord :: proc(chord: string, os: OS) -> (keys: [MAX_CHORD]Keystroke, n: in
 	unimplemented()
 }
 
-Match_Kind :: enum u8 {
-	None,
-	Partial, // a longer binding could still match: wait for the next key or the timeout
-	Full,
+// What the keys typed so far amount to. A tagged union, so an action exists
+// only where one was matched. nil (the zero value) = no binding matches and
+// none can: the router drops the keystrokes.
+Match :: union {
+	Match_Partial,
+	Match_Full,
 }
 
-Match :: struct {
-	kind:   Match_Kind,
+// A longer binding could still match: wait for the next key or the timeout.
+Match_Partial :: struct {
+	on_timeout: Maybe(Action), // what the keys already complete, taken if the wait runs out; nil = nothing: drop them
+}
+
+// A binding matches, and no longer binding could.
+Match_Full :: struct {
 	action: Action,
 }
 
@@ -145,7 +152,8 @@ Match :: struct {
 // global level (0) is tried last. At each level, bindings are scanned last to
 // first. A full match at the innermost level that has one wins, unless a
 // longer binding at that level or deeper has `pending` as a proper prefix:
-// then the result is Partial, and on timeout the router takes the full match.
+// then the result is Match_Partial carrying that full match in `on_timeout`,
+// and the router takes it if the wait runs out.
 keymap_match :: proc(km: ^Keymap, pending: []Keystroke, contexts: []u64) -> Match {
 	unimplemented()
 }
@@ -159,7 +167,7 @@ keymap_match :: proc(km: ^Keymap, pending: []Keystroke, contexts: []u64) -> Matc
 // once, in the first build pass.
 action :: proc(cx: ^Context, a: $A) -> bool where intrinsics.type_is_enum(A) {
 	// box := nearest_dispatch_box(cx)
-	// append(&cx.curr.handlers, Handler{box.index, action_of(a)})   routing input for the next frame
+	// append(&cx.curr.routing.handlers, Handler{box.index, action_of(a)})   routing input for the next frame
 	// for r in cx.routed.actions[:cx.routed.action_count] {
 	//     if r.action == action_of(a) && r.target == box.id { cx.curr.consumed_input = true; return true }
 	// }

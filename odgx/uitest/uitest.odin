@@ -6,7 +6,8 @@
 // It reads results from the frame the user would have seen: the box tree with
 // roles, names, text, rects, and focus (find, find_all, dump_tree), the draw
 // list (dump_draw, last_draw), and the clipboard. For pixels, hand last_draw to
-// gpu.capture_list, which renders on the software adapter.
+// gpu.capture_list, which renders on the software adapter, or to
+// gpu.reference_render, which needs no GPU at all.
 package uitest
 
 import "trellis:draw"
@@ -14,7 +15,7 @@ import "trellis:text"
 import "trellis:ui"
 
 Desc :: struct {
-	size:   [2]f32, // logical px; zero = 1280 x 800
+	size:   ui.Logical, // zero = 1280 x 800
 	scale:  f32, // zero = 1
 	os:     ui.OS, // chrome and key-label conventions; zero = Windows
 	keymap: ^ui.Keymap, // nil = the framework defaults
@@ -34,8 +35,10 @@ Harness :: struct {
 	keymap:         ui.Keymap,
 	store:          draw.Retained_Store,
 	time_ns:        i64,
+	size:           ui.Logical, // the window's size now: desc.size until `resize` changes it
+	scale:          f32,
 	queue:          [dynamic]ui.Event,
-	pointer:        [2]f32,
+	pointer:        ui.Logical,
 	clipboard:      string,
 	presented_hash: u64,
 	last:           ui.Frame_Result,
@@ -55,10 +58,16 @@ destroy :: proc(h: ^Harness) {
 // one frame per discrete event. Each frame advances the clock by frame_ms.
 // Answers the frame's actions itself: Clipboard_Write sets the clipboard,
 // Clipboard_Read queues a Clipboard_Event. Returns the last frame's result.
+//
+// Every test also checks the build procedure it drives. The harness sets
+// Context_Desc.checks, and a frame that reports a ui.Finding ends the test with
+// that finding and its call site. A build that is not repeatable makes every
+// assertion after it unreliable, so the test stops there instead of going on.
 run :: proc(h: ^Harness, user: ^$T, build: proc(cx: ^ui.Context, user: ^T)) -> ui.Frame_Result {
 	// for {
-	//     r := ui.frame(&h.cx, {h.time_ns, h.queue[:], size, scale, true, false, h.presented_hash},
+	//     r := ui.frame(&h.cx, {h.time_ns, h.queue[:], h.size, h.scale, true, false, h.presented_hash},
 	//                   transmute(ui.Build_Proc)build, rawptr(user))
+	//     ensure(len(r.findings) == 0, the first finding, formatted with its loc)
 	//     remove h.queue[:r.taken]; if r.present { h.presented_hash = r.hash }
 	//     answer r.actions; h.time_ns += frame_ns
 	//     if len(h.queue) == 0 { return r }
@@ -72,7 +81,7 @@ advance :: proc(h: ^Harness, ms: i64) {
 	unimplemented()
 }
 
-pointer_move :: proc(h: ^Harness, pos: [2]f32) {
+pointer_move :: proc(h: ^Harness, pos: ui.Logical) {
 	unimplemented()
 }
 
@@ -81,22 +90,47 @@ click :: proc(h: ^Harness, target: Node, button := ui.Mouse_Button.Left) {
 	unimplemented()
 }
 
-click_at :: proc(h: ^Harness, pos: [2]f32, button := ui.Mouse_Button.Left) {
+click_at :: proc(h: ^Harness, pos: ui.Logical, button := ui.Mouse_Button.Left) {
 	unimplemented()
 }
 
 // Queues key down and key up for each keystroke of `chord`, in keymap syntax
 // ("mod-shift-p", "enter", "ctrl-k ctrl-o"), with "mod" resolved for desc.os.
+// A keystroke that types on a US layout (a character key with no Ctrl, Alt, or
+// Super) carries that character as its text, exactly as type_text queues it.
 key :: proc(h: ^Harness, chord: string) {
 	unimplemented()
 }
 
-// Queues committed text, as typing on a US layout would.
+// Types `s` the way a US keyboard would: one key press per character, carrying
+// the character as its text (Key_Event.text), with Shift where the US layout
+// needs it. A character no US key types (é, 日) is queued as a Text_Event, the
+// way an emoji picker delivers it. For an input method, `send` Ime_Events.
 type_text :: proc(h: ^Harness, s: string) {
 	unimplemented()
 }
 
-scroll :: proc(h: ^Harness, pos: [2]f32, delta: [2]f32) {
+scroll :: proc(h: ^Harness, pos: ui.Logical, delta: ui.Logical) {
+	unimplemented()
+}
+
+// Resizes the window, as dragging its edge or moving it to another monitor
+// would. The frames that follow get `size` (and `scale`, when it is not zero)
+// in their Frame_Input, and a Resized window event is queued (and a
+// Scale_Changed one when the scale changed).
+resize :: proc(h: ^Harness, size: ui.Logical, scale: f32 = 0) {
+	unimplemented()
+}
+
+// Queues any event exactly as the platform would deliver it. For what the
+// helpers above do not cover: an input method's composition, an AltGr press, a
+// file drop, a pinch.
+//
+//     uitest.send(&h, ui.Ime_Event{kind = .Compose, text = "にほ", caret = 6})
+//     uitest.send(&h, ui.Key_Event{key = .Q, mods = {.Ctrl, .Alt}, down = true, text = "@"})
+//
+// Strings in the event are copied, so a temporary is a fine argument.
+send :: proc(h: ^Harness, event: ui.Event) {
 	unimplemented()
 }
 

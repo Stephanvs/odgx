@@ -342,7 +342,7 @@ command_palette :: proc(cx: ^ui.Context, app: ^Workbench) {
 		}
 
 		if chosen >= 0 {
-			p.popup.open = false // focus returns to whatever had it before
+			ui.popup_close(cx, &p.popup) // focus returns to whatever had it before
 			run_command(cx, app, p.matches[chosen])
 		}
 	}
@@ -354,8 +354,8 @@ command_palette :: proc(cx: ^ui.Context, app: ^Workbench) {
 
 palette_toggle :: proc(cx: ^ui.Context, app: ^Workbench) {
 	p := &app.palette
-	if p.popup.open {
-		p.popup.open = false
+	if ui.popup_is_open(p.popup) {
+		ui.popup_close(cx, &p.popup)
 		return
 	}
 	ui.text_field_clear(&p.query)

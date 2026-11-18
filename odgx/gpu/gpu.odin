@@ -37,6 +37,8 @@
 //
 // Files that implement this interface:
 //   gpu.odin             this API and its contract checks
+//   reference.odin       the shader contract above in plain Odin: draws a list on the CPU, as the
+//                        one result every backend's capture is compared with
 //   d3d11_windows.odin   device at feature level 11_0 (hardware, else WARP); DXGI flip-model swap
 //                        chains with FRAME_LATENCY_WAITABLE_OBJECT and maximum latency 1;
 //                        Present(1, 0); atlas arrays; dynamic instance and table buffers

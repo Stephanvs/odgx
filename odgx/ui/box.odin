@@ -184,19 +184,32 @@ Box_Flag :: enum u8 {
 }
 Box_Flags :: distinct bit_set[Box_Flag; u16]
 
-Float_Kind :: enum u8 {
-	None, // in flow
-	At_Point, // top-left at `point`, flipped or clamped to stay in the window
-	Below, // under the rect of `anchor`
-	Window_Top_Center, // modals: centered, one fifth down
-	Fill_Window, // a modal's scrim
+// Where a box sits when it leaves the flow. A tagged union: each placement is
+// its own variant and carries only what that placement needs, so there is no
+// anchor to forget on a point placement and no point to ignore on a scrim.
+// nil (the zero value) = in flow.
+Float :: union {
+	Float_At_Point,
+	Float_Below,
+	Float_Window_Top_Center,
+	Float_Fill_Window,
 }
 
-Float :: struct {
-	kind:   Float_Kind,
-	point:  [2]f32,
+// Top-left at `point`, flipped or clamped to stay in the window.
+Float_At_Point :: struct {
+	point: Logical, // window space
+}
+
+// Under the rect of `anchor`.
+Float_Below :: struct {
 	anchor: Id,
 }
+
+// Modals: centered, one fifth down.
+Float_Window_Top_Center :: struct {}
+
+// A modal's scrim.
+Float_Fill_Window :: struct {}
 
 Canvas_Index :: distinct u32 // into Frame.canvases; 0 = not a canvas
 
@@ -217,17 +230,18 @@ Box :: struct {
 	label:       string, // display text, copied into the frame arena
 	name:        string, // accessible name; defaults to label
 	key_context: u64, // hashed context name; 0 = none
-	handlers:    [2]u32, // [first, end) into Frame.handlers
+	handlers:    [2]u32, // [first, end) into Frame.routing.handlers
 	float:       Float,
 	canvas:      Canvas_Index,
 	deco:        Decoration, // what a built-in widget adds to its box's paint (caret, scrollbar)
 	slot:        ^Slot, // nil until the box registers; slots only move during eviction, after paint
-	assumed:     [2]f32, // size this box was built against (the last layout); 0 = none
-	scroll:      [2]f32, // how far the children are shifted, logical px. Copied in at build time by the widget that scrolls, from the caller's state, because layout runs after that state was handed back
+	assumed:     Logical, // size this box was built against (the last layout); 0 = none
+	scroll:      Logical, // how far the children are shifted. Copied in at build time by the widget that scrolls, from the caller's state, because layout runs after that state was handed back
+	scroll_room: Scroll_Room, // the sides where content is still out of view. Written with `scroll`, by the same widget
 	// Written by layout.
-	rect:        Rect, // window space, logical px
+	rect:        Rect, // window space
 	clip:        Rect,
-	content:     [2]f32, // extent of the children, for scrolling
+	content:     Logical, // extent of the children, for scrolling
 	run:         ^text.Shaped_Run, // the label's shaped text, from the shape cache: valid during this frame only, never read from `prev`
 	lines:       [2]u32, // [first, end) into Frame.lines when wrapped
 	loc:         runtime.Source_Code_Location,
@@ -245,12 +259,12 @@ Signal :: struct {
 	double_clicked: bool,
 	right_clicked:  bool,
 	dragging:       bool, // held and moved past the drag threshold; then no click
-	drag_delta:     [2]f32, // pointer movement this frame while dragging, logical px
-	scroll:         [2]f32, // scroll routed here this frame, logical px
+	drag_delta:     Logical, // pointer movement this frame while dragging
+	scroll:         Logical, // scroll routed here this frame
 	pinch:          f32, // pinch routed here this frame, as a log2 zoom delta; 0 = none
 	mods:           Mods, // modifier keys held now: Ctrl+scroll is a zoom on Windows touchpads
 	focused:        bool,
-	pointer:        [2]f32, // window space, logical px
+	pointer:        Logical, // window space
 	rect:           Rect, // the latest layout of this box; zero on its first frame
 }
 

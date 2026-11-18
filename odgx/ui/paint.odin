@@ -66,12 +66,14 @@ Scrollbar_Decoration :: struct {
 Keycap_Decoration :: struct {} // draws the label as key caps (ui.keybinding)
 
 // Emits the frame's draw.List from the final pass, in paint order: layer by
-// layer, each layer's tree in pre-order. Converts logical px to physical with
-// the window scale and snaps rect edges to whole pixels so 1 px borders stay
-// 1 px at 100%, 125%, and 150%.
+// layer, each layer's tree in pre-order. Converts logical px to target px with
+// draw.to_target and the window scale, and snaps rect edges to whole pixels so
+// 1 px borders stay 1 px at 100%, 125%, and 150%. This procedure is where
+// Logical values leave the ui package: nothing reaches the List unconverted,
+// because the List does not accept the type.
 //
 // Per box:
-//   clip    draw.push_clip(snap(b.clip * scale)); equal neighbors share an index
+//   clip    draw.push_clip(snap(draw.rect_to_target(b.clip, scale))); equal neighbors share an index
 //   shadows from style.elevation: theme.metrics.raised_shadows or modal_shadows
 //   fill    bg, mixed toward hover.bg by hot_t, toward active.bg by active_t,
 //           toward focused.border by focus_t; one Rect instance with border,
@@ -85,9 +87,11 @@ Keycap_Decoration :: struct {} // draws the label as key caps (ui.keybinding)
 //           f.over_limit and stop emitting; the frame shows what fit.
 //   decoration (caret, selection, composition underline, scrollbar, key caps,
 //           chrome glyphs)
-//   canvas  splice the recording: its instances with their xforms composed with
-//           the canvas origin and the scale, its retained draws as Cmd_Retained,
-//           all clipped to the canvas
+//   canvas  splice the recording: each of its transforms composed with the
+//           canvas origin and the scale and pushed once (a Canvas_Xform_Index
+//           becomes a draw.Xform_Index here and nowhere else), its instances
+//           given that index, its retained draws as Cmd_Retained, all clipped
+//           to the canvas
 //
 // The hash that decides `present` covers everything emitted here.
 @(private)

@@ -6,9 +6,19 @@
 // no global state, so any thread may use it: the graph's loader thread builds
 // []Instance for retained layers with the constructors below.
 //
-// Units. Everything in a List is in target pixels (physical), except instances
-// whose `xform` maps world units to target pixels at draw time. The ui package
-// converts from logical pixels and snaps edges to the pixel grid when it paints.
+// Units. Three spaces meet in this library:
+//   target pixels   what a List holds: the physical pixels of the render
+//                   target. Plain [2]f32 and Rect.
+//   world units     canvas content, mapped to target pixels by an Xform at
+//                   draw time. Also plain [2]f32 and Rect: an instance is in
+//                   whatever unit its xform expects.
+//   logical pixels  what layout, input, styles, and cameras use: target pixels
+//                   divided by the window's scale. The distinct types Logical
+//                   and Logical_Rect.
+// A logical value cannot reach a List by accident. Logical is a different type
+// from [2]f32, so the compiler refuses it wherever target pixels or world
+// units are expected, and to_target is the one procedure that converts. ui
+// paint calls it and then snaps edges to the pixel grid.
 //
 // The boundary this package defines:
 //
@@ -20,9 +30,25 @@ package draw
 import "core:hash/xxhash"
 import "core:mem"
 
-Rect :: struct {
-	min, max: [2]f32,
+// A point, a size, or a distance in logical pixels: 1 logical pixel is 1 target
+// pixel at 100% scale and 1.5 at 150%. `distinct` makes this a type of its own
+// with the layout and the arithmetic of [2]f32 (a + b, a * 2, a.x), so code
+// reads the same. What changes is that a Logical and a plain [2]f32 do not mix:
+// forgetting to multiply by the scale is a compile error, not a blurry edge
+// that only shows on a 150% monitor.
+Logical :: distinct [2]f32
+
+// A rectangle with corners of type Point. `$Point` is a type parameter, like
+// Rect<P> in C# or Rust. Rect and Logical_Rect are the two this library uses.
+Rect_Of :: struct($Point: typeid) {
+	min, max: Point,
 }
+
+// Target pixels, or world units under an Xform.
+Rect :: Rect_Of([2]f32)
+
+// Logical pixels. The ui package calls this ui.Rect.
+Logical_Rect :: Rect_Of(Logical)
 
 // sRGB-encoded, straight alpha, as theme files write it. The zero value is
 // fully transparent, and every style field reads zero as "none" or "default".
@@ -57,6 +83,14 @@ Instance_Flag :: enum u8 {
 }
 Instance_Flags :: distinct bit_set[Instance_Flag; u8]
 
+// Indices into a List's tables and into the atlas arrays. Each is its own type
+// (`distinct` makes a new type with the same bits), so the compiler refuses a
+// clip index where a transform index is expected. All three are 16 bits wide,
+// and a swapped pair would otherwise compile and draw in the wrong place.
+Clip_Index :: distinct u16 // into List.clips; 0 = the whole target
+Xform_Index :: distinct u16 // into List.xforms; 0 = identity
+Page_Index :: distinct u16 // an atlas page: one slice of the Mono or the Color texture array
+
 // The one record every primitive is drawn from: 64 bytes, read by the vertex
 // shader from a structured buffer (D3D11, Metal) or as four per-instance vec4
 // attributes (OpenGL 3.3). A frame is one instanced draw per Cmd_Instances run
@@ -72,9 +106,9 @@ Instance :: struct #align(16) {
 	color:  Color, // fill, or tint for sprites
 	color2: Color, // border color (Rect)
 	param:  [2]f32, // Rect: border width px, edge softness. Shadow: sigma, spread. Line: width px. Glyph_Sdf: texel range.
-	clip:   u16, // index into List.clips; 0 = the whole target
-	xform:  u16, // index into List.xforms; 0 = identity
-	page:   u16, // atlas page (texture-array slice) for sprites
+	clip:   Clip_Index,
+	xform:  Xform_Index,
+	page:   Page_Index, // for sprites
 	kind:   Kind,
 	flags:  Instance_Flags,
 	_pad:   [8]u8, // explicit, so the 64 bytes do not depend on trailing alignment padding
@@ -92,7 +126,7 @@ Atlas_Kind :: enum u8 {
 // that system's next frame.
 Texture_Upload :: struct {
 	atlas:  Atlas_Kind,
-	page:   u16,
+	page:   Page_Index,
 	rect:   [4]i32, // x, y, w, h in texels
 	pixels: []u8, // tightly packed rows: 1 byte per texel (Mono) or 4 (Color)
 	stride: int, // bytes between rows in `pixels`
@@ -105,8 +139,8 @@ Cmd_Instances :: struct {
 Cmd_Retained :: struct {
 	layer:        Retained,
 	first, count: u32, // a range of the layer's instances
-	xform:        u16, // applied on top of each instance's own xform index (which must be 0)
-	clip:         u16,
+	xform:        Xform_Index, // applied on top of each instance's own xform index (which must be 0)
+	clip:         Clip_Index,
 	version:      u64, // the layer's version when recorded: part of the frame hash
 }
 
@@ -194,25 +228,25 @@ list_reset :: proc(l: ^List, size_px: [2]i32, clear: Color) {
 
 // Returns the index for `r` (target pixels). Consecutive equal clips share an
 // index. The table holds at most 65,535 entries; more is a programmer error.
-push_clip :: proc(l: ^List, r: Rect) -> u16 {
+push_clip :: proc(l: ^List, r: Rect) -> Clip_Index {
 	last := len(l.clips) - 1
-	if l.clips[last] == r {return u16(last)}
+	if l.clips[last] == r {return Clip_Index(last)}
 	ensure(len(l.clips) < TABLE_LIMIT, "draw.List holds at most 65,535 clips")
 	append(&l.clips, r)
-	return u16(last + 1)
+	return Clip_Index(last + 1)
 }
 
 // Returns the index for `xf`. Consecutive equal transforms share an index, so
 // pushing XFORM_IDENTITY first returns 0. A scale that is not positive means the
 // Xform was zero-initialized, not built: a programmer error. The table holds at
 // most 65,535 entries; more is a programmer error.
-push_xform :: proc(l: ^List, xf: Xform) -> u16 {
+push_xform :: proc(l: ^List, xf: Xform) -> Xform_Index {
 	ensure(xf.scale > 0, "an Xform must be built, not zero-initialized")
 	last := len(l.xforms) - 1
-	if l.xforms[last] == xf {return u16(last)}
+	if l.xforms[last] == xf {return Xform_Index(last)}
 	ensure(len(l.xforms) < TABLE_LIMIT, "draw.List holds at most 65,535 transforms")
 	append(&l.xforms, xf)
-	return u16(last + 1)
+	return Xform_Index(last + 1)
 }
 
 // Appends an instance to the open Cmd_Instances run, opening one when the last
@@ -241,7 +275,7 @@ push :: proc(l: ^List, inst: Instance) -> bool {
 // the command table is full: it holds MAX_CMDS commands, less one slot that
 // stays spare so an instance pushed after this draw can still open its run. The
 // caller records the overflow and keeps going, as with `push`.
-push_retained :: proc(l: ^List, store: ^Retained_Store, layer: Retained, xform, clip: u16) -> bool {
+push_retained :: proc(l: ^List, store: ^Retained_Store, layer: Retained, xform: Xform_Index, clip: Clip_Index) -> bool {
 	rl := retained_layer(store, layer)
 	ensure(rl != nil, "stale retained handle")
 	assert(int(clip) < len(l.clips), "push_retained: no such clip in this list")
@@ -339,36 +373,76 @@ shadow_instance :: proc(r: Rect, radius, sigma, spread: f32, color: Color) -> In
 	}
 }
 
-// An atlas sprite: uv is u0, v0, u1, v1 on atlas page `page`. kind is Glyph,
-// Glyph_Sdf, or Image; any other kind is a programmer error.
-sprite_instance :: proc(r: Rect, uv: [4]f32, page: u16, tint: Color, kind: Kind) -> Instance {
-	assert(kind in bit_set[Kind]{.Glyph, .Glyph_Sdf, .Image}, "sprite_instance draws Glyph, Glyph_Sdf, or Image")
-	return {kind = kind, rect = {r.min.x, r.min.y, r.max.x, r.max.y}, data = uv, color = tint, page = page}
+// The kinds that sample an atlas page. sprite_instance takes this, not Kind,
+// so a Rect, a Shadow, or a Line cannot be asked for: the compiler rejects the
+// call, where an assertion would only fail on the day that line ran.
+Sprite_Kind :: enum u8 {
+	Glyph, // coverage mask from the mono atlas
+	Glyph_Sdf, // distance field from the mono atlas
+	Image, // RGBA from the color atlas
+}
+
+// The Kind each Sprite_Kind is drawn as. An array indexed by an enum must name
+// every value of that enum, so a Sprite_Kind added later cannot be left without
+// its Kind.
+@(private, rodata)
+sprite_kinds := [Sprite_Kind]Kind {
+	.Glyph     = .Glyph,
+	.Glyph_Sdf = .Glyph_Sdf,
+	.Image     = .Image,
+}
+
+// An atlas sprite: uv is u0, v0, u1, v1 on atlas page `page`.
+sprite_instance :: proc(r: Rect, uv: [4]f32, page: Page_Index, tint: Color, kind: Sprite_Kind) -> Instance {
+	return {kind = sprite_kinds[kind], rect = {r.min.x, r.min.y, r.max.x, r.max.y}, data = uv, color = tint, page = page}
 }
 
 // ---------------------------------------------------------------------------
-// Geometry and color helpers.
+// Crossing between logical and target pixels. These are the only procedures
+// that turn one into the other.
 // ---------------------------------------------------------------------------
 
-rect_size :: proc(r: Rect) -> [2]f32 {
+// Logical pixels to target pixels: p * scale, where `scale` is the window's
+// (1, 1.25, 1.5, 2, ...). The result is not snapped to whole pixels.
+to_target :: proc(p: Logical, scale: f32) -> [2]f32 {
+	return cast([2]f32)p * scale
+}
+
+rect_to_target :: proc(r: Logical_Rect, scale: f32) -> Rect {
+	return {to_target(r.min, scale), to_target(r.max, scale)}
+}
+
+// Target pixels to logical pixels: p / scale. The platform layer calls it
+// where an OS reports physical pixels (pointer positions and client sizes on
+// Windows).
+to_logical :: proc(p: [2]f32, scale: f32) -> Logical {
+	return Logical(p / scale)
+}
+
+// ---------------------------------------------------------------------------
+// Geometry and color helpers. The rect helpers are generic over the corner
+// type: each serves Rect and Logical_Rect, and none can hand back the other.
+// ---------------------------------------------------------------------------
+
+rect_size :: proc(r: Rect_Of($Point)) -> Point {
 	return r.max - r.min
 }
 
 // Half-open: min is inside, max is not, so rectangles that share an edge never
 // both contain a point on it.
-rect_contains :: proc(r: Rect, p: [2]f32) -> bool {
+rect_contains :: proc(r: Rect_Of($Point), p: Point) -> bool {
 	return p.x >= r.min.x && p.y >= r.min.y && p.x < r.max.x && p.y < r.max.y
 }
 
 // An empty result has min >= max on some axis.
-rect_intersect :: proc(a, b: Rect) -> Rect {
+rect_intersect :: proc(a: Rect_Of($Point), b: Rect_Of(Point)) -> Rect_Of(Point) {
 	return {
 		min = {max(a.min.x, b.min.x), max(a.min.y, b.min.y)},
 		max = {min(a.max.x, b.max.x), min(a.max.y, b.max.y)},
 	}
 }
 
-rect_offset :: proc(r: Rect, d: [2]f32) -> Rect {
+rect_offset :: proc(r: Rect_Of($Point), d: Point) -> Rect_Of(Point) {
 	return {r.min + d, r.max + d}
 }
 

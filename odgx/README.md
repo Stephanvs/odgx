@@ -35,11 +35,11 @@ uitest ──► ui, text, draw
 
 | Package | What it knows | Used by an application? |
 | --- | --- | --- |
-| `draw` | Pixels: geometry, color, the 64-byte `Instance`, the per-frame `List`, retained layers, the camera | Only by code that draws on a canvas |
+| `draw` | Pixels: geometry, units (logical pixels have a type of their own), color, the 64-byte `Instance`, the per-frame `List`, retained layers, the camera | Only by code that draws on a canvas |
 | `text` | Fonts, shaping, the glyph cache, the atlas, rasterizers | Only to shape text off the main thread |
 | `ui` | Boxes, identity, layout, input routing, focus, actions, paint, theme, widgets | Yes: everything a build procedure calls |
 | `platform` | OS windows, events, wake, clipboard, IME, DPI, title-bar hit tests | No |
-| `gpu` | Turning a `draw.List` into pixels on Direct3D 11, Metal, or OpenGL | No |
+| `gpu` | Turning a `draw.List` into pixels on Direct3D 11, Metal, or OpenGL, and on the CPU as the reference those three are compared with | No |
 | `host` | When frames run, wiring, recovery from a lost GPU device | `init`, `open_window`, `run`, `waker` |
 | `uitest` | Driving frames with synthetic input | In tests |
 

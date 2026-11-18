@@ -63,7 +63,7 @@ Theme_Colors :: struct {
 }
 
 Shadow :: struct {
-	offset: [2]f32,
+	offset: Logical,
 	blur:   f32, // Gaussian sigma, logical px
 	spread: f32,
 	color:  Color,

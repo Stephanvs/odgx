@@ -3,7 +3,7 @@ package rects
 import "trellis:draw"
 
 // The scene's size in logical pixels.
-SCENE_SIZE :: [2]f32{480, 320}
+SCENE_SIZE :: draw.Logical{480, 320}
 
 BACKGROUND :: 0x1E1F22FF
 PANEL :: 0x2B2D30FF

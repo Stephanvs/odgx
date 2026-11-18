@@ -49,7 +49,7 @@ build :: proc(cx: ^ui.Context, state: ^Hello) {
 
 - *Per-frame `Box` records,* index-linked, in an arena. Two `Frame`s alternate: `prev` is the last frame built, and `curr` is being built.
 - *A `State_Table`* of visual leftovers keyed by a 64-bit `Id`: fades, tooltip timers, caret blink, the last rect. Open-addressed, at most half full, with a dense live list so eviction costs O(live).
-- *`Routed`,* computed before the build from `prev`'s `Hitbox`, `Focus_Stop`, and `Handler` lists. Every signal and action query reads it.
+- *`Routed`,* computed before the build from `prev`'s `Routing_Snapshot`: its `Hitbox`, `Focus_Stop`, `Dispatch_Node`, and `Handler` lists, which are the only part of the previous frame that routing is given. Every signal and action query reads it.
 - *`draw.Instance`,* one 64-byte record for every primitive, in a paint-ordered `draw.List` that crosses to the GPU.
 - *`text.Shaped_Run`* in em units, independent of size. *`Glyph_Key`* quantizes size and phase. Atlas pages keep CPU copies.
 
@@ -119,11 +119,34 @@ Three candidate designs were produced independently, from three starting points:
 - From B: entities, `notify`, and listener registration as the application model; bottom-up element construction; a job system inside the UI library; three native text stacks before the first pixel; Vulkan on Linux; one shader source cross-compiled through two tools.
 - From C: graph node and edge types inside the core; a fixed widget kit with no caller styling; text owned by the framework and lost when its widget skips a frame; relayout of the last frame during a resize without calling the application (a growing list cannot acquire its new rows that way); hand-written Wayland as the first Linux target.
 
+**Taken from Rune, after the synthesis.** Rune is Anomaly's GPU UI framework in Rust (github.com/anomalyco/rune, read at commit `1505f92` of its `dev` branch on 2026-11-18; nothing of it was built or run, so its numbers below are its own). It makes the opposite bet: a retained, keyed tree rebuilt from view functions and diffed, with spring animation at the center. Its own plan calls immediate mode "fine for tools, wrong for feel", and Canopy is a tool, so the shape here did not change. Where Rune is ahead is in checking itself and in input handling, and these came across:
+
+- *A CPU reference renderer for the shader contract* (`gpu.reference_render`). Rune's found a glyph sampling error of up to 83 levels out of 255. Here it is the check on an accepted risk: three shader files written by hand.
+- *A check that a settled build is a fixed point* (`ui.Unsettled`), after Rune's debug check on handlers that promise not to change the view. Nothing tested the repeatable-build rule before, and the workbench example already leans on state that one pass writes and the next one reads.
+- *An application timer* (`ui.request_frame_at`), after Rune's `wake_after` and `wake_at`. A debounce otherwise needs a thread or a stream of frames.
+- *Key events that carry their text,* key names that follow the layout with a US fallback, and the AltGr rule: a press with Ctrl and Alt that types a character is typing.
+- *A run of scrolls keeps its target,* with Chromium's latching numbers as Rune uses them (500 ms, 10 px).
+- *Harness support* for resizing and for raw events such as an IME composition, and script lines that name a control by role and name.
+- *Dialogs as a request and a later answer,* and AccessKit for accessibility. Both are noted under "Not scheduled yet" in `plan.md`.
+
+Rune's rule that anything with modes is one sum type whose variants carry only valid data is behind five type changes in the sketch:
+
+1. `Float`, `Match`, and `Popup` became tagged unions. A placement, a match, or an open popup now carries exactly the fields that are valid for it.
+2. Clip, transform, and atlas-page indices each got a type of their own, and a canvas's transform index is a different type from the list's.
+3. Logical pixels got a type (`draw.Logical`) that target pixels do not accept. Only the logical side is a new type: instance constructors are shared by target pixels and world units, so a second new type there would add casts and no check.
+4. `sprite_instance` takes only the three kinds that sample an atlas.
+5. `route` receives a `Routing_Snapshot` and not the previous `Frame`, so the pointers a frame leaves behind (a shaped run, a state slot) cannot be reached from routing. Scroll chaining used to read the slot; the scrolling widget now states where its content can still move (`Scroll_Room`).
+
+Rune's notes also bear on three decisions already made here. In November 2026 it made its own unhinted rasterizer the default on Windows, in place of DirectWrite, and kept hinted outlines for CJK faces up to 24 pixels per em. That supports the portable rasterizer for Latin text and is why the text gate now includes Chinese and Japanese strings. It estimated that a native Vulkan or Direct3D 12 backend would save under 1.1% of a 120 Hz frame over wgpu, measured on software drivers, which supports keeping wgpu as the fallback named in section 1.1 of the plan. And precompiling its Metal shader cut its renderer start from 232 ms to 85 ms on a cold cache.
+
+Not taken: springs, presence and layout animation; the layer cache and `memo`; Taffy; visual effects; hot patching. Each serves a product built around animation and would put retained state into the core.
+
 **Checked.** The whole tree passes `odin check` with `-vet -strict-style`: seven packages and four examples, for Windows, macOS, and Linux targets. The compiler found three things to fix. A struct field named after an imported package (`text: text.System`) hides the package from the fields after it, so those fields became `text_system` and `platform_layer`. One variable shadowed another in the graph example. The workbench example embedded an icon font that does not exist yet, so the embed became optional. The three examples also compile to object code for Linux and macOS. Since then the MSVC C++ build tools were installed, the examples link on Windows, and the workbench example embeds the Lucide icon font.
 
 ## Tradeoffs accepted
 
 - We accept a second build pass on input frames, and the rule that a build procedure be repeatable, in exchange for shown frames that are never half-updated, resizes without blank strips, and no frame bursts.
+- We accept one more build pass on settled frames in debug builds and in tests, in exchange for that rule being checked on every frame instead of trusted.
 - We accept that loops must pass `id` (enforced by duplicate asserts), and that helper procedures should forward `loc`, in exchange for identity that ignores label text and costs one hash.
 - We accept the application owning scroll, selection, text, and open state (a few more fields in its structs) in exchange for no hidden retained state and no pointers held across frames.
 - We accept fixed capacities (`Text_Field` at 512 bytes, retained layers sized at creation, an atlas page limit, box and slot limits) in exchange for zero growth during frames.

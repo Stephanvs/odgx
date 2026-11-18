@@ -37,11 +37,11 @@ consecutive_equal_clips_share_an_index :: proc(t: ^testing.T) {
 
 	panel := draw.Rect{{10, 10}, {100, 100}}
 	button := draw.Rect{{20, 20}, {50, 40}}
-	testing.expect_value(t, draw.push_clip(&l, {{0, 0}, {800, 600}}), u16(0))
-	testing.expect_value(t, draw.push_clip(&l, panel), u16(1))
-	testing.expect_value(t, draw.push_clip(&l, panel), u16(1))
-	testing.expect_value(t, draw.push_clip(&l, button), u16(2))
-	testing.expect_value(t, draw.push_clip(&l, panel), u16(3))
+	testing.expect_value(t, draw.push_clip(&l, {{0, 0}, {800, 600}}), draw.Clip_Index(0))
+	testing.expect_value(t, draw.push_clip(&l, panel), draw.Clip_Index(1))
+	testing.expect_value(t, draw.push_clip(&l, panel), draw.Clip_Index(1))
+	testing.expect_value(t, draw.push_clip(&l, button), draw.Clip_Index(2))
+	testing.expect_value(t, draw.push_clip(&l, panel), draw.Clip_Index(3))
 	testing.expect_value(t, len(l.clips), 4)
 	testing.expect_value(t, l.clips[2], button)
 	testing.expect_value(t, l.clips[3], panel)
@@ -55,11 +55,11 @@ consecutive_equal_transforms_share_an_index :: proc(t: ^testing.T) {
 	draw.list_reset(&l, {800, 600}, {})
 
 	zoomed := draw.Xform{scale = 2, offset = {5, 5}}
-	testing.expect_value(t, draw.push_xform(&l, draw.XFORM_IDENTITY), u16(0))
-	testing.expect_value(t, draw.push_xform(&l, zoomed), u16(1))
-	testing.expect_value(t, draw.push_xform(&l, zoomed), u16(1))
-	testing.expect_value(t, draw.push_xform(&l, {scale = 0.5}), u16(2))
-	testing.expect_value(t, draw.push_xform(&l, zoomed), u16(3))
+	testing.expect_value(t, draw.push_xform(&l, draw.XFORM_IDENTITY), draw.Xform_Index(0))
+	testing.expect_value(t, draw.push_xform(&l, zoomed), draw.Xform_Index(1))
+	testing.expect_value(t, draw.push_xform(&l, zoomed), draw.Xform_Index(1))
+	testing.expect_value(t, draw.push_xform(&l, {scale = 0.5}), draw.Xform_Index(2))
+	testing.expect_value(t, draw.push_xform(&l, zoomed), draw.Xform_Index(3))
 	testing.expect_value(t, len(l.xforms), 4)
 	testing.expect_value(t, l.xforms[2], draw.Xform{scale = 0.5})
 }

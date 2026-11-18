@@ -356,7 +356,7 @@ Grid_Iter :: struct {
 	visited: map[u32]struct{}, // nodes spanning two cells are visited once
 }
 
-grid_iter :: proc(g: ^Grid, world: ui.Rect) -> Grid_Iter {
+grid_iter :: proc(g: ^Grid, world: draw.Rect) -> Grid_Iter {
 	lo, hi := cell_of(world.min), cell_of(world.max)
 	it := Grid_Iter{grid = g, lo = lo, hi = hi, at = lo}
 	it.visited.allocator = context.temp_allocator

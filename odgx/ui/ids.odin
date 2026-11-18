@@ -47,8 +47,8 @@ Slot :: struct {
 	open_t:         f32, // overlay open animation, 0..1
 	hover_since_ns: i64, // tooltip delay; 0 = not hovered
 	blink_epoch_ns: i64, // caret blink phase origin; reset by every edit
-	rect:           Rect, // latest laid-out rect, window space, logical px
-	content:        [2]f32, // latest content extent, for scroll clamping
+	rect:           Rect, // latest laid-out rect, window space
+	content:        Logical, // latest content extent, for scroll clamping
 	loc:            runtime.Source_Code_Location, // who built it this frame: duplicate diagnostics
 }
 

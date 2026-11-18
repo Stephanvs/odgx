@@ -163,7 +163,7 @@ tick :: proc(h: ^Host) {
 	unimplemented()
 }
 
-//   info := platform.window_info; gpu.surface_resize(info.size * info.scale)
+//   info := platform.window_info; gpu.surface_resize(draw.to_target(info.size, info.scale), rounded)
 //   r := ui.frame(&slot.cx, {now, slot.events[:], info.size, info.scale, ..., slot.presented},
 //                 slot.build, slot.user)
 //   remove slot.events[:r.taken]; if events remain, the window stays due (a burst of
@@ -175,6 +175,8 @@ tick :: proc(h: ^Host) {
 //       Device_Lost -> recover(h); on success every window is due again;
 //                      on failure h.failure = err, h.quit = true
 //   platform.window_publish(r.out)
+//   r.findings: each is printed to stderr once per call site and goes into the trace
+//   (the host sets ui.Context_Desc.checks in debug builds; release builds find nothing)
 //   apply r.actions: clipboard writes and reads (a read queues a Clipboard_Event and
 //   leaves the window due), window actions, Open_Window
 //   first present -> platform.window_show

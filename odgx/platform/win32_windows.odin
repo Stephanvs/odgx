@@ -3,12 +3,13 @@ package platform
 
 import "base:runtime"
 import win32 "core:sys/windows"
+import "trellis:draw"
 import "trellis:gpu"
 import "trellis:ui"
 
 WINDOW_CLASS :: "TrellisWindow"
 WINDOW_STYLE :: win32.WS_OVERLAPPEDWINDOW
-DEFAULT_WINDOW_SIZE :: [2]f32{1280, 800}
+DEFAULT_WINDOW_SIZE :: ui.Logical{1280, 800}
 
 // MsgWaitForMultipleObjects takes at most MAXIMUM_WAIT_OBJECTS - 1 handles besides the message queue.
 MAX_WAITABLES :: 63
@@ -81,8 +82,8 @@ _window_open_impl :: proc(p: ^Platform, index: int, desc: ui.Window_Desc) -> Err
 	state.native = hwnd
 	dpi := win32.GetDpiForWindow(hwnd)
 	state.info.scale = f32(dpi) / 96
-	size := desc.size if desc.size != {} else DEFAULT_WINDOW_SIZE
-	frame := win32.RECT{0, 0, i32(size.x * state.info.scale + 0.5), i32(size.y * state.info.scale + 0.5)}
+	size := draw.to_target(desc.size if desc.size != {} else DEFAULT_WINDOW_SIZE, state.info.scale)
+	frame := win32.RECT{0, 0, i32(size.x + 0.5), i32(size.y + 0.5)}
 	win32.AdjustWindowRectExForDpi(&frame, WINDOW_STYLE, false, 0, dpi)
 	flags: win32.UINT = win32.SWP_NOMOVE | win32.SWP_NOZORDER | win32.SWP_NOACTIVATE
 	win32.SetWindowPos(hwnd, nil, 0, 0, frame.right - frame.left, frame.bottom - frame.top, flags)
@@ -146,7 +147,7 @@ _now_ns_impl :: proc() -> i64 {
 read_client_size :: proc(state: ^Window_State) {
 	client: win32.RECT
 	win32.GetClientRect(win32.HWND(state.native), &client)
-	state.info.size = {f32(client.right - client.left), f32(client.bottom - client.top)} / state.info.scale
+	state.info.size = draw.to_logical({f32(client.right - client.left), f32(client.bottom - client.top)}, state.info.scale)
 }
 
 emit :: proc(b: ^Win32, w: Window, kind: ui.Window_Event_Kind) {

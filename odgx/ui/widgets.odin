@@ -43,11 +43,16 @@ Button_Kind :: enum u8 {
 // Zed's Button: an optional icon and a label in one box, theme.metrics.button_height
 // tall, radius_sm corners. A tab stop; Std.Activate clicks it. A disabled button
 // has no Click sense, so it cannot be clicked (RAD's Disabled was visual only).
+//
+// `name` is the accessible name when the label does not say what the button
+// does, which is always the case for an icon-only button (label = ""). Empty =
+// the label. A button with neither is an Unnamed_Control finding.
 button :: proc(
 	cx: ^Context,
 	label: string,
 	kind := Button_Kind.Subtle,
 	icon := ICON_NONE,
+	name := "",
 	disabled := false,
 	take_focus := false,
 	style := Style{},
@@ -202,6 +207,8 @@ uniform_list :: proc(
 	// viewport := slot.rect height (last layout); b.assumed = that size
 	// state.visible = {top_row, min(count, top_row + ceil((viewport + top_offset) / row_height) + 1)}
 	// open the content box: children are placed at (row - top_row) * row_height - top_offset
+	// b.scroll = {0, top_offset}; b.scroll_room = .Top while a row or part of one is above
+	// the viewport, .Bottom while one is below. The list knows; layout sees only the built rows.
 	unimplemented()
 }
 

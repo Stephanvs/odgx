@@ -42,8 +42,12 @@ layout :: proc(cx: ^Context, f: ^Frame) {
 	unimplemented()
 }
 
-// Hit boxes and focus stops, in paint order (layer, then pre-order), clipped
-// by their ancestors. Also fills Window_Out.regions from boxes with window
+// Fills f.routing, the Routing_Snapshot the next frame's input is routed
+// against: hit boxes and focus stops in paint order (layer, then pre-order),
+// clipped by their ancestors, and the Dispatch boxes with their parent links.
+// It copies what routing will need out of each box while the box is valid
+// (rect, senses, Scroll_Room, key context), so that `route` never reads a box.
+// Also fills Window_Out.regions from boxes with window
 // senses and the interactive boxes on top of them. A title bar with more than
 // MAX_HIT_REGIONS such boxes is a programmer error (assert): dropping one
 // would turn a button into a place that drags the window.

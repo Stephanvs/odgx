@@ -116,7 +116,8 @@ run :: proc(options: Options) -> string {
 
 physical_size :: proc(p: ^platform.Platform, window: platform.Window) -> [2]i32 {
 	info := platform.window_info(p, window)
-	return {i32(info.size.x * info.scale + 0.5), i32(info.size.y * info.scale + 0.5)}
+	size := draw.to_target(info.size, info.scale)
+	return {i32(size.x + 0.5), i32(size.y + 0.5)}
 }
 
 // Draws the scene at the window's current size and scale. A minimized window is

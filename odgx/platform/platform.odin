@@ -7,6 +7,14 @@
 // One implementation per OS, chosen by build tags. Each public procedure below
 // checks the contract and calls the OS file's private _impl of the same name.
 //
+// Pixels. Everything this package hands to ui is in logical pixels
+// (ui.Logical), and everything ui publishes back is too. Where an OS speaks
+// physical pixels (Windows: pointer positions, client sizes, the rectangles it
+// asks about), the OS file converts with the window's scale: draw.to_logical on
+// the way in, draw.rect_to_target on the way out. Those two are the only
+// crossings, and the distinct Logical type keeps an unconverted value from
+// compiling.
+//
 // Files that implement this interface:
 //   platform.odin            this API and its contract checks
 //   win32_windows.odin       window class and WndProc; WM_NCCALCSIZE for the custom frame;
@@ -16,7 +24,12 @@
 //                            wake event plus swap-chain waitables); WM_ENTERSIZEMOVE starts a
 //                            USER_TIMER_MINIMUM timer whose ticks, like WM_SIZE and WM_PAINT,
 //                            call Desc.on_modal_tick; DWM dark mode; cloaking until the first frame
-//   win32_input_windows.odin virtual keys to ui.Key; WM_CHAR UTF-16 pairs to UTF-8 text;
+//   win32_input_windows.odin key messages to ui.Key by the rule written on ui.Key (the character
+//                            the layout types unshifted, else the US legend at the key's
+//                            position); each WM_KEYDOWN paired with the WM_CHAR it produced, so
+//                            one ui.Key_Event carries its own text (UTF-16 pairs to UTF-8,
+//                            control characters dropped, AltGr characters kept); a WM_CHAR with
+//                            no key press behind it to ui.Text_Event;
 //                            WM_IME_* to ui.Ime_Event; non-client mouse messages over the
 //                            caption buttons translated to pointer events for hover looks
 //   win32_imm_windows.odin   imm32 bindings Odin does not ship: ImmGetContext, ImmReleaseContext,
@@ -26,8 +39,10 @@
 //                            CAMetalLayer that implements NSTextInputClient from the published
 //                            Ime_State; CFRunLoopSource for wake; CAMetalDisplayLink; live resize
 //                            calls Desc.on_modal_tick from viewWillDraw and setFrameSize
-//   appkit_input_darwin.odin keyCode to ui.Key, modifier flags
-//   sdl3_linux.odin          SDL3 (Wayland or X11): windows, events, SDL_StartTextInput and
+//   appkit_input_darwin.odin keyCode to ui.Key by the same rule, modifier flags, and the text a
+//                            keyDown types (what interpretKeyEvents inserts for it)
+//   sdl3_linux.odin          SDL3 (Wayland or X11): windows, events (a key down and the text-input
+//                            event that follows it become one ui.Key_Event), SDL_StartTextInput and
 //                            SDL_SetTextInputArea, clipboard, SDL_SetWindowHitTest answered from the
 //                            published hit regions, an OpenGL 3.3 core context, SDL_PushEvent wake
 package platform
@@ -66,7 +81,7 @@ Desc :: struct {
 }
 
 Window_Info :: struct {
-	size:      [2]f32, // client area, logical px
+	size:      ui.Logical, // client area
 	scale:     f32, // physical px per logical px for the monitor the window is on
 	active:    bool,
 	maximized: bool,
