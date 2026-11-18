@@ -151,7 +151,7 @@ Context :: struct {
 	pass:           int,
 	dt:             f32, // seconds since the previous frame, clamped to [0, 0.05]
 	stack:          [dynamic]Box_Index, // open boxes, innermost last
-	actions_out:    [dynamic]Window_Action, // kept across passes; returned, then cleared next frame
+	actions_out:    [dynamic]Window_Action, // kept across passes, in the frame arena: returned, and valid until the next frame
 	focus_requests: [Focus_Priority]Id, // cleared at frame start, kept across passes, resolved once after the last pass
 	popups:         [dynamic]^Popup, // open overlay scopes, innermost last; each pointer lives only inside its scope
 	out:            Window_Out,
@@ -280,11 +280,10 @@ context_init :: proc(cx: ^Context, desc: Context_Desc) -> Error {
 		f.allocator = virtual.arena_allocator(&f.arena)
 	}
 	if err == .None {
-		stack_err, actions_err, popups_err: mem.Allocator_Error
+		stack_err, popups_err: mem.Allocator_Error
 		cx.stack, stack_err = make([dynamic]Box_Index, 0, limits.max_depth + 1, allocator)
-		cx.actions_out, actions_err = make([dynamic]Window_Action, 0, 64, allocator)
 		cx.popups, popups_err = make([dynamic]^Popup, 0, MAX_LAYERS, allocator)
-		if stack_err != nil || actions_err != nil || popups_err != nil {err = .Out_Of_Memory}
+		if stack_err != nil || popups_err != nil {err = .Out_Of_Memory}
 	}
 	if err != .None {context_destroy(cx)}
 	return err
@@ -297,7 +296,6 @@ context_destroy :: proc(cx: ^Context) {
 		draw.list_destroy(&f.draw)
 	}
 	delete(cx.stack)
-	delete(cx.actions_out)
 	delete(cx.popups)
 	cx^ = {}
 }
@@ -322,7 +320,6 @@ frame :: proc(cx: ^Context, input: Frame_Input, build: Build_Proc, user: rawptr)
 	assert(input.scale > 0, "ui.frame: Frame_Input.scale must be positive")
 	cx.in_frame = true
 	cx.frame += 1
-	clear(&cx.actions_out)
 	cx.request = false
 	cx.wake_at = nil
 	cx.focus_requests = {}
@@ -335,6 +332,7 @@ frame :: proc(cx: ^Context, input: Frame_Input, build: Build_Proc, user: rawptr)
 	text.begin_frame(ts)
 	f := cx.curr
 	free_all(f.allocator)
+	cx.actions_out = make([dynamic]Window_Action, f.allocator)
 	f.findings = make([dynamic]Finding, f.allocator)
 	f.deferred_glyphs = false
 	f.over_limit = {}
