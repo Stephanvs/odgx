@@ -322,7 +322,10 @@ Routed :: struct {
 // needs no special case: a popup paints above the list, so it is first in the
 // stack, and its Block keeps the list from seeing the press. A rect holds its
 // top and left edges and not its bottom and right ones, so two boxes that
-// share an edge never both hold the pointer.
+// share an edge never both hold the pointer. The hover stack keeps at most
+// MAX_HOVER_DEPTH boxes. Presses, releases, and scrolls are not limited by it:
+// they walk every box under the pointer the same way, so "the stack" below
+// means that walk.
 //   Down    target = first in the stack with Click (or Drag). Remember it per
 //           button (ix.held). A left press on the target of the previous left
 //           press, within double_click_ms of it (by the events' own times) and
@@ -607,9 +610,47 @@ route_hover :: proc(snapshot: ^Routing_Snapshot, ix: ^Interaction) -> (r: Routed
 	return
 }
 
-// The hit boxes under a point, topmost first, as indices into the snapshot's
-// hit boxes. Boxes deeper than MAX_HOVER_DEPTH are left out: they are the
-// outermost, which rarely look different on hover.
+// A walk over the hit boxes under a point, topmost first, through the first
+// one that Blocks. Presses, releases, and scrolls find their target with it,
+// so a box is in their reach however many boxes lie above it.
+@(private = "file")
+Under :: struct {
+	s:       ^Routing_Snapshot,
+	p:       Logical,
+	next:    int, // one past the index of the next hit box to test, counting down
+	blocked: bool,
+}
+
+@(private = "file")
+under :: proc(s: ^Routing_Snapshot, p: Logical) -> Under {
+	return {s = s, p = p, next = len(s.hitboxes)}
+}
+
+@(private = "file")
+under_next :: proc(u: ^Under) -> (^Hitbox, int, bool) {
+	for !u.blocked && u.next > 0 {
+		u.next -= 1
+		h := &u.s.hitboxes[u.next]
+		if u.p.x < h.rect.min.x || u.p.y < h.rect.min.y || u.p.x >= h.rect.max.x || u.p.y >= h.rect.max.y {continue}
+		u.blocked = .Block in h.senses
+		return h, u.next, true
+	}
+	return nil, 0, false
+}
+
+@(private = "file")
+is_under :: proc(s: ^Routing_Snapshot, p: Logical, id: Id) -> bool {
+	u := under(s, p)
+	for h in under_next(&u) {
+		if h.id == id {return true}
+	}
+	return false
+}
+
+// The hover stack: the hit boxes under a point, topmost first, as indices into
+// the snapshot's hit boxes. Boxes deeper than MAX_HOVER_DEPTH are left out of
+// it: they are the outermost, which rarely look different on hover. Only
+// hover reads this stack.
 @(private = "file")
 Stack :: struct {
 	at:  [MAX_HOVER_DEPTH]u32,
@@ -618,22 +659,13 @@ Stack :: struct {
 
 @(private = "file")
 stack_at :: proc(s: ^Routing_Snapshot, p: Logical) -> (st: Stack) {
-	for i := len(s.hitboxes) - 1; i >= 0 && st.len < MAX_HOVER_DEPTH; i -= 1 {
-		h := &s.hitboxes[i]
-		if p.x < h.rect.min.x || p.y < h.rect.min.y || p.x >= h.rect.max.x || p.y >= h.rect.max.y {continue}
+	u := under(s, p)
+	for _, i in under_next(&u) {
+		if st.len == MAX_HOVER_DEPTH {break}
 		st.at[st.len] = u32(i)
 		st.len += 1
-		if .Block in h.senses {break}
 	}
 	return
-}
-
-@(private = "file")
-stack_holds :: proc(s: ^Routing_Snapshot, st: Stack, id: Id) -> bool {
-	for k in 0 ..< st.len {
-		if s.hitboxes[st.at[k]].id == id {return true}
-	}
-	return false
 }
 
 @(private = "file")
@@ -674,13 +706,16 @@ move :: proc(ix: ^Interaction, r: ^Routed, pos: Logical, slop: f32) {
 @(private = "file")
 press :: proc(s: ^Routing_Snapshot, ix: ^Interaction, r: ^Routed, e: Pointer_Event, double_click_ns: i64, slop: f32) {
 	ix.scroll_latch = nil
-	st := stack_at(s, e.pos)
 	for layer := MAX_LAYERS - 1; layer > 0; layer -= 1 {
 		root := s.dismiss_outside[layer]
 		if root == 0 {continue}
 		inside := false
-		for k in 0 ..< st.len {
-			if s.hitboxes[st.at[k]].overlay == root {inside = true}
+		u := under(s, e.pos)
+		for h in under_next(&u) {
+			if h.overlay == root {
+				inside = true
+				break
+			}
 		}
 		if !inside {
 			r.dismissed = root
@@ -691,8 +726,8 @@ press :: proc(s: ^Routing_Snapshot, ix: ^Interaction, r: ^Routed, e: Pointer_Eve
 
 	target: Id
 	senses: Senses
-	for k in 0 ..< st.len {
-		h := &s.hitboxes[st.at[k]]
+	u := under(s, e.pos)
+	for h in under_next(&u) {
 		if h.senses & {.Click, .Drag} != {} {
 			target, senses = h.id, h.senses
 			break
@@ -720,7 +755,7 @@ release :: proc(s: ^Routing_Snapshot, ix: ^Interaction, r: ^Routed, e: Pointer_E
 	b := e.button
 	held := ix.held[b]
 	r.released[b] = held
-	if held != 0 && !ix.dragging[b] && stack_holds(s, stack_at(s, e.pos), held) {
+	if held != 0 && !ix.dragging[b] && is_under(s, e.pos, held) {
 		r.clicked[b] = held
 		if b == .Left {r.click_count = ix.clicks.count if ix.clicks.id == held else 1}
 	}
@@ -748,10 +783,9 @@ scroll_target :: proc(s: ^Routing_Snapshot, ix: ^Interaction, pos, delta: Logica
 	case delta.y < 0:
 		want = {.Top}
 	}
-	st := stack_at(s, pos)
 	first, roomy: Id
-	for k in 0 ..< st.len {
-		h := &s.hitboxes[st.at[k]]
+	u := under(s, pos)
+	for h in under_next(&u) {
 		if .Scroll not_in h.senses {continue}
 		if first == 0 {first = h.id}
 		if want != {} && want <= h.room {
