@@ -5,45 +5,64 @@ import "core:strings"
 import "core:testing"
 import "odgx:ui"
 import "odgx:uitest"
+import "odgx:widgets"
 
 Buttons_App :: struct {
-	clicks: [ui.Button_Kind]int,
+	clicks: [widgets.Button_Kind]int,
 	icon_clicks, disabled_clicks: int,
 }
 
 buttons_build :: proc(cx: ^ui.Context, s: ^Buttons_App) {
 	if ui.v_flex(cx, {pad = ui.pad_all(8), gap = 6}) {
-		if ui.button(cx, "Subtle").clicked {s.clicks[.Subtle] += 1}
-		if ui.button(cx, "Filled", kind = .Filled).clicked {s.clicks[.Filled] += 1}
-		if ui.button(cx, "Outlined", kind = .Outlined).clicked {s.clicks[.Outlined] += 1}
-		if ui.button(cx, "Transparent", kind = .Transparent).clicked {s.clicks[.Transparent] += 1}
-		if ui.button(cx, "Disabled", kind = .Filled, disabled = true).clicked {s.disabled_clicks += 1}
-		if ui.button(cx, "", icon = ICON_TREE, name = "Tree").clicked {s.icon_clicks += 1}
-		ui.button(cx, "Icon and label", icon = ICON_TREE, kind = .Filled)
+		if widgets.button(cx, "Subtle").clicked {s.clicks[.Subtle] += 1}
+		if widgets.button(cx, "Filled", kind = .Filled).clicked {s.clicks[.Filled] += 1}
+		if widgets.button(cx, "Outlined", kind = .Outlined).clicked {s.clicks[.Outlined] += 1}
+		if widgets.button(cx, "Transparent", kind = .Transparent).clicked {s.clicks[.Transparent] += 1}
+		if widgets.button(cx, "Disabled", kind = .Filled, disabled = true).clicked {s.disabled_clicks += 1}
+		if widgets.button(cx, "", icon = ICON_TREE, name = "Tree").clicked {s.icon_clicks += 1}
+		widgets.button(cx, "Icon and label", icon = ICON_TREE, kind = .Filled)
 	}
 }
 
+Button_View :: enum {Scoped, Stock}
+
 Disabled_Row_App :: struct {
 	row_clicks, button_clicks: int,
+	disabled: bool,
+	view: Button_View,
 }
 
-// A row that is clickable as a whole, holding a disabled button.
+// The row and the button each have an action.
 disabled_in_row_build :: proc(cx: ^ui.Context, s: ^Disabled_Row_App) {
 	if ui.h_flex(cx, {w = ui.px(240), h = ui.px(40), pad = ui.pad_all(8)}) {
 		if ui.interact(cx, {.Hover, .Click}).clicked {s.row_clicks += 1}
-		if ui.button(cx, "Save", disabled = true).clicked {s.button_clicks += 1}
+		button: ui.Signal
+		switch s.view {
+		case .Scoped:
+			if ui.button_root(cx, "Save changes", &button, disabled = s.disabled) {
+				ui.label(cx, "Save")
+			}
+		case .Stock:
+			button = widgets.button(cx, "Save", name = "Save changes", disabled = s.disabled)
+		}
+		if button.clicked {s.button_clicks += 1}
 	}
 }
 
 // A disabled control takes the press, so nothing under it is clicked.
 @(test)
 a_press_on_a_disabled_button_clicks_nothing_under_it :: proc(t: ^testing.T) {
+	for view in Button_View {check_disabled_button(t, view)}
+}
+
+check_disabled_button :: proc(t: ^testing.T, view: Button_View) {
 	h: uitest.Harness
 	uitest.init(&h, {size = {300, 100}})
 	defer uitest.destroy(&h)
-	s: Disabled_Row_App
+	s := Disabled_Row_App{disabled = true, view = view}
 	uitest.run(&h, &s, disabled_in_row_build)
-	save, _ := uitest.find(&h, {role = .Button, name = "Save"})
+	save, found := uitest.find(&h, {role = .Button, name = "Save changes"})
+	if !testing.expect(t, found && save.disabled) {return}
 
 	uitest.click(&h, save)
 	uitest.run(&h, &s, disabled_in_row_build)
@@ -54,6 +73,25 @@ a_press_on_a_disabled_button_clicks_nothing_under_it :: proc(t: ^testing.T) {
 	uitest.click_at(&h, {save.rect.max.x + 20, save.rect.min.y + 4})
 	uitest.run(&h, &s, disabled_in_row_build)
 	testing.expect_value(t, s.row_clicks, 1)
+
+	s.disabled = false
+	uitest.run(&h, &s, disabled_in_row_build)
+	uitest.pointer_move(&h, center(save))
+	uitest.send(&h, ui.Pointer_Event{kind = .Down, pos = center(save)})
+	uitest.run(&h, &s, disabled_in_row_build)
+	testing.expect_value(t, s.button_clicks, 0)
+	uitest.send(&h, ui.Pointer_Event{kind = .Up, pos = center(save)})
+	uitest.run(&h, &s, disabled_in_row_build)
+	testing.expect_value(t, s.button_clicks, 1)
+	testing.expect_value(t, s.row_clicks, 1)
+	testing.expect_value(t, focused_button(&h), "Save changes")
+
+	// The last frame focused an enabled button. This build disables it
+	// before handling the keyboard action routed by that frame.
+	s.disabled = true
+	uitest.key(&h, "enter")
+	uitest.run(&h, &s, disabled_in_row_build)
+	testing.expect_value(t, s.button_clicks, 1)
 }
 
 Disabled_Item_App :: struct {
@@ -174,7 +212,7 @@ a_click_reaches_every_enabled_kind_and_never_a_disabled_button :: proc(t: ^testi
 		uitest.click(&f.h, n)
 		uitest.run(&f.h, &s, buttons_build)
 	}
-	testing.expect_value(t, s.clicks, [ui.Button_Kind]int{.Subtle = 1, .Filled = 1, .Outlined = 1, .Transparent = 1})
+	testing.expect_value(t, s.clicks, [widgets.Button_Kind]int{.Subtle = 1, .Filled = 1, .Outlined = 1, .Transparent = 1})
 	testing.expect_value(t, s.icon_clicks, 1)
 	testing.expect_value(t, s.disabled_clicks, 0)
 	disabled, _ := uitest.find(&f.h, {role = .Button, name = "Disabled"})
@@ -220,7 +258,7 @@ the_hovered_button_sets_the_cursor_and_a_transparent_one_mutes_its_label :: proc
 @(test)
 a_text_color_in_the_style_paints_the_label_and_the_icon :: proc(t: ^testing.T) {
 	build :: proc(cx: ^ui.Context, _: ^Nothing) {
-		ui.button(cx, "Red", icon = ICON_TREE, style = {text_color = {255, 0, 0, 255}})
+		widgets.button(cx, "Red", icon = ICON_TREE, style = {text_color = {255, 0, 0, 255}})
 	}
 	h: uitest.Harness
 	uitest.init(&h, {size = {200, 100}, icon_font = ICON_FONT})
@@ -240,7 +278,7 @@ a_text_color_in_the_style_paints_the_label_and_the_icon :: proc(t: ^testing.T) {
 FOCUSED_TEXT :: ui.Color{255, 0, 0, 255}
 
 focused_text_build :: proc(cx: ^ui.Context, _: ^Nothing) {
-	ui.button(cx, "Red", style = {focused = {text_color = FOCUSED_TEXT}})
+	widgets.button(cx, "Red", style = {focused = {text_color = FOCUSED_TEXT}})
 }
 
 // The color of the first glyph drawn.

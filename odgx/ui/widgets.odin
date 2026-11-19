@@ -44,6 +44,42 @@ Button_Kind :: enum u8 {
 	Transparent, // only the foreground changes on hover
 }
 
+// Opens one named button. The root uses the supplied style verbatim. Its
+// children can read the signal immediately and paint their own state looks.
+@(deferred_in_out = _button_root_end)
+button_root :: proc(
+	cx: ^Context,
+	name: string,
+	signal: ^Signal,
+	style := Style{},
+	disabled := false,
+	take_focus := false,
+	id: Id_Source = nil,
+	loc := #caller_location,
+) -> bool {
+	b := open_box(cx, style, .Button, {.Disabled} if disabled else {}, id, loc)
+	if b == nil {
+		signal^ = {}
+		return false
+	}
+	b.name = strings.clone(name, cx.curr.allocator)
+	signal^ = interact(cx, {.Hover} if disabled else {.Hover, .Click, .Focus})
+	if disabled {
+		// Input was routed against the previous frame, when the button may
+		// still have been enabled.
+		signal.pressed, signal.clicked, signal.double_clicked, signal.right_clicked = false, false, false, false
+	} else {
+		if declare_action(cx, action_of(Std.Activate)) {signal.clicked = true}
+		if take_focus || signal.pressed {request_focus(cx, signal.id, .Explicit)}
+	}
+	return true
+}
+
+@(private)
+_button_root_end :: proc(cx: ^Context, _: string, _: ^Signal, _: Style, _: bool, _: bool, _: Id_Source, _: runtime.Source_Code_Location, opened: bool) {
+	if opened {close_box(cx)}
+}
+
 // Zed's Button: an optional icon and a label in one box, theme.metrics.button_height
 // tall, radius_sm corners. A tab stop; Std.Activate clicks it. A disabled button
 // has no Click sense, so it cannot be clicked (RAD's Disabled was visual only).
@@ -67,8 +103,22 @@ button :: proc(
 	style := Style{},
 	id: Id_Source = nil,
 	loc := #caller_location,
-) -> Signal {
-	th := cx.desc.theme
+) -> (signal: Signal) {
+	root, caption, glyph := button_styles(theme(cx), kind, disabled, style)
+	if button_root(cx, name if name != "" else label, &signal, root, disabled, take_focus, id, loc) {
+		button_content(cx, label, icon, caption, glyph, loc)
+	}
+	return
+}
+
+@(private = "file")
+button_content :: proc(cx: ^Context, caption: string, glyph: Icon, caption_style, glyph_style: Style, loc: runtime.Source_Code_Location) {
+	if glyph != ICON_NONE {icon(cx, glyph, glyph_style, loc)}
+	if caption != "" {label(cx, caption, caption_style, loc)}
+}
+
+// Resolves the stock styles for a button root, its label, and its icon.
+button_styles :: proc(th: ^Theme, kind := Button_Kind.Subtle, disabled := false, style := Style{}) -> (root, caption, glyph: Style) {
 	look := button_look(&th.colors, kind, disabled)
 	st := style
 	st.dir = .Row
@@ -86,35 +136,7 @@ button :: proc(
 	if !paint_delta_set(st.active) {st.active = look.box.active}
 	if !paint_delta_set(st.focused) {st.focused = {border = th.colors.border_focused}}
 
-	b := open_box(cx, st, .Button, {.Disabled} if disabled else {}, id, loc)
-	if b == nil {return {}}
-	defer close_box(cx)
-	owner := cx.stack[len(cx.stack) - 1]
-	s := interact(cx, {.Hover} if disabled else {.Hover, .Click, .Focus})
-	caption := strings.clone(label, cx.curr.allocator)
-	b.name = strings.clone(name, cx.curr.allocator) if name != "" else caption
-
-	if icon != ICON_NONE {
-		bytes, n := utf8.encode_rune(rune(icon))
-		if c := add_box(cx, foreground(style, look.icon, look.icon_hover), .Icon, 0, loc); c != nil {
-			c.label = strings.clone(string(bytes[:n]), cx.curr.allocator)
-			c.fade_from = owner
-		}
-	}
-	if caption != "" {
-		if c := add_box(cx, foreground(style, look.text, look.text_hover), .Label, 0, loc); c != nil {
-			c.label = caption
-			c.fade_from = owner
-		}
-	}
-
-	if disabled {
-		s.pressed, s.clicked, s.double_clicked, s.right_clicked = false, false, false, false
-		return s
-	}
-	if declare_action(cx, action_of(Std.Activate)) {s.clicked = true}
-	if take_focus || s.pressed {request_focus(cx, s.id, .Explicit)}
-	return s
+	return st, foreground(style, look.text, look.text_hover), foreground(style, look.icon, look.icon_hover)
 }
 
 // The style of a button's label or icon: the kind's colors, and the text
@@ -177,9 +199,6 @@ button_look :: proc(c: ^Theme_Colors, kind: Button_Kind, disabled: bool) -> (l: 
 		l.box = {bg = c.ghost_element_background, border = c.border_variant, border_w = 1, hover = {bg = c.ghost_element_hover, border = c.border}, active = {bg = c.ghost_element_active, border = c.border}}
 	case .Transparent:
 		l.text_hover, l.icon_hover = c.text_muted, c.icon_muted
-		// The box paints no text; the look is here so the box's fades run for
-		// the label and icon that borrow them.
-		l.box = {hover = {text_color = c.text_muted}, active = {text_color = c.text_muted}}
 	}
 	return
 }

@@ -33,8 +33,8 @@ import "odgx:text"
 // any value is still moving. A blinking caret is a timer (Next_Frame.deadline_ns),
 // not an animation, and stops after theme.metrics.caret_blink_timeout_ms of no input.
 //
-// A fade whose look the style does not set has target 0, so a box that only
-// reads its signal (a canvas, a custom widget) never asks for frames.
+// Targets describe the owner's interaction even when only a child styles
+// that state. Only a change in painted colors asks for another frame.
 @(private)
 animate :: proc(cx: ^Context) -> bool {
 	ix := &cx.ix
@@ -57,9 +57,9 @@ animate :: proc(cx: ^Context) -> bool {
 			}
 		}
 		targets[i] = {
-			1 if hovered && paint_delta_set(b.style.hover) else 0,
-			1 if ix.held[.Left] == b.id && paint_delta_set(b.style.active) else 0,
-			1 if ix.focused == b.id && ix.focus_visible && paint_delta_set(b.style.focused) else 0,
+			1 if hovered else 0,
+			1 if ix.held[.Left] == b.id else 0,
+			1 if ix.focused == b.id && ix.focus_visible else 0,
 		}
 		for t, k in ([3]^f32{&slot.hot_t, &slot.active_t, &slot.focus_t}) {
 			if slot.born_frame == cx.frame || tau <= 0 {
@@ -117,6 +117,12 @@ opens_overlay :: proc(f: ^Frame, b: ^Box) -> bool {
 painted_colors :: proc(th: ^Theme, b: ^Box, t: [3]f32) -> (c: [3]Color) {
 	c = {b.style.bg, b.style.border, b.style.text_color}
 	if b.style.border_w > 0 && c[1] == {} {c[1] = th.colors.border}
+	if c[2] == {} {
+		#partial switch b.role {
+		case .Label: c[2] = th.colors.text
+		case .Icon:  c[2] = th.colors.icon
+		}
+	}
 	for look, k in ([3]Paint_Delta{b.style.hover, b.style.active, b.style.focused}) {
 		c[0] = mix(c[0], look.bg, t[k])
 		c[1] = mix(c[1], look.border, t[k])
@@ -258,14 +264,12 @@ paint_box :: proc(cx: ^Context, f: ^Frame, b: ^Box) -> Maybe(Limit) {
 
 	#partial switch b.role {
 	case .Label:
-		if text_color == {} {text_color = th.colors.text}
 		edit, editing := b.deco.(Edit_Decoration)
 		if editing {paint_selection(cx, f, b, edit, clip_px) or_return}
 		paint_label(cx, f, b, clip_px, text_color) or_return
 		if editing {paint_caret(cx, f, b, edit, clip_px, text_color) or_return}
 		return nil
 	case .Icon:
-		if text_color == {} {text_color = th.colors.icon}
 		return paint_icon(cx, f, b, clip_px, text_color)
 	}
 	return nil

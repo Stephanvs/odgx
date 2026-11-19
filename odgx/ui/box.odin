@@ -96,9 +96,8 @@ Style :: struct {
 	text_size:  f32,
 	text_color: Color,
 	wrap:       bool, // wrap at the box width instead of truncating with an ellipsis
-	// Interaction looks. Setting `hover` or `active` gives the box the Hover
-	// sense, so a look never silently fails for want of an `interact` call. It
-	// does not make the box clickable: only `interact` or a widget adds Click.
+	// Interaction looks. A container with a hover or active look senses Hover.
+	// Inside a button, decorative children use the button's interaction state.
 	hover:      Paint_Delta,
 	active:     Paint_Delta,
 	focused:    Paint_Delta,
@@ -413,7 +412,7 @@ open_box_with_id :: proc(cx: ^Context, style: Style, role: Role, flags: Box_Flag
 	if b == nil {return nil}
 	b.flags = flags
 	append(&cx.stack, Box_Index(len(cx.curr.boxes) - 1))
-	if paint_delta_set(style.hover) || paint_delta_set(style.active) {
+	if b.fade_from == 0 && (paint_delta_set(style.hover) || paint_delta_set(style.active)) {
 		b.senses += {.Hover}
 		register(cx, b)
 	}
@@ -437,6 +436,12 @@ add_box :: proc(cx: ^Context, style: Style, role: Role, id: Id, loc: runtime.Sou
 	}
 	if last := f.boxes[parent].last; last != 0 {f.boxes[last].next = index} else {f.boxes[parent].first = index}
 	f.boxes[parent].last = index
+	// Layout and leaves inside a button share its fades. A nested control
+	// starts its own interaction state, as does an overlay at its layer root.
+	#partial switch role {
+	case .Group, .Label, .Icon, .None, .Canvas:
+		f.boxes[index].fade_from = parent if f.boxes[parent].role == .Button else f.boxes[parent].fade_from
+	}
 	return &f.boxes[index]
 }
 

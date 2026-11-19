@@ -197,7 +197,17 @@ title_bar :: proc(cx: ^ui.Context, app: ^Workbench) {
 		ui.icon(cx, ICON_TREE, {text_color = th.colors.icon_accent})
 		ui.label(cx, "canopy", {text_color = th.colors.text_muted})
 		ui.spacer(cx)
-		s := ui.button(cx, "Commands", icon = ICON_COMMAND)
+		s: ui.Signal
+		if ui.button_root(cx, "Commands", &s, style = {
+			w = ui.px(28), h = ui.px(28), align = .Center, justify = .Center, cursor = .Pointer,
+			focused = {bg = th.colors.element_selected},
+		}) {
+			ui.icon(cx, ICON_COMMAND, {
+				text_color = th.colors.icon_muted,
+				hover = {text_color = th.colors.icon}, active = {text_color = th.colors.icon_accent},
+				focused = {text_color = th.colors.icon_accent},
+			})
+		}
 		if s.clicked {palette_toggle(cx, app)}
 		ui.tooltip(cx, s.id, fmt.tprintf("Command palette  %s", ui.binding_label(cx, Cmd.Toggle_Palette)))
 		ui.spacer(cx)

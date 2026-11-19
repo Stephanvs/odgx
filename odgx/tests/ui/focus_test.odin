@@ -4,17 +4,26 @@ import "core:strings"
 import "core:testing"
 import "odgx:ui"
 import "odgx:uitest"
+import "odgx:widgets"
 
 Focus_App :: struct {
-	clicks: int,
+	preset_clicks, composed_clicks: int,
 }
 
 focus_build :: proc(cx: ^ui.Context, s: ^Focus_App) {
 	if ui.v_flex(cx, {pad = ui.pad_all(8), gap = 6}) {
-		if ui.button(cx, "One").clicked {s.clicks += 1}
-		ui.button(cx, "Two", kind = .Filled)
-		ui.button(cx, "Off", disabled = true)
-		ui.button(cx, "Three", kind = .Outlined)
+		if widgets.button(cx, "One", icon = ICON_TREE).clicked {s.preset_clicks += 1}
+		button: ui.Signal
+		if ui.button_root(cx, "Archive selection", &button) {
+			ui.icon(cx, ICON_TREE)
+			ui.label(cx, "Move")
+		}
+		if button.clicked {s.composed_clicks += 1}
+		widgets.button(cx, "Off", disabled = true)
+		if ui.button_root(cx, "Unavailable", &button, disabled = true, take_focus = true) {
+			ui.label(cx, "Offline")
+		}
+		widgets.button(cx, "Three", kind = .Outlined)
 	}
 }
 
@@ -35,14 +44,14 @@ tab_and_shift_tab_walk_the_buttons_in_order_wrap_and_skip_a_disabled_one :: proc
 	uitest.run(&h, &s, focus_build)
 	testing.expect_value(t, focused_button(&h), "")
 
-	got: [dynamic]string
-	got.allocator = context.temp_allocator
-	for chord in ([?]string{"tab", "tab", "tab", "tab", "shift-tab", "shift-tab", "shift-tab", "shift-tab"}) {
-		uitest.key(&h, chord)
+	for step in ([?]struct{key, want: string}{
+		{"tab", "One"}, {"tab", "Archive selection"}, {"tab", "Three"}, {"tab", "One"},
+		{"shift-tab", "Three"}, {"shift-tab", "Archive selection"}, {"shift-tab", "One"}, {"shift-tab", "Three"},
+	}) {
+		uitest.key(&h, step.key)
 		uitest.run(&h, &s, focus_build)
-		append(&got, focused_button(&h))
+		testing.expect_value(t, focused_button(&h), step.want)
 	}
-	testing.expect_value(t, strings.join(got[:], " ", context.temp_allocator), "One Two Three One Three Two One Three")
 }
 
 @(test)
@@ -55,21 +64,25 @@ space_or_enter_on_a_focused_button_clicks_it_once :: proc(t: ^testing.T) {
 
 	uitest.key(&h, "space") // nothing is focused: no button to activate
 	uitest.run(&h, &s, focus_build)
-	testing.expect_value(t, s.clicks, 0)
+	testing.expect_value(t, s, Focus_App{})
 
 	uitest.key(&h, "tab")
 	uitest.key(&h, "space")
 	uitest.run(&h, &s, focus_build)
-	testing.expect_value(t, s.clicks, 1)
+	testing.expect_value(t, s, Focus_App{preset_clicks = 1})
 
 	uitest.key(&h, "enter")
 	uitest.run(&h, &s, focus_build)
-	testing.expect_value(t, s.clicks, 2)
+	testing.expect_value(t, s, Focus_App{preset_clicks = 2})
 
-	uitest.key(&h, "tab") // "Two" takes the next press
+	uitest.key(&h, "tab")
+	uitest.key(&h, "space")
+	uitest.run(&h, &s, focus_build)
+	testing.expect_value(t, s, Focus_App{preset_clicks = 2, composed_clicks = 1})
+
 	uitest.key(&h, "enter")
 	uitest.run(&h, &s, focus_build)
-	testing.expect_value(t, s.clicks, 2)
+	testing.expect_value(t, s, Focus_App{preset_clicks = 2, composed_clicks = 2})
 }
 
 // Lines of the draw list that draw a border in One Dark's border_focused.
@@ -92,9 +105,9 @@ the_focus_look_shows_after_tab_and_not_after_a_click :: proc(t: ^testing.T) {
 	testing.expect(t, one.focused)
 	testing.expect_value(t, focus_borders(&f.h), 1)
 
-	two, _ := uitest.find(&f.h, {role = .Button, name = "Two"})
-	uitest.click(&f.h, two)
+	three, _ := uitest.find(&f.h, {role = .Button, name = "Three"})
+	uitest.click(&f.h, three)
 	uitest.run(&f.h, &s, focus_build)
-	testing.expect_value(t, focused_button(&f.h), "Two")
+	testing.expect_value(t, focused_button(&f.h), "Three")
 	testing.expect_value(t, focus_borders(&f.h), 0)
 }

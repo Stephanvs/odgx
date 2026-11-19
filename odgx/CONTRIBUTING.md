@@ -16,6 +16,7 @@ Arrows point at what a package imports.
 host ──► platform ──► ui ──► text ──► draw
   │          └──► gpu ──────────────────┘
   └──► gpu, ui, text, draw              uitest ──► ui, text, draw
+widgets ──► ui
 ```
 
 - A package may import any package below it in the diagram, not only the next one. `platform` imports `draw` for the conversions between logical and target pixels.

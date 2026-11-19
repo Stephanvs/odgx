@@ -33,17 +33,25 @@ host ──► platform ──► ui ──► text ──► draw
   │          └──► gpu ─────────────────┘
   └──► gpu, ui, text, draw
 uitest ──► ui, text, draw
+widgets ──► ui
 ```
 
 | Package | What it knows | Used by an application? |
 | --- | --- | --- |
 | `draw` | Pixels: geometry, units (logical pixels have a type of their own), color, the 64-byte `Instance`, the per-frame `List`, retained layers, the camera | Only by code that draws on a canvas |
 | `text` | Fonts, shaping, the glyph cache, the atlas, rasterizers | Only to shape text off the main thread |
-| `ui` | Boxes, identity, layout, input routing, focus, actions, paint, theme, widgets | Yes: everything a build procedure calls |
+| `ui` | Boxes, layout, input routing, focus, paint, and controls. `button_root` provides button behavior for caller-defined content. | Yes |
+| `widgets` | The styled button, including its label, optional icon, and themed states | Yes |
 | `platform` | OS windows, events, wake, the display's refresh signal, clipboard, IME, DPI, title-bar hit tests | No |
 | `gpu` | Turning a `draw.List` into pixels on Direct3D 11, Metal, or OpenGL, and on the CPU as the reference those three are compared with | No |
 | `host` | When frames run, wiring, recovery from a lost GPU device | `init`, `open_window`, `run`, `waker`, `window_of`, `destroy` |
 | `uitest` | Driving frames with synthetic input | In tests |
+
+### Choose a button
+
+Use `widgets.button` for the stock appearance. The [hello example](examples/hello/hello.odin) uses a filled button that reports activation through `.clicked`. Existing callers can keep using `ui.button` with the same stock styles.
+
+Use `ui.button_root` for custom content and styling. Supply its accessible name, a signal, and the root style. Inside the scope, labels and icons can use the button's hover, press, and keyboard-focus colors. The [workbench command button](examples/workbench/workbench.odin) uses this API for a square icon button. The button handles pointer and keyboard activation in both examples.
 
 ## From an OS event to pixels
 
