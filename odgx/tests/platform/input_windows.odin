@@ -3,8 +3,8 @@ package platform_test
 import "core:log"
 import win32 "core:sys/windows"
 import "core:testing"
-import "trellis:platform"
-import "trellis:ui"
+import "odgx:platform"
+import "odgx:ui"
 
 SCAN_C :: 0x2E
 SCAN_CONTROL :: 0x1D

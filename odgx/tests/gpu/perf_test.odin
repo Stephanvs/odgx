@@ -4,8 +4,8 @@ import "core:log"
 import "core:slice"
 import "core:testing"
 import "core:time"
-import "trellis:draw"
-import "trellis:gpu"
+import "odgx:draw"
+import "odgx:gpu"
 
 PERF_COLUMNS :: 250
 PERF_ROWS :: 200 // 50,000 nodes and 150,000 edges, three per node

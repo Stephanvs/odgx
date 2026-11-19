@@ -56,9 +56,9 @@
 //                            published hit regions, an OpenGL 3.3 core context, SDL_PushEvent wake
 package platform
 
-import "trellis:draw"
-import "trellis:gpu"
-import "trellis:ui"
+import "odgx:draw"
+import "odgx:gpu"
+import "odgx:ui"
 
 MAX_WINDOWS :: 8
 

@@ -1,4 +1,4 @@
-// Run from trellis/:  odin run tools/task -collection:trellis=. -- test gpu
+// Run from odgx/:  odin run tools/task -collection:odgx=. -- test gpu
 //
 // Analytic probes: each test renders a small scene with every Renderer and
 // compares chosen pixels with colors worked out by hand from the scene. Both
@@ -6,7 +6,7 @@
 package gpu_test
 
 import "core:testing"
-import "trellis:draw"
+import "odgx:draw"
 
 SIZE :: [2]i32{64, 64}
 

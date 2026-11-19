@@ -4,10 +4,10 @@ import "core:fmt"
 import "core:image/png"
 import "core:os"
 import "core:testing"
-import "trellis:gpu"
-import "trellis:text"
-import "trellis:ui"
-import "trellis:uitest"
+import "odgx:gpu"
+import "odgx:text"
+import "odgx:ui"
+import "odgx:uitest"
 
 Capture_App :: struct {
 	field: ui.Text_Field,

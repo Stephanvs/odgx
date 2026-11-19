@@ -4,8 +4,8 @@ import "core:fmt"
 import "core:math"
 import "core:mem"
 import "core:testing"
-import "trellis:ui"
-import "trellis:uitest"
+import "odgx:ui"
+import "odgx:uitest"
 
 Caption :: struct {
 	text:     string,

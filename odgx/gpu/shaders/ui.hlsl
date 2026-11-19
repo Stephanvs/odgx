@@ -1,6 +1,6 @@
-// The Trellis UI shader for Direct3D 11 (HLSL 5.0). The contract it implements is
+// The Odgx UI shader for Direct3D 11 (HLSL 5.0). The contract it implements is
 // the header comment of gpu/gpu.odin. Compile it with
-//   odin run tools/task -collection:trellis=. -- shaders
+//   odin run tools/task -collection:odgx=. -- shaders
 // which writes ui_vs.dxbc and ui_ps.dxbc beside it and records this file's hash.
 //
 // Units. Every position the pixel shader sees is in target pixels. The vertex

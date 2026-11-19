@@ -1,7 +1,7 @@
 package gpu_test
 
 import "core:testing"
-import "trellis:draw"
+import "odgx:draw"
 
 // The default page sizes of gpu.Device_Desc, which capture_list and
 // reference_render use.

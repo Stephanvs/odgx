@@ -1,4 +1,4 @@
-// Run from trellis/:  odin test tools/task -collection:trellis=. -out:build/test-task.exe
+// Run from odgx/:  odin test tools/task -collection:odgx=. -out:build/test-task.exe
 package task
 
 import "core:fmt"
@@ -23,10 +23,10 @@ shader_check_fails_when_a_blob_differs_from_its_record :: proc(t: ^testing.T) {
 		testing.expect_value(t, read_err, nil)
 		testing.expect_value(t, os.write_entire_file(fmt.tprintf("%s/%s", root, path), data), nil)
 	}
-	trellis, cwd_err := os.get_working_directory(context.allocator)
+	odgx, cwd_err := os.get_working_directory(context.allocator)
 	testing.expect_value(t, cwd_err, nil)
 	testing.expect_value(t, os.change_directory(root), nil)
-	defer testing.expect_value(t, os.change_directory(trellis), nil)
+	defer testing.expect_value(t, os.change_directory(odgx), nil)
 
 	testing.expect(t, check_shader_hash(), "the check failed on unchanged copies of the shader files")
 	vertex, _ := os.read_entire_file(SHADER_STAGES[0].output, context.allocator)

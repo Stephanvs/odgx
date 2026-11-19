@@ -15,9 +15,9 @@ import "core:math"
 import "core:mem/virtual"
 import "core:strings"
 import "core:unicode/utf8"
-import "trellis:draw"
-import "trellis:text"
-import "trellis:ui"
+import "odgx:draw"
+import "odgx:text"
+import "odgx:ui"
 
 Desc :: struct {
 	size:   ui.Logical, // zero = 1280 x 800

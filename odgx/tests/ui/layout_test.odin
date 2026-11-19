@@ -1,9 +1,9 @@
 package ui_test
 
 import "core:testing"
-import "trellis:draw"
-import "trellis:ui"
-import "trellis:uitest"
+import "odgx:draw"
+import "odgx:ui"
+import "odgx:uitest"
 
 // Lilex at 10 px advances every glyph by 6 px and has a 13 px line, so text
 // widths below are exact.

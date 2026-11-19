@@ -3,7 +3,7 @@ package text_test
 import "core:log"
 import "core:strings"
 import "core:testing"
-import "trellis:text"
+import "odgx:text"
 
 @(test)
 a_right_to_left_line_that_fallback_faces_split_wraps_between_its_words :: proc(t: ^testing.T) {

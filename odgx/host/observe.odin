@@ -8,23 +8,23 @@ import "core:path/filepath"
 import "core:strings"
 import "core:time"
 import "core:unicode/utf8"
-import "trellis:gpu"
-import "trellis:platform"
-import "trellis:ui"
+import "odgx:gpu"
+import "odgx:platform"
+import "odgx:ui"
 
 // Seeing and driving a running program, switched on by environment variables:
-//   TRELLIS_TRACE=1        one line per frame on stderr: why it ran, build passes,
+//   ODGX_TRACE=1        one line per frame on stderr: why it ran, build passes,
 //                          CPU time, whether it presented, and the limits it ran
 //                          into, if any; and the startup trace
-//   TRELLIS_TRACE=startup  only where the time from process start to the first
+//   ODGX_TRACE=startup  only where the time from process start to the first
 //                          presented frame went, how each window presents, and
 //                          when the windows moved to the hardware device
-//   TRELLIS_CAPTURE=<dir>  every presented frame of each window as <dir>/<window>-<frame>.png
-//   TRELLIS_SCRIPT=<file>  events the host injects, in the format of script.odin; the
+//   ODGX_CAPTURE=<dir>  every presented frame of each window as <dir>/<window>-<frame>.png
+//   ODGX_SCRIPT=<file>  events the host injects, in the format of script.odin; the
 //                          window is shown without taking focus
-//   TRELLIS_HIDDEN=1       windows are never shown, but run and draw as usual: for a
+//   ODGX_HIDDEN=1       windows are never shown, but run and draw as usual: for a
 //                          script that drives them on a desktop someone is using
-//   TRELLIS_RECORD=<file>  the real input the host receives, in that same format
+//   ODGX_RECORD=<file>  the real input the host receives, in that same format
 
 // A script being played.
 Script_Run :: struct {
@@ -42,7 +42,7 @@ Recorder :: struct {
 // Call sites whose finding was printed. Printing stops when the table is full.
 MAX_FINDING_SITES :: 64
 
-// What TRELLIS_TRACE prints.
+// What ODGX_TRACE prints.
 Trace :: enum u8 {
 	Frames, // one line per frame, and one per script command
 	Startup, // where the time to the first presented frame went, and each window's presentation
@@ -97,7 +97,7 @@ Startup_Trace :: struct {
 
 Observe :: struct {
 	started_ns:    i64, // host.init: trace times count from here
-	captures_dir:  string, // TRELLIS_CAPTURE, owned: every presented frame is written there
+	captures_dir:  string, // ODGX_CAPTURE, owned: every presented frame is written there
 	script:        Script_Run,
 	recorder:      Recorder,
 	finding_sites: [MAX_FINDING_SITES]runtime.Source_Code_Location,
@@ -105,7 +105,7 @@ Observe :: struct {
 	startup:       Startup_Trace,
 	hardware_ns:   i64, // when the hardware device of a software-first start was there; 0 = not yet
 	clipboard:     string, // a scripted run's clipboard
-	hidden:        bool, // TRELLIS_HIDDEN: passed to platform.Desc.hidden, which keeps every window hidden
+	hidden:        bool, // ODGX_HIDDEN: passed to platform.Desc.hidden, which keeps every window hidden
 }
 
 // Reads the environment. A script that cannot be read or parsed stops init,
@@ -114,33 +114,33 @@ Observe :: struct {
 observe_init :: proc(h: ^Host) -> Script_Error {
 	o := &h.observe
 	o.started_ns = platform.now_ns()
-	if value, found := os.lookup_env("TRELLIS_TRACE", context.temp_allocator); found && value != "" && value != "0" {
+	if value, found := os.lookup_env("ODGX_TRACE", context.temp_allocator); found && value != "" && value != "0" {
 		h.trace = {.Startup} if value == "startup" else {.Frames, .Startup}
 	}
-	if value, found := os.lookup_env("TRELLIS_HIDDEN", context.temp_allocator); found && value != "" && value != "0" {o.hidden = true}
-	if dir, found := os.lookup_env("TRELLIS_CAPTURE", context.temp_allocator); found && dir != "" {
+	if value, found := os.lookup_env("ODGX_HIDDEN", context.temp_allocator); found && value != "" && value != "0" {o.hidden = true}
+	if dir, found := os.lookup_env("ODGX_CAPTURE", context.temp_allocator); found && dir != "" {
 		o.captures_dir = strings.clone(dir)
 		h.capture_dir = o.captures_dir
 	}
 	if h.capture_dir != "" {_ = os.make_directory_all(h.capture_dir)}
-	if path, found := os.lookup_env("TRELLIS_SCRIPT", context.temp_allocator); found && path != "" {
+	if path, found := os.lookup_env("ODGX_SCRIPT", context.temp_allocator); found && path != "" {
 		source, read_err := os.read_entire_file(path, context.allocator)
 		if read_err != nil {
-			fmt.eprintfln("trellis: TRELLIS_SCRIPT: cannot read %s: %v", path, read_err)
+			fmt.eprintfln("odgx: ODGX_SCRIPT: cannot read %s: %v", path, read_err)
 			return .Unreadable
 		}
 		o.script.source = source
 		commands, err, line := script_parse(string(source))
 		o.script.commands = commands
 		if err != .None {
-			fmt.eprintfln("trellis: TRELLIS_SCRIPT: %s:%d: %v", path, line, err)
+			fmt.eprintfln("odgx: ODGX_SCRIPT: %s:%d: %v", path, line, err)
 			return err
 		}
 	}
-	if path, found := os.lookup_env("TRELLIS_RECORD", context.temp_allocator); found && path != "" {
+	if path, found := os.lookup_env("ODGX_RECORD", context.temp_allocator); found && path != "" {
 		file, err := os.create(path)
 		if err != nil {
-			fmt.eprintfln("trellis: TRELLIS_RECORD: cannot create %s: %v", path, err)
+			fmt.eprintfln("odgx: ODGX_RECORD: cannot create %s: %v", path, err)
 		} else {
 			o.recorder.file = file
 		}
@@ -220,7 +220,7 @@ script_step :: proc(h: ^Host, now_ns: i64) {
 		if s.commands[s.next].op in AFTER_QUEUED_EVENTS && len(slot.events) > 0 {return}
 		c := s.commands[s.next]
 		s.next += 1
-		if .Frames in h.trace {fmt.eprintfln("trellis: script at=%.1fms %s", ms_since(h, platform.now_ns()), script_format(c))}
+		if .Frames in h.trace {fmt.eprintfln("odgx: script at=%.1fms %s", ms_since(h, platform.now_ns()), script_format(c))}
 		switch c.op {
 		case .Wait:
 			// From now, not from the tick: a capture before it may have taken a while.
@@ -281,7 +281,7 @@ queue_typing :: proc(slot: ^Window_Slot, s: string, now_ns: i64) {
 queue_chord :: proc(h: ^Host, slot: ^Window_Slot, chord: string, now_ns: i64) {
 	keys, n, err := ui.parse_chord(chord, ui.DEFAULT_OS)
 	if err != .None {
-		fmt.eprintfln("trellis: TRELLIS_SCRIPT: key %s: %v", chord, err)
+		fmt.eprintfln("odgx: ODGX_SCRIPT: key %s: %v", chord, err)
 		return
 	}
 	for stroke in keys[:n] {
@@ -301,23 +301,23 @@ queue_chord :: proc(h: ^Host, slot: ^Window_Slot, chord: string, now_ns: i64) {
 @(private)
 capture_window :: proc(h: ^Host, slot: ^Window_Slot, path: string) {
 	if slot.presented == 0 {
-		fmt.eprintfln("trellis: capture %s: the window has not presented a frame yet", path)
+		fmt.eprintfln("odgx: capture %s: the window has not presented a frame yet", path)
 		return
 	}
 	img, err := gpu.capture(h.device, slot.surface)
 	if err != .None {
-		fmt.eprintfln("trellis: capture %s: %v", path, err)
+		fmt.eprintfln("odgx: capture %s: %v", path, err)
 		return
 	}
 	defer delete(img.pixels)
 	if dir := filepath.dir(path); dir != "" {_ = os.make_directory_all(dir)}
 	if save_err := png.save_to_file(path, &img); save_err != nil {
-		fmt.eprintfln("trellis: capture %s: %v", path, save_err)
+		fmt.eprintfln("odgx: capture %s: %v", path, save_err)
 	}
 }
 
 // What the host does after a frame for an agent watching: the trace line, the
-// first findings of each call site, and with TRELLIS_CAPTURE the PNG.
+// first findings of each call site, and with ODGX_CAPTURE the PNG.
 @(private)
 observe_frame :: proc(h: ^Host, slot: ^Window_Slot, reasons: Frame_Reasons, r: ui.Frame_Result, start_ns, built_ns, done_ns: i64, presented: bool) {
 	o := &h.observe
@@ -337,7 +337,7 @@ observe_frame :: proc(h: ^Host, slot: ^Window_Slot, reasons: Frame_Reasons, r: u
 		if seen || o.finding_count == MAX_FINDING_SITES {continue}
 		o.finding_sites[o.finding_count] = loc
 		o.finding_count += 1
-		fmt.eprintfln("trellis: window %d: finding: %v", index, finding)
+		fmt.eprintfln("odgx: window %d: finding: %v", index, finding)
 	}
 	if presented && !o.startup.ended {
 		startup_lap(h, .First_Frame, done_ns)
@@ -348,7 +348,7 @@ observe_frame :: proc(h: ^Host, slot: ^Window_Slot, reasons: Frame_Reasons, r: u
 		present := fmt.tprintf("%.2fms", f64(done_ns - built_ns) / 1e6) if presented else "no"
 		over := fmt.tprintf(" over_limit=%v", r.over_limit) if r.over_limit != {} else ""
 		fmt.eprintfln(
-			"trellis: frame window=%d n=%d at=%.1fms why=%s passes=%d cpu=%.2fms present=%s asap=%v findings=%d%s",
+			"odgx: frame window=%d n=%d at=%.1fms why=%s passes=%d cpu=%.2fms present=%s asap=%v findings=%d%s",
 			index,
 			slot.cx.frame,
 			ms_since(h, start_ns),
@@ -383,13 +383,13 @@ print_startup :: proc(h: ^Host) {
 	total: i64
 	for duration, part in s.parts {
 		total += duration
-		fmt.eprintfln("trellis: startup  %-34s %8.2f ms", STARTUP_LABELS[part], f64(duration) / 1e6)
+		fmt.eprintfln("odgx: startup  %-34s %8.2f ms", STARTUP_LABELS[part], f64(duration) / 1e6)
 		if part == .Before_Init && h.device != nil {
-			fmt.eprintfln("trellis: startup  the %v device, on a thread of its own from here:", h.device.adapter)
+			fmt.eprintfln("odgx: startup  the %v device, on a thread of its own from here:", h.device.adapter)
 			print_device_steps(h.device)
 		}
 	}
-	fmt.eprintfln("trellis: startup  %-34s %8.2f ms, from the %v device", "first present after process start", f64(total) / 1e6, h.device.adapter)
+	fmt.eprintfln("odgx: startup  %-34s %8.2f ms, from the %v device", "first present after process start", f64(total) / 1e6, h.device.adapter)
 }
 
 @(private)
@@ -397,9 +397,9 @@ print_device_steps :: proc(device: ^gpu.Device) {
 	total: time.Duration
 	for step_time, step in device.created_in {
 		total += step_time
-		fmt.eprintfln("trellis: startup  %-34s %8.2f ms", DEVICE_STEP_LABELS[step], f64(step_time / time.Nanosecond) / 1e6)
+		fmt.eprintfln("odgx: startup  %-34s %8.2f ms", DEVICE_STEP_LABELS[step], f64(step_time / time.Nanosecond) / 1e6)
 	}
-	fmt.eprintfln("trellis: startup  %-34s %8.2f ms", "  gpu device created in", f64(total / time.Nanosecond) / 1e6)
+	fmt.eprintfln("odgx: startup  %-34s %8.2f ms", "  gpu device created in", f64(total / time.Nanosecond) / 1e6)
 }
 
 // The hardware device of a software-first start is there, and the windows
@@ -409,7 +409,7 @@ observe_hardware_ready :: proc(h: ^Host, device: ^gpu.Device) {
 	now := platform.now_ns()
 	h.observe.hardware_ns = now
 	if .Startup not_in h.trace {return}
-	fmt.eprintfln("trellis: startup  the Hardware device was there %.2f ms after process start, from its own thread:", f64(now - platform.process_start_ns()) / 1e6)
+	fmt.eprintfln("odgx: startup  the Hardware device was there %.2f ms after process start, from its own thread:", f64(now - platform.process_start_ns()) / 1e6)
 	print_device_steps(device)
 }
 
@@ -420,7 +420,7 @@ observe_moved :: proc(h: ^Host) {
 	if .Startup not_in h.trace {return}
 	now := platform.now_ns()
 	fmt.eprintfln(
-		"trellis: startup  moved every window to the Hardware device %.2f ms after process start, %.2f ms after it was there",
+		"odgx: startup  moved every window to the Hardware device %.2f ms after process start, %.2f ms after it was there",
 		f64(now - platform.process_start_ns()) / 1e6,
 		f64(now - h.observe.hardware_ns) / 1e6,
 	)
@@ -431,13 +431,13 @@ observe_moved :: proc(h: ^Host) {
 @(private)
 observe_presentation :: proc(h: ^Host, index: int) {
 	presentation := gpu.surface_presentation(h.device, h.windows[index].surface)
-	if .Startup in h.trace {fmt.eprintfln("trellis: window %d: presentation %v", index + 1, presentation)}
+	if .Startup in h.trace {fmt.eprintfln("odgx: window %d: presentation %v", index + 1, presentation)}
 	if presentation == .Window {
-		fmt.eprintfln("trellis: window %d: warning: no DirectComposition; the window presents through a swap chain of its own, and a resize shows what the OS paints until the next frame", index + 1)
+		fmt.eprintfln("odgx: window %d: warning: no DirectComposition; the window presents through a swap chain of its own, and a resize shows what the OS paints until the next frame", index + 1)
 	}
 }
 
-// Writes real input to TRELLIS_RECORD, with a wait for the time between events.
+// Writes real input to ODGX_RECORD, with a wait for the time between events.
 @(private)
 record_event :: proc(h: ^Host, event: ui.Event, now_ns: i64) {
 	rec := &h.observe.recorder

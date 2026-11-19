@@ -1,4 +1,4 @@
-// Run from trellis/:  odin test examples/hello_test -collection:trellis=. -out:build/test-hello_test.exe
+// Run from odgx/:  odin test examples/hello_test -collection:odgx=. -out:build/test-hello_test.exe
 //
 // Drives the build procedure of hello.odin with synthetic input: no window, no
 // GPU, no OS. It is the same `build` the host calls, so a click here counts the
@@ -11,9 +11,9 @@ import "core:image/png"
 import "core:os"
 import "core:strings"
 import "core:testing"
-import "trellis:gpu"
-import "trellis:ui"
-import "trellis:uitest"
+import "odgx:gpu"
+import "odgx:ui"
+import "odgx:uitest"
 import hello "../hello"
 
 // The size hello opens its window at.
@@ -101,7 +101,7 @@ hello_renders_idle_hovered_and_pressed :: proc(t: ^testing.T) {
 
 		testing.expectf(t, pixel_at(img, 5, 5) == {0x3b, 0x41, 0x4d, 0xff}, "%s: the background is %v", name, pixel_at(img, 5, 5))
 		testing.expectf(t, pixel_at(img, 157, 146) == fill, "%s: the button's fill is %v, want %v", name, pixel_at(img, 157, 146), fill)
-		heading, _ := uitest.find(h, {role = .Label, name = "Hello from Trellis"})
+		heading, _ := uitest.find(h, {role = .Label, name = "Hello from Odgx"})
 		text_pixels := 0
 		for y in int(heading.rect.min.y) ..< int(heading.rect.max.y) {
 			for x in int(heading.rect.min.x) ..< int(heading.rect.max.x) {

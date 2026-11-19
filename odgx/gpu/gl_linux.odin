@@ -2,7 +2,7 @@
 package gpu
 
 import "core:image"
-import "trellis:draw"
+import "odgx:draw"
 
 _device_create_impl :: proc(d: ^Device) -> Error {
 	unimplemented()

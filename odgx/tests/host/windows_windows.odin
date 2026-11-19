@@ -1,5 +1,5 @@
 // A real host on the real platform and GPU, driven by a script: windows open
-// hidden (TRELLIS_HIDDEN) and close when the script quits.
+// hidden (ODGX_HIDDEN) and close when the script quits.
 package host_test
 
 import "core:fmt"
@@ -8,27 +8,27 @@ import "core:os"
 import "core:sync"
 import win32 "core:sys/windows"
 import "core:testing"
-import "trellis:host"
-import "trellis:ui"
+import "odgx:host"
+import "odgx:ui"
 
 // One host at a time: the platform exists once per process, and the script and
-// TRELLIS_HIDDEN are read from the process's environment.
+// ODGX_HIDDEN are read from the process's environment.
 window_tests: sync.Mutex
 
-// Writes `script` to build/host-test/<name>.script, points TRELLIS_SCRIPT at
-// it, and sets TRELLIS_HIDDEN, so no window shows on the desktop.
+// Writes `script` to build/host-test/<name>.script, points ODGX_SCRIPT at
+// it, and sets ODGX_HIDDEN, so no window shows on the desktop.
 script_env :: proc(t: ^testing.T, name, script: string) -> bool {
 	_ = os.make_directory_all("build/host-test")
 	path := fmt.tprintf("build/host-test/%s.script", name)
 	if !testing.expect_value(t, os.write_entire_file(path, transmute([]u8)script), nil) {return false}
-	_ = os.set_env("TRELLIS_SCRIPT", path)
-	_ = os.set_env("TRELLIS_HIDDEN", "1")
+	_ = os.set_env("ODGX_SCRIPT", path)
+	_ = os.set_env("ODGX_HIDDEN", "1")
 	return true
 }
 
 script_env_clear :: proc() {
-	os.unset_env("TRELLIS_SCRIPT")
-	os.unset_env("TRELLIS_HIDDEN")
+	os.unset_env("ODGX_SCRIPT")
+	os.unset_env("ODGX_HIDDEN")
 }
 
 // Whether a top-level window of this process titled `title` exists, hidden or
@@ -50,7 +50,7 @@ own_window :: proc(title: win32.wstring) -> win32.HWND {
 	return nil
 }
 
-KEYS_TITLE :: "trellis host keys test"
+KEYS_TITLE :: "odgx host keys test"
 
 Keys_App :: struct {
 	clicks:       int,

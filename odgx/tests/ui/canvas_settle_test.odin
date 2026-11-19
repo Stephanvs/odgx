@@ -4,10 +4,10 @@ import "base:runtime"
 import "core:fmt"
 import "core:strings"
 import "core:testing"
-import "trellis:draw"
-import "trellis:text"
-import "trellis:ui"
-import "trellis:uitest"
+import "odgx:draw"
+import "odgx:text"
+import "odgx:ui"
+import "odgx:uitest"
 
 Recording_App :: struct {
 	at:   runtime.Source_Code_Location, // where the build opens its canvas

@@ -2,7 +2,7 @@ package text_test
 
 import "core:mem"
 import "core:testing"
-import "trellis:text"
+import "odgx:text"
 
 // Passes every call to `backing`, except that allocations fail while `failing`
 // is set.

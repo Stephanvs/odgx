@@ -4,9 +4,9 @@ import "core:fmt"
 import "core:image/png"
 import "core:os"
 import "core:testing"
-import "trellis:draw"
-import "trellis:gpu"
-import "trellis:text"
+import "odgx:draw"
+import "odgx:gpu"
+import "odgx:text"
 
 CAPTURE_DIR :: "build/captures"
 

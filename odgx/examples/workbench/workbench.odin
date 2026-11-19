@@ -1,4 +1,4 @@
-// Run from trellis/:  odin run examples/workbench -collection:trellis=.
+// Run from odgx/:  odin run examples/workbench -collection:odgx=.
 // The headless test in ../workbench_test imports this package.
 //
 // An editor-style window in the manner of Zed: custom title bar, a symbol panel
@@ -11,8 +11,8 @@ package workbench
 import "core:fmt"
 import "core:mem/virtual"
 import "core:strings"
-import "trellis:host"
-import "trellis:ui"
+import "odgx:host"
+import "odgx:ui"
 
 // ---------------------------------------------------------------------------
 // Commands. Any enum can be an action: the keymap binds chords to its values

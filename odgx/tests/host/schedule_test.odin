@@ -3,7 +3,7 @@
 package host_test
 
 import "core:testing"
-import "trellis:host"
+import "odgx:host"
 
 MS :: 1_000_000
 

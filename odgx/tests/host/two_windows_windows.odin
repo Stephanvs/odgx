@@ -12,12 +12,12 @@ import win32 "core:sys/windows"
 import "core:testing"
 import "core:thread"
 import "core:time"
-import "trellis:host"
-import "trellis:ui"
+import "odgx:host"
+import "odgx:ui"
 
-FIRST_TITLE :: "trellis host first"
-SECOND_TITLE :: "trellis host second"
-THIRD_TITLE :: "trellis host third"
+FIRST_TITLE :: "odgx host first"
+SECOND_TITLE :: "odgx host second"
+THIRD_TITLE :: "odgx host third"
 
 // The first window opens the second in its first frame, and with `reopen` a
 // third once the second has closed. Each window counts its frames and makes

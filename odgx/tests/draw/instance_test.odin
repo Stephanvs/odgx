@@ -1,8 +1,8 @@
-// Run from trellis/:  odin test tests/draw -collection:trellis=. -out:build/test-draw.exe
+// Run from odgx/:  odin test tests/draw -collection:odgx=. -out:build/test-draw.exe
 package draw_test
 
 import "core:testing"
-import "trellis:draw"
+import "odgx:draw"
 
 @(test)
 instance_is_64_bytes_in_shader_field_order :: proc(t: ^testing.T) {

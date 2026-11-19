@@ -6,11 +6,11 @@ import "core:log"
 import "core:sync"
 import win32 "core:sys/windows"
 import "core:testing"
-import "trellis:host"
-import "trellis:ui"
+import "odgx:host"
+import "odgx:ui"
 
-SURVIVOR_TITLE :: "trellis host survivor"
-CLOSING_TITLE :: "trellis host closing"
+SURVIVOR_TITLE :: "odgx host survivor"
+CLOSING_TITLE :: "odgx host closing"
 
 // Asks the OS to close a hidden window, as its close button would.
 post_close :: proc(title: win32.wstring) -> bool {

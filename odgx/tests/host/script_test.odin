@@ -1,10 +1,10 @@
-// The line format of TRELLIS_SCRIPT and TRELLIS_RECORD: parsing, writing, and
+// The line format of ODGX_SCRIPT and ODGX_RECORD: parsing, writing, and
 // turning real input into commands.
 package host_test
 
 import "core:testing"
-import "trellis:host"
-import "trellis:ui"
+import "odgx:host"
+import "odgx:ui"
 
 @(test)
 a_script_parses_into_commands_in_order :: proc(t: ^testing.T) {

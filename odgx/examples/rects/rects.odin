@@ -1,4 +1,4 @@
-// Run from trellis/:  odin run examples/rects -collection:trellis=.
+// Run from odgx/:  odin run examples/rects -collection:odgx=.
 //
 // One window with one fixed scene (scene.odin), drawn by the GPU backend with no
 // UI and no text: rounded rectangles, borders, shadows, a clip, and a transform.
@@ -14,17 +14,17 @@
 // the OS created the process to the return of the first present, and exits
 // without showing the window.
 //
-// With TRELLIS_HIDDEN=1 the window is never shown, as a host's windows are not.
+// With ODGX_HIDDEN=1 the window is never shown, as a host's windows are not.
 package rects
 
 import "core:fmt"
 import "core:image/png"
 import "core:os"
 import "core:time"
-import "trellis:draw"
-import "trellis:gpu"
-import "trellis:platform"
-import "trellis:ui"
+import "odgx:draw"
+import "odgx:gpu"
+import "odgx:platform"
+import "odgx:ui"
 
 CAPTURE_FRAMES :: 3
 
@@ -133,13 +133,13 @@ run :: proc(options: Options) -> string {
 	// The device is created while the window opens: the driver takes far longer.
 	creation := gpu.device_create_start({adapter = options.adapter})
 	p: platform.Platform
-	hidden, _ := os.lookup_env("TRELLIS_HIDDEN", context.temp_allocator)
+	hidden, _ := os.lookup_env("ODGX_HIDDEN", context.temp_allocator)
 	platform_err := platform.init(&p, {app_name = "rects", hidden = hidden != "" && hidden != "0"})
 	defer if platform_err == .None {platform.destroy(&p)}
 	startup_lap(&trace, .Platform_Init)
 	window: platform.Window
 	window_err := platform_err
-	if platform_err == .None {window, window_err = platform.window_open(&p, {title = "Trellis rects", size = SCENE_SIZE, chrome = .System})}
+	if platform_err == .None {window, window_err = platform.window_open(&p, {title = "Odgx rects", size = SCENE_SIZE, chrome = .System})}
 	startup_lap(&trace, .Window_Open)
 	device, device_err := gpu.device_create_finish(creation)
 	defer if device_err == .None {gpu.device_destroy(device)}

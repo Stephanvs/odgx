@@ -40,8 +40,8 @@ import "core:mem"
 import "core:mem/virtual"
 import "core:slice"
 import "core:strings"
-import "trellis:draw"
-import "trellis:text"
+import "odgx:draw"
+import "odgx:text"
 
 // This package measures everything in logical pixels: every position, size,
 // and rectangle below is a Logical or a Rect. Neither can be handed to package
@@ -67,7 +67,7 @@ when ODIN_OS == .Darwin {
 	DEFAULT_OS :: OS.Linux
 }
 
-MAX_PASSES :: #config(TRELLIS_MAX_BUILD_PASSES, 2)
+MAX_PASSES :: #config(ODGX_MAX_BUILD_PASSES, 2)
 MAX_LAYERS :: 8 // base, nested overlays, tooltips last
 
 // Every limit has a default; zero means "use the default".
@@ -98,13 +98,13 @@ Limits_Hit :: distinct bit_set[Limit; u8]
 
 @(private, rodata)
 LIMIT_MESSAGES := [Limit]string {
-	.Boxes      = "TRELLIS: box limit; use uniform_list for long lists or raise Limits.max_boxes",
-	.Depth      = "TRELLIS: depth limit; raise Limits.max_depth",
-	.Slots      = "TRELLIS: state table full; raise Limits.max_slots",
-	.Instances  = "TRELLIS: instance limit; raise Limits.max_instances",
-	.Commands   = "TRELLIS: draw command limit; a frame holds draw.MAX_CMDS commands, and each retained draw takes one",
-	.Clips      = "TRELLIS: clip limit; a frame holds 65,535 clips, and each label that overflows its box needs one of its own",
-	.Transforms = "TRELLIS: transform limit; a frame and each canvas hold 65,535 transforms, and a transform that differs from the one before takes one",
+	.Boxes      = "ODGX: box limit; use uniform_list for long lists or raise Limits.max_boxes",
+	.Depth      = "ODGX: depth limit; raise Limits.max_depth",
+	.Slots      = "ODGX: state table full; raise Limits.max_slots",
+	.Instances  = "ODGX: instance limit; raise Limits.max_instances",
+	.Commands   = "ODGX: draw command limit; a frame holds draw.MAX_CMDS commands, and each retained draw takes one",
+	.Clips      = "ODGX: clip limit; a frame holds 65,535 clips, and each label that overflows its box needs one of its own",
+	.Transforms = "ODGX: transform limit; a frame and each canvas hold 65,535 transforms, and a transform that differs from the one before takes one",
 }
 
 // The policy written on Limits, in one place.
@@ -433,7 +433,7 @@ run_pass :: proc(cx: ^Context, build: Build_Proc, user: rawptr, build_allocator:
 	append(
 		&f.boxes,
 		Box {
-			id = id_derive(0, "trellis.window", {}),
+			id = id_derive(0, "odgx.window", {}),
 			role = .Window,
 			flags = {.Dispatch},
 			style = {w = px(cx.input.size.x), h = px(cx.input.size.y), dir = .Column},

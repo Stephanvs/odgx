@@ -18,8 +18,8 @@
 //                  hardware device, device-loss recovery
 //   schedule.odin  the loop's decisions as pure procedures: which windows are due,
 //                  how long to wait, whether to present
-//   script.odin    the line format of TRELLIS_SCRIPT and TRELLIS_RECORD
-//   observe.odin   TRELLIS_TRACE, TRELLIS_CAPTURE, TRELLIS_SCRIPT, and TRELLIS_RECORD at run time
+//   script.odin    the line format of ODGX_SCRIPT and ODGX_RECORD
+//   observe.odin   ODGX_TRACE, ODGX_CAPTURE, ODGX_SCRIPT, and ODGX_RECORD at run time
 package host
 
 import "base:intrinsics"
@@ -29,11 +29,11 @@ import "core:mem"
 import "core:mem/virtual"
 import "core:strings"
 import "core:time"
-import "trellis:draw"
-import "trellis:gpu"
-import "trellis:platform"
-import "trellis:text"
-import "trellis:ui"
+import "odgx:draw"
+import "odgx:gpu"
+import "odgx:platform"
+import "odgx:text"
+import "odgx:ui"
 
 MAX_WINDOWS :: platform.MAX_WINDOWS
 
@@ -79,8 +79,8 @@ Host :: struct {
 	failure:        Error, // why `run` stopped early; nil on a normal exit
 	recoveries:     int, // device-loss recoveries in a row without a successful present
 	capture_dir:    string,
-	trace:          bit_set[Trace], // what TRELLIS_TRACE asked for
-	observe:        Observe, // what TRELLIS_CAPTURE, TRELLIS_SCRIPT, and TRELLIS_RECORD asked for
+	trace:          bit_set[Trace], // what ODGX_TRACE asked for
+	observe:        Observe, // what ODGX_CAPTURE, ODGX_SCRIPT, and ODGX_RECORD asked for
 }
 
 Window :: distinct u32 // (generation << 8) | slot index; 0 = invalid
@@ -132,7 +132,7 @@ Desc :: struct {
 	// in a frame that nobody sees change. Ignored with adapter = .Software.
 	wait_for_hardware: bool,
 	limits:      ui.Limits,
-	capture_dir: string, // where F12 (or TRELLIS_CAPTURE) writes presented frames as PNG
+	capture_dir: string, // where F12 (or ODGX_CAPTURE) writes presented frames as PNG
 }
 
 Error :: union #shared_nil {
@@ -254,7 +254,7 @@ move_to_hardware :: proc(h: ^Host) {
 		err = .No_Adapter
 	}
 	if err != .None {
-		if h.trace != {} {fmt.eprintfln("trellis: no hardware device (%v): the windows stay on the software device", err)}
+		if h.trace != {} {fmt.eprintfln("odgx: no hardware device (%v): the windows stay on the software device", err)}
 		return
 	}
 	observe_hardware_ready(h, device)
@@ -709,7 +709,7 @@ apply_actions :: proc(h: ^Host, slot: ^Window_Slot, actions: []ui.Window_Action)
 			platform.window_act(&h.platform_layer, slot.os, action)
 		case ui.Open_Window:
 			if _, err := open_window_raw(h, a.desc, a.user, a.build); err != nil {
-				fmt.eprintfln("trellis: window %d: cannot open window %q: %v", slot_index(h, slot) + 1, a.desc.title, err)
+				fmt.eprintfln("odgx: window %d: cannot open window %q: %v", slot_index(h, slot) + 1, a.desc.title, err)
 			}
 		}
 	}

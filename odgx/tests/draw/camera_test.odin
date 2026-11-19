@@ -1,7 +1,7 @@
 package draw_test
 
 import "core:testing"
-import "trellis:draw"
+import "odgx:draw"
 
 expect_near :: proc(t: ^testing.T, got, want: [2]f32, loc := #caller_location) {
 	d := got - want

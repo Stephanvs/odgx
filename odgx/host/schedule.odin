@@ -1,6 +1,6 @@
 package host
 
-import "trellis:ui"
+import "odgx:ui"
 
 // The pacing rule. A frame paced by the display runs when the window's own
 // display has refreshed for the window's own request, and for no other reason.

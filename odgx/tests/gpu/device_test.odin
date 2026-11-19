@@ -3,7 +3,7 @@ package gpu_test
 import "base:intrinsics"
 import "base:runtime"
 import "core:testing"
-import "trellis:gpu"
+import "odgx:gpu"
 
 // What the notify callback of a creation saw.
 Ready_Probe :: struct {

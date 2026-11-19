@@ -3,9 +3,9 @@ package host
 import "core:fmt"
 import "core:strconv"
 import "core:strings"
-import "trellis:ui"
+import "odgx:ui"
 
-// The line format of TRELLIS_SCRIPT and TRELLIS_RECORD, one command per line:
+// The line format of ODGX_SCRIPT and ODGX_RECORD, one command per line:
 //
 //   wait <ms>                 let time pass
 //   move <x> <y>              the pointer moves to (x, y)
@@ -18,7 +18,7 @@ import "trellis:ui"
 //   key <chord>               down and up for each keystroke of a chord in keymap
 //                             syntax: "enter", "ctrl-s", "ctrl-k ctrl-o"
 //   capture <file>            the window's presented frame as a PNG, once its queued
-//                             events have run; relative to TRELLIS_CAPTURE when set
+//                             events have run; relative to ODGX_CAPTURE when set
 //   quit                      once the window's queued events have run, stop the
 //                             loop, so `run` returns; the windows close in `destroy`
 //
@@ -152,7 +152,7 @@ script_format :: proc(c: Script_Command, allocator := context.temp_allocator) ->
 
 // What a US keyboard calls each key in keymap syntax, and the characters it
 // types without and with Shift (0 = none). `type` and `key` read it to queue
-// presses, and TRELLIS_RECORD to name them.
+// presses, and ODGX_RECORD to name them.
 Us_Key :: struct {
 	name:    string,
 	plain:   rune,
@@ -257,7 +257,7 @@ MOD_NAMES := [ui.Mod]string {
 	.Super = "super",
 }
 
-// A real input event as a command of the format, for TRELLIS_RECORD. Not
+// A real input event as a command of the format, for ODGX_RECORD. Not
 // found for an event the format has no command for: a key release, a pointer
 // leave, a button other than the left, an input method, a pinch, a drop, and
 // window events.

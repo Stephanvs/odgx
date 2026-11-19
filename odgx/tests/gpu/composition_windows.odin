@@ -5,8 +5,8 @@ import win32 "core:sys/windows"
 import "core:testing"
 import "core:thread"
 import "core:time"
-import "trellis:draw"
-import "trellis:gpu"
+import "odgx:draw"
+import "odgx:gpu"
 
 foreign import user32 "system:User32.lib"
 
@@ -33,12 +33,12 @@ open_test_window :: proc(size: [2]i32, shown: bool) -> win32.HWND {
 		cbSize        = size_of(win32.WNDCLASSEXW),
 		lpfnWndProc   = win32.DefWindowProcW,
 		hInstance     = instance,
-		lpszClassName = win32.L("TrellisGpuTest"),
+		lpszClassName = win32.L("OdgxGpuTest"),
 	}
 	// A second test finds the class registered already.
 	win32.RegisterClassExW(&class)
 	exstyle := win32.WS_EX_NOACTIVATE | win32.WS_EX_TOOLWINDOW
-	hwnd := win32.CreateWindowExW(exstyle, win32.L("TrellisGpuTest"), win32.L("gpu_test"), win32.WS_POPUP, 64, 64, size.x, size.y, nil, nil, instance, nil)
+	hwnd := win32.CreateWindowExW(exstyle, win32.L("OdgxGpuTest"), win32.L("gpu_test"), win32.WS_POPUP, 64, 64, size.x, size.y, nil, nil, instance, nil)
 	if hwnd != nil && shown {
 		cloak := win32.BOOL(true)
 		win32.DwmSetWindowAttribute(hwnd, u32(win32.DWMWINDOWATTRIBUTE.DWMWA_CLOAK), &cloak, size_of(cloak))

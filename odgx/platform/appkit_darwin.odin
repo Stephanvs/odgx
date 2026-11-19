@@ -2,8 +2,8 @@
 package platform
 
 import "base:runtime"
-import "trellis:gpu"
-import "trellis:ui"
+import "odgx:gpu"
+import "odgx:ui"
 
 _init_impl :: proc(p: ^Platform) -> Error {
 	unimplemented()

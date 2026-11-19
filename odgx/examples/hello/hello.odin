@@ -1,9 +1,9 @@
-// Run from trellis/:  odin run examples/hello -collection:trellis=.
+// Run from odgx/:  odin run examples/hello -collection:odgx=.
 //
-// The smallest Trellis program: one window, a centered label, and a button
+// The smallest Odgx program: one window, a centered label, and a button
 // that counts clicks.
 //
-// The shape every Trellis program has:
+// The shape every Odgx program has:
 //   1. main sets up a host, opens windows, and hands each one a build procedure.
 //   2. The host owns the loop. It calls `build` only when this window needs a
 //      frame: input arrived, a background thread rang the window's waker, an
@@ -15,8 +15,8 @@
 package hello
 
 import "core:fmt"
-import "trellis:host"
-import "trellis:ui"
+import "odgx:host"
+import "odgx:ui"
 
 Hello :: struct {
 	clicks: int,
@@ -51,7 +51,7 @@ build :: proc(cx: ^ui.Context, state: ^Hello) {
 	// unbalanced begin/end cannot be written. Style is one struct literal; any
 	// field left out keeps its zero value, and zero always means "default".
 	if ui.v_flex(cx, {w = ui.grow(), h = ui.grow(), align = .Center, justify = .Center, gap = 12, bg = th.colors.background}) {
-		ui.label(cx, "Hello from Trellis", {text_size = th.metrics.text_lg})
+		ui.label(cx, "Hello from Odgx", {text_size = th.metrics.text_lg})
 
 		// The button's identity comes from this call site, so the changing label
 		// text does not change which widget it is.

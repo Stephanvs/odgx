@@ -1,7 +1,7 @@
 package text_test
 
 import "core:testing"
-import "trellis:text"
+import "odgx:text"
 
 // In Plex at 10 px, "hello world foo" puts "hello" at 0 to 22.16, the first
 // space to 24.52, "world" to 49.94, the second space to 52.3, and "foo" from

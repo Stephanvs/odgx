@@ -74,7 +74,7 @@ import "core:image"
 import "core:sync"
 import "core:thread"
 import "core:time"
-import "trellis:draw"
+import "odgx:draw"
 
 Adapter :: enum u8 {
 	Hardware,
@@ -195,9 +195,9 @@ Error :: enum u8 {
 }
 
 // Direct3D 11 has no call that removes a device, so a host's recovery is tested
-// with simulated losses. -define:TRELLIS_SIMULATE_DEVICE_LOSS=true adds
+// with simulated losses. -define:ODGX_SIMULATE_DEVICE_LOSS=true adds
 // simulate_device_loss; without it, the procedure and its checks do not exist.
-SIMULATE_DEVICE_LOSS :: #config(TRELLIS_SIMULATE_DEVICE_LOSS, false)
+SIMULATE_DEVICE_LOSS :: #config(ODGX_SIMULATE_DEVICE_LOSS, false)
 
 when SIMULATE_DEVICE_LOSS {
 	// The next `times` calls of device_create, device_create_finish,

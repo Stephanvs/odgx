@@ -11,10 +11,10 @@ import "core:sync"
 import win32 "core:sys/windows"
 import "core:testing"
 import "core:thread"
-import "trellis:gpu"
-import "trellis:host"
-import "trellis:platform"
-import "trellis:ui"
+import "odgx:gpu"
+import "odgx:host"
+import "odgx:platform"
+import "odgx:ui"
 
 // Whether the display refreshes for the host, as the platform knows it: whether
 // one of three refreshes asked for a hidden window there is answered within
@@ -62,7 +62,7 @@ state_name :: proc(refreshes: bool) -> string {
 // wakes 0.1 to 0.5 ms late, and the frame itself takes its time.
 UNPACED_SLACK_NS :: 5_000_000
 
-PACING_TITLE :: "trellis host pacing"
+PACING_TITLE :: "odgx host pacing"
 
 // The first two frames are the window's first frame and the one for the window
 // events the OS sends a new window; the animation frames follow.
@@ -206,8 +206,8 @@ an_animating_window_runs_one_frame_per_refresh_of_its_display :: proc(t: ^testin
 	}
 }
 
-PACED_TITLE :: "trellis host paced"
-RUNG_TITLE :: "trellis host rung"
+PACED_TITLE :: "odgx host paced"
+RUNG_TITLE :: "odgx host rung"
 
 // Frame start times kept; frames past this are counted only.
 PACED_CAPACITY :: 1024

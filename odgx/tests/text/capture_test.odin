@@ -6,7 +6,7 @@ import "core:image/png"
 import "core:math"
 import "core:os"
 import "core:testing"
-import "trellis:text"
+import "odgx:text"
 
 CAPTURE_DIR :: "build/captures"
 CAPTURE_FOREGROUND :: [3]u8{0xdc, 0xe0, 0xe5}
@@ -21,7 +21,7 @@ Capture_Line :: struct {
 
 CAPTURE_LINES :: [?]Capture_Line {
 	{"The quick brown fox jumps over the lazy dog. 0123456789", .Ui, 14},
-	{"Trellis shapes once in em units and draws at any size.", .Ui, 14},
+	{"Odgx shapes once in em units and draws at any size.", .Ui, 14},
 	{"office affine (fi ffl) WAVE Type Ave, \"quoted\" & [brackets]", .Ui, 14},
 	{"fn shape(s: ^Shaper) -> Run { return x != y && a >= b }", .Mono, 13},
 }

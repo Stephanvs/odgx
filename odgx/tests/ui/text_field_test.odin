@@ -3,8 +3,8 @@ package ui_test
 import "core:mem"
 import "core:strings"
 import "core:testing"
-import "trellis:ui"
-import "trellis:uitest"
+import "odgx:ui"
+import "odgx:uitest"
 
 Field_App :: struct {
 	field:              ui.Text_Field,

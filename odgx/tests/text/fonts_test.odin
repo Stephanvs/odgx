@@ -1,7 +1,7 @@
 package text_test
 
 import "core:testing"
-import "trellis:text"
+import "odgx:text"
 
 // The workbench example's icon font: Lucide, where U+E09A is the `command` icon.
 LUCIDE :: #load("../../examples/workbench/icons.ttf")

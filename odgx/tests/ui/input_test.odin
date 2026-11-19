@@ -1,8 +1,8 @@
 package ui_test
 
 import "core:testing"
-import "trellis:ui"
-import "trellis:uitest"
+import "odgx:ui"
+import "odgx:uitest"
 
 // A harness whose looks change at once (hover_fade_ms = 0), so a look can be
 // read from the frame that changed it.

@@ -2,8 +2,8 @@ package platform_test
 
 import win32 "core:sys/windows"
 import "core:testing"
-import "trellis:platform"
-import "trellis:ui"
+import "odgx:platform"
+import "odgx:ui"
 
 foreign import imm32 "system:Imm32.lib"
 

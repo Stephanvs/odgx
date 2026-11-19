@@ -5,9 +5,9 @@ import "core:log"
 import "core:slice"
 import win32 "core:sys/windows"
 import "core:testing"
-import "trellis:draw"
-import "trellis:gpu"
-import "trellis:platform"
+import "odgx:draw"
+import "odgx:gpu"
+import "odgx:platform"
 
 // Animation frames measured per display: 120 intervals.
 PACED_FRAMES :: 121

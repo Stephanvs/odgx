@@ -2,7 +2,7 @@ package draw_test
 
 import "core:mem"
 import "core:testing"
-import "trellis:draw"
+import "odgx:draw"
 
 DOT :: draw.Instance{kind = .Rect, rect = {1, 1, 2, 2}, color = {255, 255, 255, 255}}
 

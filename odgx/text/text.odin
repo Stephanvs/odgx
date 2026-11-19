@@ -38,7 +38,7 @@
 package text
 
 import "core:mem"
-import "trellis:draw"
+import "odgx:draw"
 import stbtt "vendor:stb/truetype"
 
 // Logical fonts. Each is a stack of faces: the primary face, then fallbacks in
@@ -296,7 +296,7 @@ System :: struct {
 // scratch) is address space reserved here for the limits in desc and committed
 // as it fills, so atlas pages are committed as they are added. One allocation
 // escapes the rule: stb_truetype calls the C library's malloc while it
-// rasterizes a glyph. Trellis cannot route that call, and a tracking allocator
+// rasterizes a glyph. Odgx cannot route that call, and a tracking allocator
 // cannot see it.
 //
 // On an error the system holds nothing and system_destroy is still safe to call.

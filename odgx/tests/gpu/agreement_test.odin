@@ -4,8 +4,8 @@
 package gpu_test
 
 import "core:testing"
-import "trellis:draw"
-import rects "trellis:examples/rects"
+import "odgx:draw"
+import rects "odgx:examples/rects"
 
 @(test)
 renderers_agree_on_the_rects_scene :: proc(t: ^testing.T) {

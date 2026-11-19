@@ -2,8 +2,8 @@ package gpu_test
 
 import "core:math/rand"
 import "core:testing"
-import "trellis:draw"
-import "trellis:text"
+import "odgx:draw"
+import "odgx:text"
 
 // Pushes `run` as distance-field glyphs: `size` world units per em, the pen at
 // `pen` (world units, y on the baseline), drawn through `xform`. Returns how

@@ -2,8 +2,8 @@ package platform_test
 
 import win32 "core:sys/windows"
 import "core:testing"
-import "trellis:platform"
-import "trellis:ui"
+import "odgx:platform"
+import "odgx:ui"
 
 // A click on a caption button of the custom frame, as Windows delivers it: the
 // press as a non-client message, the release as a client one. `x` and `y` are

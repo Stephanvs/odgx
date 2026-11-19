@@ -1,4 +1,4 @@
-# Working on Trellis
+# Working on Odgx
 
 These rules apply to every change in this folder, whether a person or an agent makes it. [docs/plan.md](docs/plan.md) holds the design decisions and the milestones.
 
@@ -40,11 +40,11 @@ host ──► platform ──► ui ──► text ──► draw
 Run every command from this folder. Each task prints one line per item and writes the full output to a file under `build/`. Search that file instead of printing it.
 
 ```
-odin run tools/task -collection:trellis=. -- check
-odin run tools/task -collection:trellis=. -- test draw
-odin run tools/task -collection:trellis=. -- test -debug draw
-odin run tools/task -collection:trellis=. -- examples
-odin run tools/task -collection:trellis=. -- compare a.png b.png
+odin run tools/task -collection:odgx=. -- check
+odin run tools/task -collection:odgx=. -- test draw
+odin run tools/task -collection:odgx=. -- test -debug draw
+odin run tools/task -collection:odgx=. -- examples
+odin run tools/task -collection:odgx=. -- compare a.png b.png
 ```
 
 - `check` type-checks every package directory for Windows, macOS, and Linux, and fails when a compiled shader no longer matches its source. Run it before every commit.
@@ -56,8 +56,8 @@ odin run tools/task -collection:trellis=. -- compare a.png b.png
 - The device-loss tests need a define. Without it they log that they skipped, and pass. Run them before you commit a change to recovery in `host` or `gpu`:
 
 ```
-odin test tests/host -collection:trellis=. -define:TRELLIS_SIMULATE_DEVICE_LOSS=true -out:build/test-host-loss.exe
-odin test tests/gpu -collection:trellis=. -define:TRELLIS_SIMULATE_DEVICE_LOSS=true -out:build/test-gpu-loss.exe
+odin test tests/host -collection:odgx=. -define:ODGX_SIMULATE_DEVICE_LOSS=true -out:build/test-host-loss.exe
+odin test tests/gpu -collection:odgx=. -define:ODGX_SIMULATE_DEVICE_LOSS=true -out:build/test-gpu-loss.exe
 ```
 
 ## Test behavior
@@ -69,15 +69,15 @@ odin test tests/gpu -collection:trellis=. -define:TRELLIS_SIMULATE_DEVICE_LOSS=t
 - A test that opens a window keeps it hidden and sends input only to that window, with `SendMessageW` or `PostMessageW`. No test injects input into the session, activates a window, or reads or writes the system clipboard. A person may be working on the same desktop.
 - The one exception is a test that needs the compositor to draw its window, such as the resize test in `tests/gpu`. It shows the window cloaked, off the taskbar, and without activating it, so nobody at the desk sees it.
 - A pacing test asserts the rule of the state its display is in. A monitor that sleeps sends no refresh, so such a test first asks whether its display refreshes.
-- To drive a whole program, set `TRELLIS_SCRIPT` to a script file. The host then injects the events itself. `host/script.odin` lists the commands. A scripted run on a desktop that a person may be using also sets `TRELLIS_HIDDEN=1`. These variables switch on what the host does for a run:
-  - `TRELLIS_SCRIPT=<file>`: events the host injects into the first open window. The window is shown without taking focus.
-  - `TRELLIS_HIDDEN=1`: windows are never shown, but run and draw as usual.
-  - `TRELLIS_TRACE=1`: one line per frame on stderr with why it ran, its build passes, its CPU time, whether it presented, and the limits it ran into, if any, and then the startup trace.
-  - `TRELLIS_TRACE=startup`: only where the time from process start to the first presented frame went, which device drew that frame, when the windows moved to the hardware device, and how each window presents.
-  - `TRELLIS_CAPTURE=<dir>`: every presented frame of each window, as `<dir>/<window>-<frame>.png`. Writing them slows every presented frame, so a run that measures time sets no `TRELLIS_CAPTURE`.
-  - `TRELLIS_RECORD=<file>`: the real input the host receives, in the script format.
+- To drive a whole program, set `ODGX_SCRIPT` to a script file. The host then injects the events itself. `host/script.odin` lists the commands. A scripted run on a desktop that a person may be using also sets `ODGX_HIDDEN=1`. These variables switch on what the host does for a run:
+  - `ODGX_SCRIPT=<file>`: events the host injects into the first open window. The window is shown without taking focus.
+  - `ODGX_HIDDEN=1`: windows are never shown, but run and draw as usual.
+  - `ODGX_TRACE=1`: one line per frame on stderr with why it ran, its build passes, its CPU time, whether it presented, and the limits it ran into, if any, and then the startup trace.
+  - `ODGX_TRACE=startup`: only where the time from process start to the first presented frame went, which device drew that frame, when the windows moved to the hardware device, and how each window presents.
+  - `ODGX_CAPTURE=<dir>`: every presented frame of each window, as `<dir>/<window>-<frame>.png`. Writing them slows every presented frame, so a run that measures time sets no `ODGX_CAPTURE`.
+  - `ODGX_RECORD=<file>`: the real input the host receives, in the script format.
 
 ## Commit
 
-- Make small commits. Write the message as `type(scope): summary`, for example `feat(trellis/draw): pack an instance into 64 bytes`.
+- Make small commits. Write the message as `type(scope): summary`, for example `feat(odgx/draw): pack an instance into 64 bytes`.
 - Do not push, rebase, or amend a commit that someone else made.

@@ -2,8 +2,8 @@ package platform_test
 
 import win32 "core:sys/windows"
 import "core:testing"
-import "trellis:platform"
-import "trellis:ui"
+import "odgx:platform"
+import "odgx:ui"
 
 // A title bar 32 px tall across the 256 px window, buttons on the right,
 // topmost first the way ui publishes them.

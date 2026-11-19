@@ -1,8 +1,8 @@
 package specimen
 
 import "core:math"
-import "trellis:draw"
-import "trellis:text"
+import "odgx:draw"
+import "odgx:text"
 
 // The specimen's size in logical pixels. Every scale the example accepts turns
 // it into whole target pixels.
@@ -59,7 +59,7 @@ CODE_ROWS := [?]Row {
 @(rodata)
 PARAGRAPH_ROWS := [?]Row {
 	{
-		"Trellis shapes each string once, in em units, and draws it at any size. Lines break where UAX #14 allows, after spaces and hyphens and never inside a word, so a name like shape_cached_with_fallback overflows its line rather than splitting.",
+		"Odgx shapes each string once, in em units, and draws it at any size. Lines break where UAX #14 allows, after spaces and hyphens and never inside a word, so a name like shape_cached_with_fallback overflows its line rather than splitting.",
 		.Ui,
 		14,
 		400,

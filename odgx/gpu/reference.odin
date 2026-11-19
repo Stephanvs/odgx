@@ -4,7 +4,7 @@ import "core:image"
 import "core:math"
 import "core:math/linalg"
 import "core:mem"
-import "trellis:draw"
+import "odgx:draw"
 
 // The shader contract in plain Odin.
 //

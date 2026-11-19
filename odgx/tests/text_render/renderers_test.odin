@@ -2,10 +2,10 @@ package text_render_test
 
 import "core:log"
 import "core:testing"
-import "trellis:draw"
-import specimen "trellis:examples/text"
-import "trellis:gpu"
-import "trellis:text"
+import "odgx:draw"
+import specimen "odgx:examples/text"
+import "odgx:gpu"
+import "odgx:text"
 
 // Milestone M2: the captures of the text specimen match the reference
 // renderer. At each scale of the goldens, the specimen drawn by this OS's

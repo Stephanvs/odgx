@@ -1,4 +1,4 @@
-// Run from trellis/:  odin run examples/text -collection:trellis=.
+// Run from odgx/:  odin run examples/text -collection:odgx=.
 //
 // A type specimen drawn by the GPU backend with `text` and `draw` alone, with
 // no ui: the UI font at four sizes and in semibold, the code font with its
@@ -12,18 +12,18 @@
 // offscreen, with no window, writes the PNG, and exits; it uses the software
 // adapter unless --adapter says otherwise, and scale 1 unless --scale does.
 //
-// With TRELLIS_HIDDEN=1 the window is never shown, as a host's windows are not.
+// With ODGX_HIDDEN=1 the window is never shown, as a host's windows are not.
 package specimen
 
 import "core:fmt"
 import "core:image"
 import "core:image/png"
 import "core:os"
-import "trellis:draw"
-import "trellis:gpu"
-import "trellis:platform"
-import "trellis:text"
-import "trellis:ui"
+import "odgx:draw"
+import "odgx:gpu"
+import "odgx:platform"
+import "odgx:text"
+import "odgx:ui"
 
 @(rodata)
 ICON_FONT := #load("../workbench/icons.ttf")
@@ -170,10 +170,10 @@ run_window :: proc(options: Options) -> string {
 	defer draw.list_destroy(&list)
 
 	p: platform.Platform
-	hidden, _ := os.lookup_env("TRELLIS_HIDDEN", context.temp_allocator)
+	hidden, _ := os.lookup_env("ODGX_HIDDEN", context.temp_allocator)
 	if err := platform.init(&p, {app_name = "text", hidden = hidden != "" && hidden != "0"}); err != .None {return fmt.tprint("platform.init:", err)}
 	defer platform.destroy(&p)
-	window, window_err := platform.window_open(&p, {title = "Trellis text", size = SPECIMEN_SIZE, chrome = .System})
+	window, window_err := platform.window_open(&p, {title = "Odgx text", size = SPECIMEN_SIZE, chrome = .System})
 	if window_err != .None {return fmt.tprint("platform.window_open:", window_err)}
 	device, device_err := gpu.device_create({adapter = options.adapter.? or_else .Hardware})
 	if device_err != .None {return fmt.tprint("gpu.device_create:", device_err)}

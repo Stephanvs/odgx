@@ -1,8 +1,8 @@
 package ui
 
 import "core:math"
-import "trellis:draw"
-import "trellis:text"
+import "odgx:draw"
+import "odgx:text"
 
 // Layout: Clay-style sizing (Fit, Fixed, Grow, Percent, each with min and max)
 // on two axes, solved width first, so wrapped text knows its width before it

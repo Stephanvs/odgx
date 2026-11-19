@@ -1,9 +1,9 @@
 package ui_test
 
 import "core:testing"
-import "trellis:draw"
-import "trellis:text"
-import "trellis:ui"
+import "odgx:draw"
+import "odgx:text"
+import "odgx:ui"
 
 // A Context driven by hand, without uitest: the tests here need Context_Desc
 // fields that the harness does not expose.
@@ -22,7 +22,7 @@ direct_init :: proc(t: ^testing.T, d: ^Direct, limits: ui.Limits) {
 }
 
 // What a debug build panics with at max_boxes.
-BOX_LIMIT_MESSAGE :: "TRELLIS: box limit; use uniform_list for long lists or raise Limits.max_boxes"
+BOX_LIMIT_MESSAGE :: "ODGX: box limit; use uniform_list for long lists or raise Limits.max_boxes"
 
 direct_destroy :: proc(d: ^Direct) {
 	ui.context_destroy(&d.cx)
@@ -56,7 +56,7 @@ a_build_past_max_boxes_reports_it_and_still_draws_what_fit :: proc(t: ^testing.T
 }
 
 // What a debug build panics with when the draw list's clip table is full.
-CLIP_LIMIT_MESSAGE :: "TRELLIS: clip limit; a frame holds 65,535 clips, and each label that overflows its box needs one of its own"
+CLIP_LIMIT_MESSAGE :: "ODGX: clip limit; a frame holds 65,535 clips, and each label that overflows its box needs one of its own"
 
 // 33,000 filled labels, each 2 x 1 px, so its text overflows it. A label's
 // fill takes the column's clip and its ellipsis the label's own, so the
@@ -118,7 +118,7 @@ a_limit_hit_in_the_first_pass_is_reported_though_the_last_pass_fits :: proc(t: ^
 }
 
 // What a debug build panics with when a transform table is full.
-TRANSFORM_LIMIT_MESSAGE :: "TRELLIS: transform limit; a frame and each canvas hold 65,535 transforms, and a transform that differs from the one before takes one"
+TRANSFORM_LIMIT_MESSAGE :: "ODGX: transform limit; a frame and each canvas hold 65,535 transforms, and a transform that differs from the one before takes one"
 
 Canvases_App :: struct {
 	canvases, rects: int,
@@ -195,7 +195,7 @@ what_a_full_table_stopped_in_a_fading_overlay_takes_the_overlays_opacity :: proc
 
 // What a debug build panics with at max_instances, or when a canvas
 // recording runs out of frame arena.
-INSTANCE_LIMIT_MESSAGE :: "TRELLIS: instance limit; raise Limits.max_instances"
+INSTANCE_LIMIT_MESSAGE :: "ODGX: instance limit; raise Limits.max_instances"
 
 Same_Rects_App :: struct {
 	rects: int,

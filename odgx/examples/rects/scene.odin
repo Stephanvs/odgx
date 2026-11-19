@@ -1,6 +1,6 @@
 package rects
 
-import "trellis:draw"
+import "odgx:draw"
 
 // The scene's size in logical pixels.
 SCENE_SIZE :: draw.Logical{480, 320}

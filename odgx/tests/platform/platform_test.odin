@@ -1,4 +1,4 @@
-// Run from trellis/:  odin run tools/task -collection:trellis=. -- test platform
+// Run from odgx/:  odin run tools/task -collection:odgx=. -- test platform
 //
 // Tests of the platform package as a host drives it. Each test opens one small
 // window that is never shown or activated, and sends input only to that window,

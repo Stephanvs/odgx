@@ -2,11 +2,11 @@ package ui_test
 
 import "core:image"
 import "core:testing"
-import "trellis:draw"
-import "trellis:gpu"
-import "trellis:text"
-import "trellis:ui"
-import "trellis:uitest"
+import "odgx:draw"
+import "odgx:gpu"
+import "odgx:text"
+import "odgx:ui"
+import "odgx:uitest"
 
 // Every canvas below sits 10 px into the window, inside a padded box, so
 // a canvas origin that paint forgot to add shows in the numbers.

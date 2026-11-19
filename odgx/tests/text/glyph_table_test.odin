@@ -6,8 +6,8 @@ import "core:mem"
 import "core:reflect"
 import "core:slice"
 import "core:testing"
-import "trellis:draw"
-import "trellis:text"
+import "odgx:draw"
+import "odgx:text"
 
 // The n-th of a series of distinct keys: Plex glyphs from 1 to 4 px in all four
 // phases. Their bitmaps are tiny, so tens of thousands share one atlas page.

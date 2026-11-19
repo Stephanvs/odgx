@@ -4,8 +4,8 @@ package platform
 import "core:strings"
 import win32 "core:sys/windows"
 import "core:unicode/utf8"
-import "trellis:draw"
-import "trellis:ui"
+import "odgx:draw"
+import "odgx:ui"
 
 // UTF-16 units one key press may type: a dead key and the letter after it, or
 // a surrogate pair, fit with room to spare.

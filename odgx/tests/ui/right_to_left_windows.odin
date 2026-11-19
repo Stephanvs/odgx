@@ -7,11 +7,11 @@ import "core:os"
 import "core:slice"
 import "core:strings"
 import "core:testing"
-import "trellis:draw"
-import "trellis:gpu"
-import "trellis:text"
-import "trellis:ui"
-import "trellis:uitest"
+import "odgx:draw"
+import "odgx:gpu"
+import "odgx:text"
+import "odgx:ui"
+import "odgx:uitest"
 
 // A harness whose fonts fall back to the system's, for the Hebrew that the
 // embedded fonts do not cover: Segoe UI supplies the letters and Plex the

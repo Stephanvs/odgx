@@ -1,9 +1,9 @@
 package ui_test
 
 import "core:testing"
-import "trellis:draw"
-import "trellis:ui"
-import "trellis:uitest"
+import "odgx:draw"
+import "odgx:ui"
+import "odgx:uitest"
 
 Title_App :: struct {
 	runs: int,

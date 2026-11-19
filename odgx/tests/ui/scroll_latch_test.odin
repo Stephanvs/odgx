@@ -1,8 +1,8 @@
 package ui_test
 
 import "core:testing"
-import "trellis:ui"
-import "trellis:uitest"
+import "odgx:ui"
+import "odgx:uitest"
 
 Overlay_List_App :: struct {
 	overlay: ui.Popup,

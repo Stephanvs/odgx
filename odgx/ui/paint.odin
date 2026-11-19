@@ -1,8 +1,8 @@
 package ui
 
 import "core:math"
-import "trellis:draw"
-import "trellis:text"
+import "odgx:draw"
+import "odgx:text"
 
 // Animation and paint run once per frame, after the final build pass.
 

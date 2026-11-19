@@ -3,7 +3,7 @@ package draw_test
 import "base:runtime"
 import "core:mem"
 import "core:testing"
-import "trellis:draw"
+import "odgx:draw"
 
 NODE_A :: draw.Instance{kind = .Rect, rect = {0, 0, 10, 10}, color = {1, 2, 3, 255}}
 NODE_B :: draw.Instance{kind = .Rect, rect = {20, 0, 30, 10}, color = {4, 5, 6, 255}}

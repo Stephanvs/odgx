@@ -3,8 +3,8 @@ package gpu_test
 import "core:image"
 import "core:log"
 import "core:testing"
-import "trellis:draw"
-import "trellis:gpu"
+import "odgx:draw"
+import "odgx:gpu"
 
 // The two implementations of the shader contract that every probe runs
 // through: this OS's backend on the software adapter, and the CPU reference.

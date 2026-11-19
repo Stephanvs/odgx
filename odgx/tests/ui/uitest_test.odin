@@ -2,8 +2,8 @@ package ui_test
 
 import "core:mem"
 import "core:testing"
-import "trellis:ui"
-import "trellis:uitest"
+import "odgx:ui"
+import "odgx:uitest"
 
 @(test)
 dump_draw_lists_the_clips_and_one_instance_per_line :: proc(t: ^testing.T) {

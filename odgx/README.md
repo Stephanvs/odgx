@@ -1,8 +1,6 @@
-# Trellis
+# Odgx
 
 A GPU-rendered UI framework written in Odin. It is built for Canopy and does not depend on it, so it can move to its own repository later. Windows comes first, then macOS and Linux.
-
-"Trellis" is a working name: the frame a canopy grows on.
 
 ## Status
 
@@ -66,7 +64,7 @@ Run these from this folder. They need Odin dev-2026-11 or later. On Windows they
 To build every example into `build/` with `-debug`, then run one:
 
 ```
-odin run tools/task -collection:trellis=. -- examples
+odin run tools/task -collection:odgx=. -- examples
 build/hello.exe
 ```
 
@@ -75,9 +73,9 @@ The task prints one line per example and writes the compiler output to a file un
 To build and run one example in a single step, pass `-out:` with a path under `build/`, because `odin run` otherwise writes the executable to this folder:
 
 ```
-odin run examples/hello -collection:trellis=. -out:build/hello.exe
+odin run examples/hello -collection:odgx=. -out:build/hello.exe
 ```
 
-`-collection:trellis=.` names this folder `trellis`, which is what lets a file write `import "trellis:ui"`.
+`-collection:odgx=.` names this folder `odgx`, which is what lets a file write `import "odgx:ui"`.
 
 [CONTRIBUTING.md](CONTRIBUTING.md) lists the commands that type-check, test, and compare captures, and the environment variables that trace, capture, and script a running program.

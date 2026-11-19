@@ -4,7 +4,7 @@ import "base:runtime"
 import "core:fmt"
 import "core:strings"
 import "core:unicode/utf8"
-import "trellis:text"
+import "odgx:text"
 
 // ---------------------------------------------------------------------------
 // Style. One flat struct; a call site writes it as a literal with only the
@@ -491,7 +491,7 @@ register :: proc(cx: ^Context, b: ^Box) {
 @(private = "file")
 duplicate_message :: proc(cx: ^Context, b: ^Box, first: ^Slot) -> string {
 	sb := strings.builder_make(context.temp_allocator)
-	fmt.sbprintf(&sb, "TRELLIS: duplicate id %x in one frame\n  first built at %v\n  again built at %v\n  inside", b.id, first.loc, b.loc)
+	fmt.sbprintf(&sb, "ODGX: duplicate id %x in one frame\n  first built at %v\n  again built at %v\n  inside", b.id, first.loc, b.loc)
 	for p := b.parent; p != 0; p = cx.curr.boxes[p].parent {
 		fmt.sbprintf(&sb, "\n    %v", cx.curr.boxes[p].loc)
 	}

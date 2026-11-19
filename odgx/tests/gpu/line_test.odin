@@ -1,7 +1,7 @@
 package gpu_test
 
 import "core:testing"
-import "trellis:draw"
+import "odgx:draw"
 
 // A 64 x 64 list cleared to blue holding `lines`.
 @(private = "file")

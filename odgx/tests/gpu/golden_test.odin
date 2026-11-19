@@ -3,13 +3,13 @@ package gpu_test
 import "core:image/png"
 import "core:os"
 import "core:testing"
-import "trellis:draw"
-import rects "trellis:examples/rects"
-import "trellis:gpu"
+import "odgx:draw"
+import rects "odgx:examples/rects"
+import "odgx:gpu"
 
-// Set by `odin run tools/task -collection:trellis=. -- goldens`: each golden test
+// Set by `odin run tools/task -collection:odgx=. -- goldens`: each golden test
 // writes its capture over the golden instead of comparing with it.
-WRITE_GOLDENS :: #config(TRELLIS_WRITE_GOLDENS, false)
+WRITE_GOLDENS :: #config(ODGX_WRITE_GOLDENS, false)
 
 BACKEND :: "d3d11" when ODIN_OS == .Windows else "metal" when ODIN_OS == .Darwin else "gl"
 GOLDEN_DIR :: #directory + "golden/" + BACKEND

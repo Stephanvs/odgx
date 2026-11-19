@@ -1,19 +1,19 @@
 // A manual check of platform.clipboard_read and clipboard_write. Automated
 // tests never touch the clipboard, because it holds the owner's data.
 //
-// Run from trellis/:
-//   odin run tests/platform/clipboard -collection:trellis=. -out:build/clipboard.exe
+// Run from odgx/:
+//   odin run tests/platform/clipboard -collection:odgx=. -out:build/clipboard.exe
 //       prints the text on the clipboard; changes nothing
-//   odin run tests/platform/clipboard -collection:trellis=. -out:build/clipboard.exe -- write
+//   odin run tests/platform/clipboard -collection:odgx=. -out:build/clipboard.exe -- write
 //       replaces the clipboard with two lines, reads them back, and says whether
 //       they came back unchanged
 package clipboard
 
 import "core:fmt"
 import "core:os"
-import "trellis:platform"
+import "odgx:platform"
 
-SAMPLE :: "Trellis clipboard check\nsecond line: é 😀"
+SAMPLE :: "Odgx clipboard check\nsecond line: é 😀"
 
 main :: proc() {
 	p: platform.Platform

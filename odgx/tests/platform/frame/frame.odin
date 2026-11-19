@@ -4,8 +4,8 @@
 // (pointer moves excepted). The input method's candidate window should open at
 // the short line under the title bar.
 //
-// Run from trellis/:
-//   odin run tests/platform/frame -collection:trellis=. -out:build/frame.exe
+// Run from odgx/:
+//   odin run tests/platform/frame -collection:odgx=. -out:build/frame.exe
 //   build/frame.exe --hidden   draws one frame into the hidden window, writes it
 //                              to build/captures/frame-hidden.png, and exits
 package frame
@@ -13,10 +13,10 @@ package frame
 import "core:fmt"
 import "core:image/png"
 import "core:os"
-import "trellis:draw"
-import "trellis:gpu"
-import "trellis:platform"
-import "trellis:ui"
+import "odgx:draw"
+import "odgx:gpu"
+import "odgx:platform"
+import "odgx:ui"
 
 TITLE_BAR :: 32
 BUTTON :: 46
@@ -47,7 +47,7 @@ run :: proc(hidden: bool) -> string {
 		return fmt.tprint("platform.init:", err)
 	}
 	defer platform.destroy(&app.p)
-	w, open_err := platform.window_open(&app.p, {title = "Trellis frame check", size = {640, 400}, chrome = .Custom})
+	w, open_err := platform.window_open(&app.p, {title = "Odgx frame check", size = {640, 400}, chrome = .Custom})
 	if open_err != .None {return fmt.tprint("platform.window_open:", open_err)}
 	app.w = w
 	device, device_err := gpu.device_create({})

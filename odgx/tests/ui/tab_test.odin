@@ -2,8 +2,8 @@ package ui_test
 
 import "core:strings"
 import "core:testing"
-import "trellis:ui"
-import "trellis:uitest"
+import "odgx:ui"
+import "odgx:uitest"
 
 Tab_Doc :: struct {
 	id:    int,

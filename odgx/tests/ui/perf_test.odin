@@ -4,7 +4,7 @@ import "core:fmt"
 import "core:log"
 import "core:testing"
 import "core:time"
-import "trellis:ui"
+import "odgx:ui"
 
 // 100 rows, each a row box, a label, and 98 filled boxes: 10,000 boxes under
 // the root and its column.

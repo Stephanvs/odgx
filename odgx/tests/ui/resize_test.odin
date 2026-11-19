@@ -2,8 +2,8 @@ package ui_test
 
 import "core:fmt"
 import "core:testing"
-import "trellis:ui"
-import "trellis:uitest"
+import "odgx:ui"
+import "odgx:uitest"
 
 // A list that fills the window: 24 px rows.
 filling_list_build :: proc(cx: ^ui.Context, s: ^List_App) {

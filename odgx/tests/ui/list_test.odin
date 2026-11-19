@@ -2,8 +2,8 @@ package ui_test
 
 import "core:fmt"
 import "core:testing"
-import "trellis:ui"
-import "trellis:uitest"
+import "odgx:ui"
+import "odgx:uitest"
 
 List_App :: struct {
 	list:   ui.List_State,

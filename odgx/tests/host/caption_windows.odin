@@ -8,10 +8,10 @@ import win32 "core:sys/windows"
 import "core:testing"
 import "core:thread"
 import "core:time"
-import "trellis:host"
-import "trellis:ui"
+import "odgx:host"
+import "odgx:ui"
 
-CAPTION_TITLE :: "trellis host caption"
+CAPTION_TITLE :: "odgx host caption"
 CAPTION_SIZE :: ui.Logical{640, 400}
 
 Caption_App :: struct {

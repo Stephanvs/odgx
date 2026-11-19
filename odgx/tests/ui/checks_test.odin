@@ -1,7 +1,7 @@
 package ui_test
 
 import "core:testing"
-import "trellis:ui"
+import "odgx:ui"
 
 // Each call describes the window differently, which a build must never do
 // without input to react to.

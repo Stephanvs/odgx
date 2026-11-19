@@ -1,8 +1,8 @@
 package gpu_test
 
 import "core:testing"
-import "trellis:draw"
-import "trellis:gpu"
+import "odgx:draw"
+import "odgx:gpu"
 
 GREEN :: draw.Color{0, 255, 0, 255}
 

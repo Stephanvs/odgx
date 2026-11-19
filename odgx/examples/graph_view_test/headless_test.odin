@@ -1,4 +1,4 @@
-// Run from trellis/:  odin test examples/graph_view_test -collection:trellis=. -out:build/test-graph_view_test.exe
+// Run from odgx/:  odin test examples/graph_view_test -collection:odgx=. -out:build/test-graph_view_test.exe
 //
 // Drives the build procedure of graph_view.odin with synthetic input and its
 // real loader thread: no window, no GPU, no OS. The graph streams in over the
@@ -11,9 +11,9 @@ import "core:sync/chan"
 import "core:testing"
 import "core:thread"
 import "core:time"
-import "trellis:draw"
-import "trellis:ui"
-import "trellis:uitest"
+import "odgx:draw"
+import "odgx:ui"
+import "odgx:uitest"
 import graph "../graph_view"
 
 SIZE :: ui.Logical{800, 500}

@@ -7,7 +7,7 @@ import win32 "core:sys/windows"
 import "core:time"
 import d3d11 "vendor:directx/d3d11"
 import dxgi "vendor:directx/dxgi"
-import "trellis:draw"
+import "odgx:draw"
 
 @(rodata)
 VERTEX_SHADER := #load("shaders/ui_vs.dxbc")

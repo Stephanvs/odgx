@@ -2,7 +2,7 @@ package ui_test
 
 import "core:strings"
 import "core:testing"
-import "trellis:ui"
+import "odgx:ui"
 
 // A field from text in which '|' marks the caret and '^' the anchor. Without
 // a '^' the anchor is the caret.

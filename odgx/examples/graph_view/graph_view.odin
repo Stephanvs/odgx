@@ -1,4 +1,4 @@
-// Run from trellis/:  odin run examples/graph_view -collection:trellis=. -o:speed
+// Run from odgx/:  odin run examples/graph_view -collection:odgx=. -o:speed
 //
 // The main canvas: pan and zoom over 50,000 nodes and 150,000 edges with text
 // labels, hit-testing of the node under the cursor, and graph data streaming in
@@ -17,10 +17,10 @@ import "core:math"
 import "core:mem"
 import "core:sync/chan"
 import "core:thread"
-import "trellis:draw"
-import "trellis:host"
-import "trellis:text"
-import "trellis:ui"
+import "odgx:draw"
+import "odgx:host"
+import "odgx:text"
+import "odgx:ui"
 
 NODE_COUNT :: 50_000
 EDGES_PER_NODE :: 3 // 150,000 edges

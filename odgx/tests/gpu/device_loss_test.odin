@@ -1,12 +1,12 @@
 // gpu.simulate_device_loss exists only in a build with the define:
-//   odin test tests/gpu -collection:trellis=. -define:TRELLIS_SIMULATE_DEVICE_LOSS=true -out:build/test-gpu-loss.exe
+//   odin test tests/gpu -collection:odgx=. -define:ODGX_SIMULATE_DEVICE_LOSS=true -out:build/test-gpu-loss.exe
 // Elsewhere this test logs that and returns.
 package gpu_test
 
 import "core:log"
 import "core:testing"
-import "trellis:draw"
-import "trellis:gpu"
+import "odgx:draw"
+import "odgx:gpu"
 
 // Forces the next `times` calls to find the device lost, where the build has
 // gpu.simulate_device_loss.
@@ -19,7 +19,7 @@ force_losses :: proc(times: int) {
 @(test)
 a_simulated_loss_fails_the_next_calls_and_no_more :: proc(t: ^testing.T) {
 	if !gpu.SIMULATE_DEVICE_LOSS {
-		log.info("skipped: needs -define:TRELLIS_SIMULATE_DEVICE_LOSS=true")
+		log.info("skipped: needs -define:ODGX_SIMULATE_DEVICE_LOSS=true")
 		return
 	}
 	d, device_err := gpu.device_create({adapter = .Software})

@@ -10,12 +10,12 @@ import "core:image"
 import "core:image/png"
 import "core:os"
 import "core:testing"
-import specimen "trellis:examples/text"
-import "trellis:text"
+import specimen "odgx:examples/text"
+import "odgx:text"
 
-// Set by -define:TRELLIS_WRITE_GOLDENS=true: each golden test writes its capture
+// Set by -define:ODGX_WRITE_GOLDENS=true: each golden test writes its capture
 // over the golden instead of comparing with it.
-WRITE_GOLDENS :: #config(TRELLIS_WRITE_GOLDENS, false)
+WRITE_GOLDENS :: #config(ODGX_WRITE_GOLDENS, false)
 
 BACKEND :: "d3d11" when ODIN_OS == .Windows else "metal" when ODIN_OS == .Darwin else "gl"
 GOLDEN_DIR :: #directory + "golden/" + BACKEND

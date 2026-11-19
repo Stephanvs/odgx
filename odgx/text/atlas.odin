@@ -2,7 +2,7 @@ package text
 
 import "core:mem"
 import "core:mem/virtual"
-import "trellis:draw"
+import "odgx:draw"
 
 // One atlas texture-array slice. The CPU copy is the source of truth: the GPU
 // texture is refreshed from `dirty` by draw.Texture_Upload and rebuilt from

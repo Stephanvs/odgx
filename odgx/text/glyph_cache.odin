@@ -3,7 +3,7 @@ package text
 import "core:hash/xxhash"
 import "core:math"
 import "core:mem"
-import "trellis:draw"
+import "odgx:draw"
 
 // Entries in each atlas's glyph table, a power of two. A window shows a few
 // thousand distinct keys (glyphs by sizes by four phases), so probes stay short.

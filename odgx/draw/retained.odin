@@ -25,7 +25,7 @@ import "core:mem"
 // product outgrows it, the next step is a float64 origin per layer with
 // layer-relative coordinates; the Instance format does not change.
 
-RETAINED_MAX_LAYERS :: #config(TRELLIS_RETAINED_MAX_LAYERS, 64)
+RETAINED_MAX_LAYERS :: #config(ODGX_RETAINED_MAX_LAYERS, 64)
 RETAINED_COORD_LIMIT :: f32(1 << 21) // largest |world coordinate| * transform scale
 
 // A handle: slot index in the low 16 bits, slot generation in the high 16.

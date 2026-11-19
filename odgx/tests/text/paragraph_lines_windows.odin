@@ -4,7 +4,7 @@ import "core:log"
 import "core:slice"
 import "core:strings"
 import "core:testing"
-import "trellis:text"
+import "odgx:text"
 
 // The Windows fallbacks, or false when this system lacks Segoe UI, which
 // supplies the Hebrew letters.

@@ -1,6 +1,6 @@
 package ui
 
-import "trellis:draw"
+import "odgx:draw"
 
 // The theme: Zed's token names (a subset of ThemeColors, plus status colors)
 // and Zed's metrics. Widgets read only tokens, never literals, so a theme value

@@ -1,8 +1,8 @@
 package gpu_test
 
 import "core:testing"
-import "trellis:draw"
-import "trellis:gpu"
+import "odgx:draw"
+import "odgx:gpu"
 
 // A 24 px top-left radius on the 32 px square (8, 8) to (40, 40) is clamped to
 // 16, half the shorter side, so the corner is the circle of radius 16 around

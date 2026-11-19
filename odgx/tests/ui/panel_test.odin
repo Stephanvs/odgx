@@ -6,9 +6,9 @@ import "core:image/png"
 import "core:os"
 import "core:strings"
 import "core:testing"
-import "trellis:gpu"
-import "trellis:ui"
-import "trellis:uitest"
+import "odgx:gpu"
+import "odgx:ui"
+import "odgx:uitest"
 
 ICON_FONT :: #load("../../examples/workbench/icons.ttf")
 ICON_TREE :: ui.Icon(0xE2F3) // Lucide tree-deciduous

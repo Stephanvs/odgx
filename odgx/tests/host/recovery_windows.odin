@@ -1,7 +1,7 @@
 // Recovery from a lost GPU device on a real host. Direct3D 11 cannot remove a
 // device on demand, so a frame of the test window forces the loss with
 // gpu.simulate_device_loss, which exists only in a build with the define:
-//   odin test tests/host -collection:trellis=. -define:TRELLIS_SIMULATE_DEVICE_LOSS=true -out:build/test-host-loss.exe
+//   odin test tests/host -collection:odgx=. -define:ODGX_SIMULATE_DEVICE_LOSS=true -out:build/test-host-loss.exe
 // In any other build each test here logs that and returns.
 package host_test
 
@@ -13,13 +13,13 @@ import "core:sync"
 import win32 "core:sys/windows"
 import "core:testing"
 import "core:time"
-import "trellis:draw"
-import "trellis:gpu"
-import "trellis:host"
-import "trellis:ui"
+import "odgx:draw"
+import "odgx:gpu"
+import "odgx:host"
+import "odgx:ui"
 
-LOSS_TITLE :: "trellis host loss"
-LOSS_CHILD_TITLE :: "trellis host loss child"
+LOSS_TITLE :: "odgx host loss"
+LOSS_CHILD_TITLE :: "odgx host loss child"
 
 // The first window's frame whose GPU calls find the device lost. Its first
 // frame and the one for the OS's window events come before it.
@@ -30,7 +30,7 @@ force_device_loss :: proc(times: int) {
 }
 
 loss_simulated :: proc() -> bool {
-	if !gpu.SIMULATE_DEVICE_LOSS {log.info("skipped: needs -define:TRELLIS_SIMULATE_DEVICE_LOSS=true")}
+	if !gpu.SIMULATE_DEVICE_LOSS {log.info("skipped: needs -define:ODGX_SIMULATE_DEVICE_LOSS=true")}
 	return gpu.SIMULATE_DEVICE_LOSS
 }
 
@@ -126,8 +126,8 @@ a_lost_frame_is_redrawn_by_the_next_frame_as_it_was_before :: proc(t: ^testing.T
 	captures := "build/host-test/loss-redraw"
 	frame_png :: proc(dir: string, frame: int) -> string {return fmt.tprintf("%s/1-%05d.png", dir, frame)}
 	for frame in 1 ..= LOSS_FRAME + 1 {_ = os.remove(frame_png(captures, frame))}
-	_ = os.set_env("TRELLIS_CAPTURE", captures)
-	defer os.unset_env("TRELLIS_CAPTURE")
+	_ = os.set_env("ODGX_CAPTURE", captures)
+	defer os.unset_env("ODGX_CAPTURE")
 
 	store: draw.Retained_Store
 	draw.retained_store_init(&store)

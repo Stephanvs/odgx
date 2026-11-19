@@ -3,8 +3,8 @@ package ui_test
 import "base:runtime"
 import "core:fmt"
 import "core:testing"
-import "trellis:ui"
-import "trellis:uitest"
+import "odgx:ui"
+import "odgx:uitest"
 
 // One 40 x 10 interactive row per item, stacked. A row's signal carries its
 // Id and the rect its State_Table slot remembers from the last layout.

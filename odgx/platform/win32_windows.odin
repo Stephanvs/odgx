@@ -6,9 +6,9 @@ import "core:fmt"
 import "core:math"
 import "core:strings"
 import win32 "core:sys/windows"
-import "trellis:draw"
-import "trellis:gpu"
-import "trellis:ui"
+import "odgx:draw"
+import "odgx:gpu"
+import "odgx:ui"
 
 foreign import user32 "system:User32.lib"
 
@@ -26,7 +26,7 @@ CLIPBOARD_TRIES :: 5
 DWM_CLOAKED_SHELL :: 0x2
 DWM_CLOAKED_INHERITED :: 0x4
 
-WINDOW_CLASS :: "TrellisWindow"
+WINDOW_CLASS :: "OdgxWindow"
 WINDOW_STYLE :: win32.WS_OVERLAPPEDWINDOW
 DEFAULT_WINDOW_SIZE :: ui.Logical{1280, 800}
 DEFAULT_MIN_SIZE :: ui.Logical{360, 240}
@@ -361,7 +361,7 @@ set_show_state :: proc(p: ^Platform, state: ^Window_State, request: Show_Request
 		// Windows refuses to clear WS_MINIMIZE through SetWindowLongPtrW: only
 		// ShowWindow ends the minimized state, and it would show the window.
 		if win32.IsIconic(hwnd) {
-			fmt.eprintfln("trellis: platform: a hidden window cannot leave the minimized state without being shown, so the %v is dropped", request)
+			fmt.eprintfln("odgx: platform: a hidden window cannot leave the minimized state without being shown, so the %v is dropped", request)
 			return
 		}
 		if request == .Maximize {

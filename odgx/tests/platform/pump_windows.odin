@@ -4,8 +4,8 @@ import win32 "core:sys/windows"
 import "core:testing"
 import "core:thread"
 import "core:time"
-import "trellis:platform"
-import "trellis:ui"
+import "odgx:platform"
+import "odgx:ui"
 
 // A pump that never returns would hang the test run. This thread ends such a
 // pump after RESCUE_AFTER with a message, which the test then sees as too late.

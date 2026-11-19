@@ -1,4 +1,4 @@
-// Run from trellis/:  odin test examples/workbench_test -collection:trellis=.
+// Run from odgx/:  odin test examples/workbench_test -collection:odgx=.
 //
 // Drives the workbench from workbench.odin with synthetic input: no window, no
 // GPU, no OS. The harness feeds events into the same `ui.frame` the host calls,
@@ -9,8 +9,8 @@ package workbench_test
 
 import "core:strings"
 import "core:testing"
-import "trellis:ui"
-import "trellis:uitest"
+import "odgx:ui"
+import "odgx:uitest"
 import wb "../workbench"
 
 Fixture :: struct {

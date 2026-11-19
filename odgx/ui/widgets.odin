@@ -5,7 +5,7 @@ import "base:runtime"
 import "core:strings"
 import "core:unicode"
 import "core:unicode/utf8"
-import "trellis:text"
+import "odgx:text"
 
 // Built-in widgets. Each is written against the same procedures an application
 // uses (open a box, interact, label, action), plus a Decoration where paint

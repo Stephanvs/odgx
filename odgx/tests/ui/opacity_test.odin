@@ -2,10 +2,10 @@ package ui_test
 
 import "core:image"
 import "core:testing"
-import "trellis:draw"
-import "trellis:gpu"
-import "trellis:ui"
-import "trellis:uitest"
+import "odgx:draw"
+import "odgx:gpu"
+import "odgx:ui"
+import "odgx:uitest"
 
 Faded_Canvas_App :: struct {
 	menu:  ui.Popup,

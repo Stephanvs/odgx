@@ -2,8 +2,8 @@ package platform_test
 
 import win32 "core:sys/windows"
 import "core:testing"
-import "trellis:platform"
-import "trellis:ui"
+import "odgx:platform"
+import "odgx:ui"
 
 @(test)
 close_request_sent_after_many_resizes_reaches_the_next_pump :: proc(t: ^testing.T) {

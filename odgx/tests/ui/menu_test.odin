@@ -2,8 +2,8 @@ package ui_test
 
 import "core:strings"
 import "core:testing"
-import "trellis:ui"
-import "trellis:uitest"
+import "odgx:ui"
+import "odgx:uitest"
 
 Menu_Keys_App :: struct {
 	menu:    ui.Popup,

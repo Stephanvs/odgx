@@ -1,6 +1,6 @@
-// Run from trellis/:  odin run tools/task -collection:trellis=. -- <command>
+// Run from odgx/:  odin run tools/task -collection:odgx=. -- <command>
 //
-// The task runner. It type-checks, tests, and builds the Trellis tree, and
+// The task runner. It type-checks, tests, and builds the Odgx tree, and
 // compares captures, with one command that works the same on every OS. It owns which packages a command
 // covers and how each compiler run is invoked. Every file it writes, logs and
 // executables alike, goes under build/.
@@ -99,7 +99,7 @@ COMMANDS := [?]Command {
 }
 
 // The test packages whose golden tests write their captures when built with
-// -define:TRELLIS_WRITE_GOLDENS=true.
+// -define:ODGX_WRITE_GOLDENS=true.
 @(rodata)
 GOLDEN_PACKAGES := [?]string{"tests/gpu", "tests/text_render"}
 
@@ -121,7 +121,7 @@ main :: proc() {
 		}
 	}
 	if outcome == .Usage {
-		fmt.eprintln("usage: odin run tools/task -collection:trellis=. -- <command>")
+		fmt.eprintln("usage: odin run tools/task -collection:odgx=. -- <command>")
 		fmt.eprintln()
 		for command in COMMANDS {
 			fmt.eprintfln("  %-9s %-28s %s", command.name, command.params, command.summary)
@@ -141,7 +141,7 @@ check :: proc(_: []string) -> Outcome {
 		command := make([dynamic]string)
 		append(&command, "odin", "check")
 		append(&command, ..dirs)
-		append(&command, "-workspace", "-no-entry-point", "-collection:trellis=.", "-vet", "-strict-style")
+		append(&command, "-workspace", "-no-entry-point", "-collection:odgx=.", "-vet", "-strict-style")
 		append(&command, fmt.aprintf("-target:%s", target))
 		steps[i] = {target, command[:], fmt.aprintf("%s/check-%s.txt", BUILD_DIR, target)}
 	}
@@ -304,14 +304,14 @@ shaders :: proc(_: []string) -> Outcome {
 	}
 }
 
-// Runs each of the GOLDEN_PACKAGES with TRELLIS_WRITE_GOLDENS set, which makes
+// Runs each of the GOLDEN_PACKAGES with ODGX_WRITE_GOLDENS set, which makes
 // each golden test write its capture instead of comparing with it.
 goldens :: proc(_: []string) -> Outcome {
 	steps: [len(GOLDEN_PACKAGES)]Step
 	for path, i in GOLDEN_PACKAGES {
 		name := os.base(path)
 		out := fmt.aprintf("-out:%s/goldens-%s%s", BUILD_DIR, name, EXE)
-		command := slice.clone([]string{"odin", "test", path, "-collection:trellis=.", "-vet", "-strict-style", "-define:TRELLIS_WRITE_GOLDENS=true", out})
+		command := slice.clone([]string{"odin", "test", path, "-collection:odgx=.", "-vet", "-strict-style", "-define:ODGX_WRITE_GOLDENS=true", out})
 		steps[i] = {name, command, fmt.aprintf("%s/goldens-%s.txt", BUILD_DIR, name)}
 	}
 	return run_steps(steps[:], .Print_Log)
@@ -352,7 +352,7 @@ test :: proc(args: []string) -> Outcome {
 		if len(names) > 0 && !slice.contains(names, name) {continue}
 		out := fmt.aprintf("-out:%s/test-%s%s%s", BUILD_DIR, name, suffix, EXE)
 		command := make([dynamic]string)
-		append(&command, "odin", "test", path, "-collection:trellis=.", "-vet", "-strict-style", out)
+		append(&command, "odin", "test", path, "-collection:odgx=.", "-vet", "-strict-style", out)
 		if debug {append(&command, "-debug")}
 		append(&steps, Step{name, command[:], fmt.aprintf("%s/test-%s%s.txt", BUILD_DIR, name, suffix)})
 	}
@@ -419,7 +419,7 @@ examples :: proc(_: []string) -> Outcome {
 		name := os.base(path)
 		if strings.has_suffix(name, "_test") {continue}
 		out := fmt.aprintf("-out:%s/%s%s", BUILD_DIR, name, EXE)
-		command := slice.clone([]string{"odin", "build", path, "-collection:trellis=.", "-debug", out})
+		command := slice.clone([]string{"odin", "build", path, "-collection:odgx=.", "-debug", out})
 		append(&steps, Step{name, command, fmt.aprintf("%s/examples-%s.txt", BUILD_DIR, name)})
 	}
 	return run_steps(steps[:], .Print_Log)

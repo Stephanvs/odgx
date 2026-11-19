@@ -1,15 +1,15 @@
 // The software-first start on a real host: the first frame comes from the
 // software device, and the windows move to the hardware device once it is
-// there. Windows open hidden (TRELLIS_HIDDEN) and close when the script quits.
+// there. Windows open hidden (ODGX_HIDDEN) and close when the script quits.
 package host_test
 
 import "core:log"
 import "core:slice"
 import "core:sync"
 import "core:testing"
-import "trellis:gpu"
-import "trellis:host"
-import "trellis:ui"
+import "odgx:gpu"
+import "odgx:host"
+import "odgx:ui"
 
 // Whether this machine has a hardware device: without one, a host stays on
 // the software device and nothing moves.
@@ -52,7 +52,7 @@ build_move_first :: proc(cx: ^ui.Context, app: ^Move_App) {
 		return
 	}
 	app.opened = true
-	ui.open_window(cx, {title = "trellis host move later", size = {200, 100}}, app, build_move_third)
+	ui.open_window(cx, {title = "odgx host move later", size = {200, 100}}, app, build_move_third)
 }
 
 build_move_second :: proc(cx: ^ui.Context, app: ^Move_App) {count_move_frame(cx, app, 1)}
@@ -96,7 +96,7 @@ the_first_frame_comes_from_the_software_device_and_an_idle_window_moves_in_one_f
 	app := Move_App {
 		h = &h,
 	}
-	_, open_err := host.open_window(&h, {title = "trellis host move idle", size = {240, 120}}, &app, build_move_first)
+	_, open_err := host.open_window(&h, {title = "odgx host move idle", size = {240, 120}}, &app, build_move_first)
 	if !testing.expectf(t, open_err == nil, "host.open_window: %v", open_err) {return}
 	testing.expect_value(t, app.windows[0].adapters[0], gpu.Adapter.Software)
 
@@ -130,9 +130,9 @@ windows_opened_before_the_move_move_with_it_and_a_later_one_starts_on_the_hardwa
 		h          = &h,
 		open_later = true,
 	}
-	_, first_err := host.open_window(&h, {title = "trellis host move first", size = {240, 120}}, &app, build_move_first)
+	_, first_err := host.open_window(&h, {title = "odgx host move first", size = {240, 120}}, &app, build_move_first)
 	if !testing.expectf(t, first_err == nil, "host.open_window: %v", first_err) {return}
-	_, second_err := host.open_window(&h, {title = "trellis host move second", size = {240, 120}}, &app, build_move_second)
+	_, second_err := host.open_window(&h, {title = "odgx host move second", size = {240, 120}}, &app, build_move_second)
 	if !testing.expectf(t, second_err == nil, "host.open_window: %v", second_err) {return}
 
 	run_err := host.run(&h)
@@ -174,7 +174,7 @@ a_program_can_stay_on_the_software_device_or_wait_for_the_hardware_one :: proc(t
 		app := Move_App {
 			h = &h,
 		}
-		_, open_err := host.open_window(&h, {title = "trellis host move choice", size = {240, 120}}, &app, build_move_first)
+		_, open_err := host.open_window(&h, {title = "odgx host move choice", size = {240, 120}}, &app, build_move_first)
 		if !testing.expectf(t, open_err == nil, "host.open_window: %v", open_err) {return}
 		testing.expect(t, h.upgrade == nil, "no other device is being created")
 		run_err := host.run(&h)

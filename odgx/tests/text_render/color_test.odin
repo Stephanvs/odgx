@@ -1,9 +1,9 @@
 package text_render_test
 
 import "core:testing"
-import "trellis:draw"
-import "trellis:gpu"
-import "trellis:text"
+import "odgx:draw"
+import "odgx:gpu"
+import "odgx:text"
 
 // A Color-mode "H" at 28 px, drawn untinted as an Image over black by the CPU
 // reference renderer. The atlas holds premultiplied texels, so where the glyph

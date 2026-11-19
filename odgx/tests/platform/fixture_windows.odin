@@ -4,9 +4,9 @@ import "core:fmt"
 import "core:sync"
 import win32 "core:sys/windows"
 import "core:testing"
-import "trellis:gpu"
-import "trellis:platform"
-import "trellis:ui"
+import "odgx:gpu"
+import "odgx:platform"
+import "odgx:ui"
 
 foreign import user32 "system:User32.lib"
 

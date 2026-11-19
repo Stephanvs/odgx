@@ -1,8 +1,8 @@
 package ui
 
 import "base:runtime"
-import "trellis:draw"
-import "trellis:text"
+import "odgx:draw"
+import "odgx:text"
 
 // Custom drawing.
 //

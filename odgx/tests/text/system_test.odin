@@ -1,8 +1,8 @@
 package text_test
 
 import "core:testing"
-import "trellis:draw"
-import "trellis:text"
+import "odgx:draw"
+import "odgx:text"
 
 // The atlas position of a slot's glyph, in texels.
 slot_texel :: proc(slot: text.Atlas_Slot, page_size: f32) -> [2]f32 {

@@ -3,7 +3,7 @@ package text_test
 import "core:c"
 import "core:slice"
 import "core:testing"
-import "trellis:text"
+import "odgx:text"
 import stbtt "vendor:stb/truetype"
 
 EPSILON :: 1e-4

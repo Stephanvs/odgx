@@ -2,8 +2,8 @@ package platform_test
 
 import win32 "core:sys/windows"
 import "core:testing"
-import "trellis:platform"
-import "trellis:ui"
+import "odgx:platform"
+import "odgx:ui"
 
 @(test)
 a_scale_change_reports_the_new_scale_and_takes_the_suggested_rectangle :: proc(t: ^testing.T) {
