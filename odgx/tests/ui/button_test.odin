@@ -1,6 +1,5 @@
 package ui_test
 
-import "core:os"
 import "core:strings"
 import "core:testing"
 import "odgx:ui"
@@ -10,17 +9,19 @@ import "odgx:widgets"
 Buttons_App :: struct {
 	clicks: [widgets.Button_Kind]int,
 	icon_clicks, disabled_clicks: int,
+	legacy: bool,
 }
 
 buttons_build :: proc(cx: ^ui.Context, s: ^Buttons_App) {
+	button := ui.button if s.legacy else widgets.button
 	if ui.v_flex(cx, {pad = ui.pad_all(8), gap = 6}) {
-		if widgets.button(cx, "Subtle").clicked {s.clicks[.Subtle] += 1}
-		if widgets.button(cx, "Filled", kind = .Filled).clicked {s.clicks[.Filled] += 1}
-		if widgets.button(cx, "Outlined", kind = .Outlined).clicked {s.clicks[.Outlined] += 1}
-		if widgets.button(cx, "Transparent", kind = .Transparent).clicked {s.clicks[.Transparent] += 1}
-		if widgets.button(cx, "Disabled", kind = .Filled, disabled = true).clicked {s.disabled_clicks += 1}
-		if widgets.button(cx, "", icon = ICON_TREE, name = "Tree").clicked {s.icon_clicks += 1}
-		widgets.button(cx, "Icon and label", icon = ICON_TREE, kind = .Filled)
+		if button(cx, "Subtle").clicked {s.clicks[.Subtle] += 1}
+		if button(cx, "Filled", kind = .Filled).clicked {s.clicks[.Filled] += 1}
+		if button(cx, "Outlined", kind = .Outlined).clicked {s.clicks[.Outlined] += 1}
+		if button(cx, "Transparent", kind = .Transparent).clicked {s.clicks[.Transparent] += 1}
+		if button(cx, "Disabled", kind = .Filled, disabled = true).clicked {s.disabled_clicks += 1}
+		if button(cx, "", icon = ICON_TREE, name = "Tree").clicked {s.icon_clicks += 1}
+		button(cx, "Icon and label", icon = ICON_TREE, kind = .Filled)
 	}
 }
 
@@ -29,10 +30,10 @@ Button_View :: enum {Scoped, Stock}
 Disabled_Row_App :: struct {
 	row_clicks, button_clicks: int,
 	disabled: bool,
+	held: bool,
 	view: Button_View,
 }
 
-// The row and the button each have an action.
 disabled_in_row_build :: proc(cx: ^ui.Context, s: ^Disabled_Row_App) {
 	if ui.h_flex(cx, {w = ui.px(240), h = ui.px(40), pad = ui.pad_all(8)}) {
 		if ui.interact(cx, {.Hover, .Click}).clicked {s.row_clicks += 1}
@@ -46,6 +47,7 @@ disabled_in_row_build :: proc(cx: ^ui.Context, s: ^Disabled_Row_App) {
 			button = widgets.button(cx, "Save", name = "Save changes", disabled = s.disabled)
 		}
 		if button.clicked {s.button_clicks += 1}
+		s.held = button.held
 	}
 }
 
@@ -83,6 +85,7 @@ check_disabled_button :: proc(t: ^testing.T, view: Button_View) {
 	uitest.send(&h, ui.Pointer_Event{kind = .Up, pos = center(save)})
 	uitest.run(&h, &s, disabled_in_row_build)
 	testing.expect_value(t, s.button_clicks, 1)
+	testing.expect(t, !s.held)
 	testing.expect_value(t, s.row_clicks, 1)
 	testing.expect_value(t, focused_button(&h), "Save changes")
 
@@ -92,6 +95,18 @@ check_disabled_button :: proc(t: ^testing.T, view: Button_View) {
 	uitest.key(&h, "enter")
 	uitest.run(&h, &s, disabled_in_row_build)
 	testing.expect_value(t, s.button_clicks, 1)
+
+	s.disabled = false
+	uitest.run(&h, &s, disabled_in_row_build)
+	uitest.send(&h, ui.Pointer_Event{kind = .Down, pos = center(save)})
+	s.disabled = true
+	uitest.run(&h, &s, disabled_in_row_build)
+	testing.expect(t, !s.held)
+	s.disabled = false
+	uitest.send(&h, ui.Pointer_Event{kind = .Up, pos = center(save)})
+	uitest.run(&h, &s, disabled_in_row_build)
+	testing.expect_value(t, s.button_clicks, 1)
+	testing.expect_value(t, s.row_clicks, 1)
 }
 
 Disabled_Item_App :: struct {
@@ -164,15 +179,11 @@ the_buttons_outline_matches_the_checked_in_one :: proc(t: ^testing.T) {
 	f: Instant
 	buttons_init(&f)
 	defer uitest.destroy(&f.h)
-	s: Buttons_App
-	uitest.run(&f.h, &s, buttons_build)
-	got := uitest.dump_tree(&f.h, context.temp_allocator)
 	want, _ := strings.replace_all(#load("outlines/buttons.txt", string), "\r\n", "\n", context.temp_allocator)
-	if got != want {
-		os.make_directory_all("build")
-		path := "build/buttons-outline.txt"
-		_ = os.write_entire_file(path, transmute([]u8)got)
-		testing.expectf(t, false, "the outline differs from tests/ui/outlines/buttons.txt; this frame's is in %s", path)
+	for legacy in ([2]bool{false, true}) {
+		s := Buttons_App{legacy = legacy}
+		uitest.run(&f.h, &s, buttons_build)
+		testing.expect_value(t, uitest.dump_tree(&f.h, context.temp_allocator), want)
 	}
 }
 

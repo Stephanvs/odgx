@@ -810,7 +810,12 @@ release :: proc(s: ^Routing_Snapshot, ix: ^Interaction, r: ^Routed, e: Pointer_E
 		r.clicked[b] = held
 		if b == .Left {r.click_count = ix.clicks.count if ix.clicks.id == held else 1}
 	}
-	ix.held[b], ix.held_senses[b], ix.dragging[b] = 0, {}, false
+	release_capture(ix, b)
+}
+
+@(private)
+release_capture :: proc(ix: ^Interaction, button: Mouse_Button) {
+	ix.held[button], ix.held_senses[button], ix.dragging[button] = 0, {}, false
 }
 
 // Picks the target of a scroll at `pos` and keeps the run going (see route).

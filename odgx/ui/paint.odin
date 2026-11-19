@@ -33,8 +33,7 @@ import "odgx:text"
 // any value is still moving. A blinking caret is a timer (Next_Frame.deadline_ns),
 // not an animation, and stops after theme.metrics.caret_blink_timeout_ms of no input.
 //
-// Targets describe the owner's interaction even when only a child styles
-// that state. Only a change in painted colors asks for another frame.
+// Targets describe the owner's interaction even when only a child styles that state.
 @(private)
 animate :: proc(cx: ^Context) -> bool {
 	ix := &cx.ix
@@ -48,6 +47,15 @@ animate :: proc(cx: ^Context) -> bool {
 	targets := make([][3]f32, len(f.boxes), f.allocator)
 	changing := make([]bool, len(f.boxes), f.allocator)
 	for &b, i in f.boxes {
+		// A container can call interact after building its children. Resolve
+		// their owners in parent-first order once all senses are known.
+		if parent := b.fade_from; parent != 0 {
+			if b.senses != {} {
+				b.fade_from = 0
+			} else if owner := f.boxes[parent].fade_from; owner != 0 {
+				b.fade_from = owner
+			}
+		}
 		slot := b.slot
 		if slot == nil {continue}
 		hovered := false

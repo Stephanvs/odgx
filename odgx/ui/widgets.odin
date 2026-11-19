@@ -67,6 +67,13 @@ button_root :: proc(
 	if disabled {
 		// Input was routed against the previous frame, when the button may
 		// still have been enabled.
+		for mouse_button in Mouse_Button {
+			if cx.ix.held[mouse_button] == signal.id {
+				release_capture(&cx.ix, mouse_button)
+			}
+		}
+		if cx.ix.clicks.id == signal.id {cx.ix.clicks = {}}
+		signal.held, signal.dragging, signal.drag_delta = false, false, {}
 		signal.pressed, signal.clicked, signal.double_clicked, signal.right_clicked = false, false, false, false
 	} else {
 		if declare_action(cx, action_of(Std.Activate)) {signal.clicked = true}

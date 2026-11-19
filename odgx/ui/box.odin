@@ -236,7 +236,7 @@ Box :: struct {
 	canvas:      Canvas_Index,
 	deco:        Decoration, // what a built-in widget adds to its box's paint (caret, chrome glyph)
 	slot:        ^Slot, // nil until the box registers; slots only move during eviction, after paint
-	fade_from:   Box_Index, // the box whose fades drive this box's looks (a button's label); 0 = its own slot
+	fade_from:   Box_Index, // parent inside button content, resolved to the interaction owner before paint
 	assumed:     Logical, // size this box was built against (the last layout); 0 = none
 	scroll:      Logical, // how far the children are shifted. Copied in at build time by the widget that scrolls, from the caller's state, because layout runs after that state was handed back
 	scroll_room: Scroll_Room, // the sides where content is still out of view. Written with `scroll`, by the same widget
@@ -436,11 +436,11 @@ add_box :: proc(cx: ^Context, style: Style, role: Role, id: Id, loc: runtime.Sou
 	}
 	if last := f.boxes[parent].last; last != 0 {f.boxes[last].next = index} else {f.boxes[parent].first = index}
 	f.boxes[parent].last = index
-	// Layout and leaves inside a button share its fades. A nested control
-	// starts its own interaction state, as does an overlay at its layer root.
 	#partial switch role {
 	case .Group, .Label, .Icon, .None, .Canvas:
-		f.boxes[index].fade_from = parent if f.boxes[parent].role == .Button else f.boxes[parent].fade_from
+		if f.boxes[parent].role == .Button || f.boxes[parent].fade_from != 0 {
+			f.boxes[index].fade_from = parent
+		}
 	}
 	return &f.boxes[index]
 }

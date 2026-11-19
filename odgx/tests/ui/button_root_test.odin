@@ -26,8 +26,6 @@ a_button_root_fits_its_children_edge_to_edge_with_square_corners :: proc(t: ^tes
 	if !testing.expect_value(t, err, gpu.Error.None) {return}
 	defer delete(img.pixels)
 
-	// The two swatches touch at x=8. The root shows below the shorter one,
-	// including its bottom-left corner at (4, 15).
 	clear := ui.Color{0x3b, 0x41, 0x4d, 0xff}
 	for y in 0 ..< img.height {
 		for x in 0 ..< img.width {
@@ -94,8 +92,12 @@ only_the_button_children_paint_their_hover_held_and_keyboard_focus_colors :: pro
 	for i := 0; r.next.asap && i < 8; i += 1 {r = uitest.run(h, &nothing, build)}
 	expect_paint(t, h, GREEN, WHITE)
 
-	// The pointer is inside the button but outside both glyph boxes.
 	at := ui.Logical{108, 28}
+	button, _ := uitest.find(h, {role = .Button})
+	icon, _ := uitest.find(h, {role = .Icon, within = .Button})
+	label, _ := uitest.find(h, {role = .Label, within = .Button})
+	testing.expect(t, draw.rect_contains(button.rect, at))
+	testing.expect(t, !draw.rect_contains(icon.rect, at) && !draw.rect_contains(label.rect, at))
 	uitest.pointer_move(h, at)
 	uitest.run(h, &nothing, build)
 	expect_paint(t, h, WHITE, RED)
@@ -112,4 +114,41 @@ only_the_button_children_paint_their_hover_held_and_keyboard_focus_colors :: pro
 	uitest.key(h, "tab")
 	uitest.run(h, &nothing, build)
 	expect_paint(t, h, RED, BLUE)
+}
+
+@(test)
+an_interactive_child_and_its_content_paint_the_childs_own_state :: proc(t: ^testing.T) {
+	build :: proc(cx: ^ui.Context, child: ^ui.Signal) {
+		root: ui.Signal
+		if ui.button_root(cx, "Tools", &root, style = {w = ui.px(36), h = ui.px(16)}) {
+			if ui.div(cx, {w = ui.px(16), h = ui.px(16), bg = RED, hover = {bg = BLUE}, active = {bg = GREEN}}) {
+				if ui.div(cx, {w = ui.px(4), h = ui.px(4), bg = GREEN, active = {bg = WHITE}}) {}
+				child^ = ui.interact(cx)
+			}
+		}
+	}
+	expect_paint :: proc(t: ^testing.T, h: ^uitest.Harness, child, content: ui.Color, loc := #caller_location) {
+		img, err := gpu.reference_render(uitest.last_draw(h), nil)
+		if !testing.expect_value(t, err, gpu.Error.None, loc = loc) {return}
+		defer delete(img.pixels)
+		testing.expect_value(t, canvas_pixel(img, 8, 8), child, loc = loc)
+		testing.expect_value(t, canvas_pixel(img, 2, 2), content, loc = loc)
+	}
+	f: Instant
+	buttons_init(&f)
+	defer uitest.destroy(&f.h)
+	child: ui.Signal
+	uitest.run(&f.h, &child, build)
+	uitest.pointer_move(&f.h, {30, 8})
+	uitest.run(&f.h, &child, build)
+	testing.expect(t, !child.hovered)
+	expect_paint(t, &f.h, RED, GREEN)
+	uitest.pointer_move(&f.h, {8, 8})
+	uitest.run(&f.h, &child, build)
+	testing.expect(t, child.hovered)
+	expect_paint(t, &f.h, BLUE, GREEN)
+	uitest.send(&f.h, ui.Pointer_Event{kind = .Down, pos = {8, 8}})
+	uitest.run(&f.h, &child, build)
+	testing.expect(t, child.held)
+	expect_paint(t, &f.h, GREEN, WHITE)
 }
