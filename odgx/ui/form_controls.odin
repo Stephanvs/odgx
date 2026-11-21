@@ -83,14 +83,17 @@ Slider_Value :: struct {
 	value: f32,
 }
 
-// Opens a horizontal slider. A primary press or drag maps the root's full width
-// onto bounds. Arrows move one step, Page Up/Down ten, and Home/End go to the
-// endpoints. The caller supplies a finite, in-range value and paints the result
-// inside the root. The control borrows value only for this call.
+// The direction in which the slider value increases, independent of child layout.
+Slider_Orientation :: enum {Horizontal, Vertical}
+
+// A press or drag maps the root's width (left to right) or height (bottom to
+// top) onto bounds. Arrows move one step, Page Up/Down ten, and Home/End go
+// to the endpoints. The caller supplies and paints a finite, in-range value.
 @(deferred_in_out = _slider_end)
 slider :: proc(
 	cx: ^Context, name: string, value: ^f32, bounds: Slider_Range, signal: ^Signal,
 	style := Style{}, disabled := false, take_focus := false, id: Id_Source = nil, loc := #caller_location,
+	orientation := Slider_Orientation.Horizontal,
 ) -> bool {
 	assert(bounds.max > bounds.min && bounds.step > 0 && !math.is_inf(bounds.min) && !math.is_inf(bounds.max) && !math.is_inf(bounds.step))
 	assert(value^ >= bounds.min && value^ <= bounds.max)
@@ -98,9 +101,14 @@ slider :: proc(
 	if b == nil {return false}
 	if !disabled {
 		key_context(cx, CTX_SLIDER)
-		width := signal.rect.max.x - signal.rect.min.x
-		if cx.pass == 0 && width > 0 && (signal.held || cx.routed.released[.Left] == signal.id) {
-			fraction := clamp(f64(signal.pointer.x - signal.rect.min.x) / f64(width), 0, 1)
+		span := signal.rect.max.x - signal.rect.min.x
+		distance := signal.pointer.x - signal.rect.min.x
+		if orientation == .Vertical {
+			span = signal.rect.max.y - signal.rect.min.y
+			distance = signal.rect.max.y - signal.pointer.y
+		}
+		if cx.pass == 0 && span > 0 && (signal.held || cx.routed.released[.Left] == signal.id) {
+			fraction := clamp(f64(distance) / f64(span), 0, 1)
 			extent := f64(bounds.max) - f64(bounds.min)
 			offset := fraction * extent
 			tick := math.round(offset / f64(bounds.step)) * f64(bounds.step)
@@ -135,6 +143,6 @@ slider_step :: proc(value: f32, bounds: Slider_Range, count: int) -> f32 {
 }
 
 @(private)
-_slider_end :: proc(cx: ^Context, _: string, _: ^f32, _: Slider_Range, _: ^Signal, _: Style, _: bool, _: bool, _: Id_Source, _: runtime.Source_Code_Location, opened: bool) {
+_slider_end :: proc(cx: ^Context, _: string, _: ^f32, _: Slider_Range, _: ^Signal, _: Style, _: bool, _: bool, _: Id_Source, _: runtime.Source_Code_Location, _: Slider_Orientation, opened: bool) {
 	if opened {close_box(cx)}
 }

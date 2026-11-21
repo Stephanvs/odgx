@@ -3,21 +3,23 @@ package ui
 import "base:runtime"
 import "core:strings"
 
-// Opens a clipped horizontal strip. Overflowing tabs keep their measured
-// widths. The wheel scrolls the strip and a new selection scrolls into view.
+// Opens a clipped row or column. Overflowing tabs keep their measured size.
+// The wheel scrolls the strip and a new selection scrolls into view.
 // Tab enters at the selected tab (or the first), and leaves in one step.
-// Left and Right wrap at either end. Home and End choose the first and last.
+// The arrows along the strip wrap at either end. Home and End choose the first and last.
 @(deferred_in_out = _tab_bar_end)
 tab_bar :: proc(cx: ^Context, style := Style{}, id: Id_Source = nil, loc := #caller_location) -> bool {
 	st := style
-	st.dir, st.clip = .Row, true
-	b := open_box(cx, st, .Tab_List, {.Scroll_X}, id, loc)
+	st.clip = true
+	flags := Box_Flags{.Scroll_Y} if st.dir == .Column else Box_Flags{.Scroll_X}
+	b := open_box(cx, st, .Tab_List, flags, id, loc)
 	if b == nil {return false}
-	key_context(cx, CTX_TAB_BAR)
+	key_context(cx, CTX_VERTICAL_TAB_BAR if st.dir == .Column else CTX_TAB_BAR)
 	s := interact(cx, {.Scroll})
 	if b.slot != nil {
-		delta := s.scroll.x if abs(s.scroll.x) > abs(s.scroll.y) else s.scroll.y
-		b.scroll.x = b.slot.scroll_x + delta
+		delta := s.scroll.y
+		if st.dir == .Row && abs(s.scroll.x) > abs(delta) {delta = s.scroll.x}
+		b.scroll[main_axis(&st)] = b.slot.tab_scroll + delta
 	}
 	for navigation in ([?]Std{.Select_Prev, .Select_Next, .Select_First, .Select_Last}) {
 		if action(cx, navigation) {cx.routed.tab_target = tab_neighbor(cx, b.id, navigation)}
@@ -77,36 +79,44 @@ _tab_bar_end :: proc(cx: ^Context, _: Style, _: Id_Source, _: runtime.Source_Cod
 	stop.senses += {.Focus}
 }
 
-// Layout has the final viewport and widths, including arbitrary tab content.
+// Layout has the final viewport and sizes, including arbitrary tab content.
 @(private)
-place_tab_scroll :: proc(f: ^Frame, bar: ^Box, size: [][2]f32, viewport, room: f32) {
+place_tab_scroll :: proc(f: ^Frame, bar: ^Box, size: [][2]f32, axis: int, viewport, room: f32) {
 	slot := bar.slot
 	if slot == nil {return}
 	selected: Id
-	left: f32
+	visible: Logical
+	visible[axis] = viewport
+	begin_edge, end_edge := 3, 1
+	if axis == 1 {begin_edge, end_edge = 0, 2}
+	start: f32
 	for c := bar.first; c != 0; c = f.boxes[c].next {
 		child := &f.boxes[c]
 		if child.float != nil {continue}
-		left += child.style.margin[3]
-		right := left + size[c].x
+		start += child.style.margin[begin_edge]
+		end := start + size[c][axis]
 		if child.role == .Tab && .Selected in child.flags {
 			selected = child.id
-			if selected != slot.selected_tab || bar.rect.max.x - bar.rect.min.x != slot.rect.max.x - slot.rect.min.x {
-				// For a tab wider than the viewport, reveal its leading edge.
-				bar.scroll.x = clamp(bar.scroll.x, min(right - viewport, left), left)
+			if selected != slot.selected_tab || visible != slot.tab_viewport {
+				// For a tab larger than the viewport, reveal its leading edge.
+				bar.scroll[axis] = clamp(bar.scroll[axis], min(end - viewport, start), start)
 			}
 			break
 		}
-		left = right + child.style.margin[1] + bar.style.gap
+		start = end + child.style.margin[end_edge] + bar.style.gap
 	}
-	slot.selected_tab = selected
-	bar.scroll.x = clamp(bar.scroll.x, 0, room)
-	slot.scroll_x = bar.scroll.x
-	if bar.scroll.x > 0 {bar.scroll_room += {.Left, .Top}}
-	if bar.scroll.x < room {bar.scroll_room += {.Right, .Bottom}}
+	slot.selected_tab, slot.tab_viewport = selected, visible
+	bar.scroll[axis] = clamp(bar.scroll[axis], 0, room)
+	slot.tab_scroll = bar.scroll[axis]
+	if slot.tab_scroll > 0 {bar.scroll_room += {.Top}}
+	if slot.tab_scroll < room {bar.scroll_room += {.Bottom}}
+	if axis == 0 {
+		if slot.tab_scroll > 0 {bar.scroll_room += {.Left}}
+		if slot.tab_scroll < room {bar.scroll_room += {.Right}}
+	}
 }
 
-// Opens a named tab. A click, Left/Right, or Home/End reports clicked on the
+// Opens a named tab. A click, a navigation arrow, or Home/End reports clicked on the
 // destination tab. The caller owns selection and supplies a stable document ID.
 @(deferred_in_out = _tab_end)
 tab :: proc(cx: ^Context, name: string, active: bool, signal: ^Signal, style := Style{}, id: Id_Source = nil, loc := #caller_location) -> bool {

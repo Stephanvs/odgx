@@ -176,7 +176,7 @@ distribute :: proc(f: ^Frame, size: [][2]f32, i: Box_Index, axis: int, window: L
 	}
 	if count > 1 {used += b.style.gap * f32(count - 1)}
 	free := inner - used
-	if free < 0 && b.role == .Tab_List {return} // overflow scrolls at the measured widths
+	if free < 0 && b.role == .Tab_List {return} // overflow scrolls at the measured sizes
 
 	// A growing round places all of `free` or pins a child at its maximum. A
 	// shrinking round fits the row, pins a child at its minimum, or brings the
@@ -284,7 +284,7 @@ place :: proc(f: ^Frame, size: [][2]f32, i: Box_Index, window: Logical) {
 	if count > 1 {used += b.style.gap * f32(count - 1)}
 	free := inner[main] - used
 	if b.role == .Tab_List {
-		place_tab_scroll(f, b, size, inner.x, max(-free, 0))
+		place_tab_scroll(f, b, size, main, inner[main], max(-free, 0))
 		free = max(free, 0) // justify only the space left over in a scrolling strip
 	}
 	origin := cast([2]f32)(b.rect.min - b.scroll) + {b.style.pad[3], b.style.pad[0]}
@@ -361,7 +361,7 @@ axis_size :: proc(s: ^Style, axis: int) -> Size {
 	return s.w if axis == 0 else s.h
 }
 
-@(private = "file")
+@(private)
 main_axis :: proc(s: ^Style) -> int {
 	return 0 if s.dir == .Row else 1
 }

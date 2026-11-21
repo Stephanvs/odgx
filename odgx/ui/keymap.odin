@@ -78,6 +78,7 @@ CTX_PICKER :: "Picker" // declared by the application on a palette's container
 CTX_SLIDER :: "Slider" // arrow and page keys adjust the focused slider
 CTX_CHOICE :: "Choice" // radio groups and single-select listboxes
 CTX_TAB_BAR :: "TabBar" // horizontal tab selection and close
+CTX_VERTICAL_TAB_BAR :: "VerticalTabBar" // Up/Down navigation in a column of tabs
 
 Keystroke :: struct {
 	key:  Key,
@@ -162,6 +163,11 @@ DEFAULT_BINDINGS := [?]Default_Binding {
 	{"home", "", .Select_First, CTX_TAB_BAR},
 	{"end", "", .Select_Last, CTX_TAB_BAR},
 	{"delete", "", .Close_Tab, CTX_TAB_BAR},
+	{"up", "", .Select_Prev, CTX_VERTICAL_TAB_BAR},
+	{"down", "", .Select_Next, CTX_VERTICAL_TAB_BAR},
+	{"home", "", .Select_First, CTX_VERTICAL_TAB_BAR},
+	{"end", "", .Select_Last, CTX_VERTICAL_TAB_BAR},
+	{"delete", "", .Close_Tab, CTX_VERTICAL_TAB_BAR},
 	{"left", "", .Select_Prev, CTX_CHOICE},
 	{"up", "", .Select_Prev, CTX_CHOICE},
 	{"right", "", .Select_Next, CTX_CHOICE},
