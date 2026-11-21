@@ -290,7 +290,8 @@ Watch :: struct {
 	size:    [2]i32,
 	want:    [2][]u32, // a whole frame of each picture: 0xRRGGBB per pixel
 	running: bool, // atomic
-	shows:   int, // atomic: the picture the latest read showed whole; -1 = none yet, or a wrong read
+	request: int, // atomic: incremented when the test needs a fresh read
+	seen:    [2]int, // atomic: latest request that showed each picture whole
 	samples: int,
 	wrong:   int, // reads that are neither picture whole, within 2 in a channel
 	first:   [2]u32, // the first wrong read's first wrong pixel: what it showed, what the picture of its first pixel has there
@@ -298,6 +299,7 @@ Watch :: struct {
 
 watch_window :: proc(w: ^Watch) {
 	for intrinsics.atomic_load(&w.running) {
+		request := intrinsics.atomic_load(&w.request)
 		pixels := print_window(w.hwnd, w.size, context.allocator)
 		if pixels == nil {continue}
 		defer delete(pixels)
@@ -312,14 +314,15 @@ watch_window :: proc(w: ^Watch) {
 				break
 			}
 		}
-		intrinsics.atomic_store(&w.shows, picture if whole else -1)
+		if whole {intrinsics.atomic_store(&w.seen[picture], request)}
 	}
 }
 
-// Pumps until the watcher reads `picture` whole, or SHOW_TIMEOUT passes.
+// Only a read started after this request can confirm what this phase shows.
 watch_until :: proc(w: ^Watch, picture: int) -> bool {
+	request := intrinsics.atomic_add(&w.request, 1) + 1
 	start := time.tick_now()
-	for intrinsics.atomic_load(&w.shows) != picture {
+	for intrinsics.atomic_load(&w.seen[picture]) != request {
 		if time.tick_since(start) > SHOW_TIMEOUT {return false}
 		pump_for(time.Millisecond)
 	}
@@ -366,7 +369,6 @@ a_window_moved_to_another_device_always_shows_a_whole_frame :: proc(t: ^testing.
 		hwnd    = hwnd,
 		size    = size,
 		running = true,
-		shows   = -1,
 	}
 	for &want, picture in watch.want {
 		want = make([]u32, int(size.x * size.y))
@@ -392,11 +394,13 @@ a_window_moved_to_another_device_always_shows_a_whole_frame :: proc(t: ^testing.
 	MOVES :: 10
 	for move in 1 ..= MOVES {
 		pump_for(40 * time.Millisecond)
+		if !testing.expectf(t, watch_until(&watch, on), "move %d: the old device's picture was missing before the move", move) {break}
 		to := 1 - on
 		moved, move_err := gpu.surface_move(devices[on], s, devices[to])
 		if !testing.expect_value(t, move_err, gpu.Error.None) {break}
 		testing.expect_value(t, gpu.surface_presentation(devices[to], moved), gpu.Presentation.Composition)
 		pump_for(20 * time.Millisecond)
+		if !testing.expectf(t, watch_until(&watch, on), "move %d: the old device's picture was missing before the new device presented", move) {break}
 		edged_frame(&list, size, MOVE_PICTURES[to][0], MOVE_PICTURES[to][1])
 		testing.expect_value(t, gpu.render(devices[to], moved, &list), gpu.Status.Ok)
 		gpu.surface_destroy(devices[on], s)
