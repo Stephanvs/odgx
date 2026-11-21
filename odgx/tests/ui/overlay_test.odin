@@ -2,6 +2,7 @@ package ui_test
 
 import "core:strings"
 import "core:testing"
+import example_style "odgx:examples"
 import "odgx:ui"
 import "odgx:uitest"
 import fixtures "odgx:tests"
@@ -14,7 +15,7 @@ Menu_App :: struct {
 // The fill and shadows used by the opacity and drawing-limit tests.
 painted_menu :: proc() -> ui.Style {
 	return {
-		dir = .Column, pad = ui.pad_all(4), elevation = .Raised,
+		dir = .Column, pad = ui.pad_all(4), shadows = example_style.palette.metrics.raised_shadows[:],
 		bg = {0x2f, 0x34, 0x3e, 0xff}, border_w = 1,
 	}
 }

@@ -82,7 +82,7 @@ selecting_right_to_left_text_paints_the_span_between_its_two_carets :: proc(t: ^
 	uitest.key(&x.h, "ctrl-a")
 	uitest.run(&x.h, &s, hebrew_field_build)
 
-	x0, x1, width, count := rects_in(&x.h, x.h.theme.colors.text_selection_background)
+	x0, x1, width, count := rects_in(&x.h, example_style.palette.colors.text_selection_background)
 	testing.expect_value(t, count, 1)
 	testing.expect_value(t, width, 33)
 	testing.expect_value(t, x0, 16)
@@ -183,7 +183,7 @@ Hebrew_Capture_App :: struct {
 }
 
 hebrew_capture_build :: proc(cx: ^ui.Context, s: ^Hebrew_Capture_App) {
-	if ui.v_flex(cx, {w = ui.grow(), h = ui.grow(), pad = ui.pad_all(10), gap = 8, bg = ui.theme(cx).colors.panel_background}) {
+	if ui.v_flex(cx, {w = ui.grow(), h = ui.grow(), pad = ui.pad_all(10), gap = 8, bg = example_style.palette.colors.panel_background}) {
 		example_style.field(cx, &s.field, name = "Name", style = {w = ui.px(120)})
 		ui.label(cx, "אבג דהו")
 		ui.label(cx, "אבג דהו", style = {w = ui.px(34)})

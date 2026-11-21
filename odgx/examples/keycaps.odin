@@ -7,7 +7,7 @@ import "odgx:ui"
 keycaps :: proc(cx: ^ui.Context, action: $A) where intrinsics.type_is_enum(A) {
 	keys, ok := ui.bound_keys(cx, ui.action_of(action))
 	if !ok {return}
-	th := ui.theme(cx)
+	th := &palette
 	if ui.h_flex(cx, {gap = 6}) {
 		for key, i in keys {
 			if ui.h_flex(cx, {gap = 2}, id = i) {

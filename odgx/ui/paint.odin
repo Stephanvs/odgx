@@ -166,7 +166,7 @@ Edit_Decoration :: struct {
 // Per box:
 //   clip    snap(draw.rect_to_target(b.clip, scale)), pushed with the first
 //           instance that uses it; equal neighbors share an index
-//   shadows from style.elevation: theme.metrics.raised_shadows or modal_shadows
+//   shadows from style.shadows, in caller order
 //   fill    bg, mixed toward hover.bg by hot_t, toward active.bg by active_t,
 //           toward focused.border by focus_t; one Rect instance with border,
 //           radius, and Border_* flags from style.sides
@@ -224,18 +224,10 @@ paint_box :: proc(cx: ^Context, f: ^Frame, b: ^Box) -> Maybe(Limit) {
 	rect := snap(draw.rect_to_target(b.rect, scale))
 	// A shadow reaches past its box, so only a flat box is skipped this way.
 	visible := draw.rect_intersect(rect, clip_px)
-	if b.style.elevation == .Flat && (visible.min.x >= visible.max.x || visible.min.y >= visible.max.y) {return nil}
+	if len(b.style.shadows) == 0 && (visible.min.x >= visible.max.x || visible.min.y >= visible.max.y) {return nil}
 	radius := b.style.radius * scale
 
-	shadows: []Shadow
-	switch b.style.elevation {
-	case .Flat:
-	case .Raised:
-		shadows = th.metrics.raised_shadows[:]
-	case .Modal:
-		shadows = th.metrics.modal_shadows[:]
-	}
-	for shadow in shadows {
+	for shadow in b.style.shadows {
 		r := snap(draw.rect_to_target(draw.rect_offset(b.rect, shadow.offset), scale))
 		emit(f, draw.shadow_instance(r, radius, shadow.blur * scale, shadow.spread * scale, shadow.color), clip_px) or_return
 	}

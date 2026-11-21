@@ -7,6 +7,7 @@ import "core:os"
 import "core:strings"
 import "core:testing"
 import "odgx:gpu"
+import example_style "odgx:examples"
 import "odgx:ui"
 import "odgx:uitest"
 import fixtures "odgx:tests"
@@ -18,17 +19,17 @@ CAPTURE_DIR :: "build/captures"
 
 // One fixed build with every kind of box the core paints.
 panel_build :: proc(cx: ^ui.Context, _: ^Nothing) {
-	th := ui.theme(cx)
+	th := &example_style.palette
 	c, m := th.colors, th.metrics
 	if ui.v_flex(cx, {w = ui.grow(), h = ui.grow(), pad = ui.pad_all(16)}) {
-		if ui.v_flex(cx, {w = ui.px(320), bg = c.panel_background, border_w = 1, radius = m.radius_lg, elevation = .Raised}) {
+		if ui.v_flex(cx, {w = ui.px(320), bg = c.panel_background, border_w = 1, radius = m.radius_lg, shadows = example_style.palette.metrics.raised_shadows[:]}) {
 			if ui.h_flex(cx, {w = ui.grow(), h = ui.px(m.tab_bar_height), pad = ui.pad_xy(12, 0), gap = 6}) {
 				ui.icon(cx, ICON_TREE, {text_color = c.icon_accent})
 				ui.label(cx, "Symbols", {font = .Ui_Semibold})
 				ui.spacer(cx)
 				ui.label(cx, "12 items", {text_size = m.text_sm, text_color = c.text_muted})
 			}
-			ui.divider(cx, {w = ui.grow(), h = ui.px(1), border = ui.theme(cx).colors.border_variant, border_w = 1, sides = {.Top}})
+			ui.divider(cx, {w = ui.grow(), h = ui.px(1), border = example_style.palette.colors.border_variant, border_w = 1, sides = {.Top}})
 			if ui.v_flex(cx, {w = ui.grow(), pad = ui.pad_all(12), gap = 8}) {
 				ui.label(cx, "IBM Plex Sans sets the interface")
 				ui.label(cx, "fn walk_tree(node: ^Node) -> int", {font = .Mono, text_size = 13})
@@ -37,7 +38,7 @@ panel_build :: proc(cx: ^ui.Context, _: ^Nothing) {
 				if ui.div(cx, {w = ui.px(180)}) {
 					ui.label(cx, "This label is too long for the box it sits in")
 				}
-				if ui.div(cx, {w = ui.grow(), pad = ui.pad_all(10), bg = c.elevated_surface_background, border_w = 1, radius = m.radius_md, elevation = .Raised}) {
+				if ui.div(cx, {w = ui.grow(), pad = ui.pad_all(10), bg = c.elevated_surface_background, border_w = 1, radius = m.radius_md, shadows = example_style.palette.metrics.raised_shadows[:]}) {
 					ui.label(cx, "Bordered, rounded, raised")
 				}
 			}

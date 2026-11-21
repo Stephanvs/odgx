@@ -2,11 +2,12 @@ package workbench
 
 import "core:fmt"
 import "core:math"
+import example_style "odgx:examples"
 import "odgx:ui"
 
 @(private)
 title_bar_style :: proc(cx: ^ui.Context) -> ui.Style {
-	th := ui.theme(cx)
+	th := &example_style.palette
 	return {
 		w = ui.grow(), h = ui.px(th.metrics.title_bar_height), align = .Center, gap = 8, pad = {0, 0, 0, 8},
 		bg = th.colors.title_bar_background if cx.input.active else th.colors.title_bar_inactive_background,
@@ -15,7 +16,7 @@ title_bar_style :: proc(cx: ^ui.Context) -> ui.Style {
 }
 
 @(private)
-tab_bar_style :: proc(th: ^ui.Theme) -> ui.Style {
+tab_bar_style :: proc(th: ^example_style.Palette) -> ui.Style {
 	return {
 		w = ui.grow(), h = ui.px(th.metrics.tab_bar_height), bg = th.colors.tab_bar_background,
 		border = th.colors.border, border_w = 1, sides = {.Bottom},
@@ -24,7 +25,7 @@ tab_bar_style :: proc(th: ^ui.Theme) -> ui.Style {
 
 @(private)
 document_tab :: proc(cx: ^ui.Context, doc: Doc, active: bool) -> (clicked, closed: bool) {
-	th := ui.theme(cx)
+	th := &example_style.palette
 	st := ui.Style {
 		h = ui.grow(), pad = ui.pad_xy(12, 0), gap = 6, align = .Center,
 		bg = th.colors.tab_active_background if active else th.colors.tab_inactive_background,
@@ -53,7 +54,7 @@ document_tab :: proc(cx: ^ui.Context, doc: Doc, active: bool) -> (clicked, close
 @(private)
 window_controls :: proc(cx: ^ui.Context) {
 	if cx.desc.os == .Mac {return}
-	th := ui.theme(cx)
+	th := &example_style.palette
 	if ui.div(cx, {h = ui.grow()}, id = "window controls") {
 		names := [ui.Caption_Control]string{.Minimize = "Minimize", .Maximize = "Restore" if cx.input.maximized else "Maximize", .Close = "Close"}
 		glyphs := [ui.Caption_Control]Chrome_Glyph{.Minimize = .Minimize, .Maximize = .Restore if cx.input.maximized else .Maximize, .Close = .Close}

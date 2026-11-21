@@ -5,7 +5,7 @@ import "odgx:ui"
 
 // field builds the editor-style input used in the workbench.
 field :: proc(cx: ^ui.Context, f: ^ui.Text_Field, placeholder := "", name := "", take_focus := false, style := ui.Style{}, id: ui.Id_Source = nil, loc := #caller_location) -> ui.Field_Signal {
-	th := ui.theme(cx)
+	th := &palette
 	st := style
 	if st.w == {} {st.w = ui.px(200)}
 	st.h, st.pad, st.align = ui.px(th.metrics.row_height), ui.pad_xy(6, 0), .Center

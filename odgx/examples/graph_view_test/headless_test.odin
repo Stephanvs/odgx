@@ -37,7 +37,7 @@ start :: proc(t: ^testing.T, f: ^Fixture) {
 	fixtures.init(&f.h, {size = SIZE, store = &f.store})
 	ensure(graph.view_init(&f.view, &f.store), "graph_view_test: the graph layers do not allocate")
 	// No window to wake: the test runs frames until the graph is in.
-	f.loader = graph.loader_for(&f.view, &f.h.fonts, &f.h.theme, {})
+	f.loader = graph.loader_for(&f.view, &f.h.fonts, {})
 	f.worker = thread.create_and_start_with_poly_data(&f.loader, graph.loader_main)
 }
 

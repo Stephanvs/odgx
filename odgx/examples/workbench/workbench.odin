@@ -164,7 +164,7 @@ main :: proc() {
 // ---------------------------------------------------------------------------
 
 workbench_build :: proc(cx: ^ui.Context, app: ^Workbench) {
-	th := ui.theme(cx)
+	th := &example_style.palette
 
 	// Bindings without a key context are global. Their actions bubble up the
 	// focus path to the innermost scope that asks for them; nothing deeper asks
@@ -190,7 +190,7 @@ workbench_build :: proc(cx: ^ui.Context, app: ^Workbench) {
 }
 
 title_bar :: proc(cx: ^ui.Context, app: ^Workbench) {
-	th := ui.theme(cx)
+	th := &example_style.palette
 	if ui.title_bar(cx, title_bar_style(cx)) {
 		ui.icon(cx, ICON_TREE, {text_color = th.colors.icon_accent})
 		ui.label(cx, "canopy", {text_color = th.colors.text_muted})
@@ -214,7 +214,7 @@ title_bar :: proc(cx: ^ui.Context, app: ^Workbench) {
 }
 
 symbol_panel :: proc(cx: ^ui.Context, app: ^Workbench, focus_filter: bool) {
-	th := ui.theme(cx)
+	th := &example_style.palette
 	if ui.v_flex(cx, {w = ui.px(300), h = ui.grow(), bg = th.colors.panel_background, border = th.colors.border, border_w = 1, sides = {.Right}}) {
 		if ui.div(cx, {w = ui.grow(), pad = ui.pad_all(6)}) {
 			f := example_style.field(cx, &app.filter, placeholder = "Filter symbols", take_focus = focus_filter, style = {w = ui.grow()})
@@ -275,7 +275,7 @@ symbol_panel :: proc(cx: ^ui.Context, app: ^Workbench, focus_filter: bool) {
 		if ui.context_menu(cx, &app.symbol_menu, ui.Float_At_Point{ui.popup_anchor(app.symbol_menu)}, overlay_panel_style(th)) {
 			if symbol_menu_item(cx, "Open") {open_symbol(app, app.menu_symbol)}
 			if symbol_menu_item(cx, "Reveal in Graph") {reveal_in_graph(app, app.menu_symbol)}
-			ui.divider(cx, {w = ui.grow(), h = ui.px(1), border = ui.theme(cx).colors.border_variant, border_w = 1, sides = {.Top}})
+			ui.divider(cx, {w = ui.grow(), h = ui.px(1), border = example_style.palette.colors.border_variant, border_w = 1, sides = {.Top}})
 			if symbol_menu_item(cx, "Copy Name", shortcut = ui.binding_label(cx, Cmd.Copy_Symbol_Name)) {
 				ui.clipboard_set(cx, app.symbols[app.menu_symbol].name)
 			}
@@ -284,7 +284,7 @@ symbol_panel :: proc(cx: ^ui.Context, app: ^Workbench, focus_filter: bool) {
 }
 
 doc_tabs :: proc(cx: ^ui.Context, app: ^Workbench) {
-	if ui.tab_bar(cx, tab_bar_style(ui.theme(cx))) {
+	if ui.tab_bar(cx, tab_bar_style(&example_style.palette)) {
 		for doc, i in app.docs {
 			clicked, closed := document_tab(cx, doc, i == app.active_doc)
 			if clicked {app.active_doc = i}
@@ -297,7 +297,7 @@ doc_tabs :: proc(cx: ^ui.Context, app: ^Workbench) {
 }
 
 doc_view :: proc(cx: ^ui.Context, app: ^Workbench) {
-	th := ui.theme(cx)
+	th := &example_style.palette
 	if ui.v_flex(cx, {w = ui.grow(), h = ui.grow(), pad = ui.pad_all(16), gap = 8}) {
 		if len(app.docs) == 0 {
 			ui.label(cx, "Open a symbol from the list", {text_color = th.colors.text_muted})
@@ -313,7 +313,7 @@ doc_view :: proc(cx: ^ui.Context, app: ^Workbench) {
 }
 
 status_bar :: proc(cx: ^ui.Context, app: ^Workbench) {
-	th := ui.theme(cx)
+	th := &example_style.palette
 	if ui.h_flex(cx, {
 		w = ui.grow(), h = ui.px(th.metrics.status_bar_height), pad = ui.pad_xy(8, 0), gap = 12,
 		bg = th.colors.status_bar_background, border = th.colors.border, border_w = 1, sides = {.Top},
@@ -337,9 +337,9 @@ status_bar :: proc(cx: ^ui.Context, app: ^Workbench) {
 
 command_palette :: proc(cx: ^ui.Context, app: ^Workbench) {
 	p := &app.palette
-	th := ui.theme(cx)
+	th := &example_style.palette
 	dialog := overlay_panel_style(th)
-	dialog.w, dialog.gap, dialog.elevation = ui.px(560), 4, .Modal
+	dialog.w, dialog.gap, dialog.shadows = ui.px(560), 4, th.metrics.modal_shadows[:]
 	// A modal blocks input to everything under it, traps Tab inside itself,
 	// focuses its first focusable child when it opens, closes on Escape or an
 	// outside click, and gives focus back to its opener when it closes.
@@ -357,7 +357,7 @@ command_palette :: proc(cx: ^ui.Context, app: ^Workbench) {
 		chosen := -1
 		if q.submitted && len(p.matches) > 0 {chosen = p.list.selected}
 
-		ui.divider(cx, {w = ui.grow(), h = ui.px(1), border = ui.theme(cx).colors.border_variant, border_w = 1, sides = {.Top}})
+		ui.divider(cx, {w = ui.grow(), h = ui.px(1), border = example_style.palette.colors.border_variant, border_w = 1, sides = {.Top}})
 		if ui.uniform_list(cx, &p.list, len(p.matches), th.metrics.row_height, list_scrollbar(th), style = {w = ui.grow(), h = ui.fit(max = 360)}) {
 			focused := ui.interact(cx, {}).focused
 			for i in p.list.visible.first ..< p.list.visible.end {
@@ -481,7 +481,7 @@ kind_icon :: proc(kind: Symbol_Kind) -> ui.Icon {
 	return ui.ICON_NONE
 }
 
-kind_color :: proc(th: ^ui.Theme, kind: Symbol_Kind) -> ui.Color {
+kind_color :: proc(th: ^example_style.Palette, kind: Symbol_Kind) -> ui.Color {
 	switch kind {
 	case .Function: return th.colors.info
 	case .Method:   return th.colors.text_accent

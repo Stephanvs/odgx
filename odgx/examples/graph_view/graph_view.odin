@@ -77,7 +77,6 @@ Loader :: struct {
 	out:       chan.Chan(Batch, .Send),
 	waker:     ui.Waker, // rings the window's doorbell; carries no data
 	fonts:     ^text.Font_Set, // immutable after loading, so threads may share it
-	theme:     ^ui.Theme, // read-only after startup
 	allocator: mem.Allocator, // View.allocator: thread-safe, because two threads use it
 }
 
@@ -117,7 +116,7 @@ main :: proc() {
 		return
 	}
 
-	loader := loader_for(&view, &fonts, &theme, host.waker(&h, window))
+	loader := loader_for(&view, &fonts, host.waker(&h, window))
 	worker := thread.create_and_start_with_poly_data(&loader, loader_main)
 
 	if err := host.run(&h); err != nil {
@@ -134,7 +133,7 @@ main :: proc() {
 // ---------------------------------------------------------------------------
 
 graph_build :: proc(cx: ^ui.Context, v: ^View) {
-	th := ui.theme(cx)
+	th := &example_style.palette
 
 	// 1. Merge what the loader produced, a bounded amount per frame, so input is
 	//    never stuck behind a large merge. This is work, not a reaction to input,
@@ -257,8 +256,8 @@ batch_discard :: proc(b: ^Batch, allocator: mem.Allocator) {
 // ---------------------------------------------------------------------------
 
 // The loader of `v`'s graph. Start loader_main with it once the window is open.
-loader_for :: proc(v: ^View, fonts: ^text.Font_Set, theme: ^ui.Theme, waker: ui.Waker) -> Loader {
-	return {out = chan.as_send(v.inbox), waker = waker, fonts = fonts, theme = theme, allocator = v.allocator}
+loader_for :: proc(v: ^View, fonts: ^text.Font_Set, waker: ui.Waker) -> Loader {
+	return {out = chan.as_send(v.inbox), waker = waker, fonts = fonts, allocator = v.allocator}
 }
 
 loader_main :: proc(l: ^Loader) {
@@ -276,7 +275,7 @@ loader_main :: proc(l: ^Loader) {
 }
 
 make_batch :: proc(l: ^Loader, shaper: ^text.Shaper, first: u32, count: int) -> Batch {
-	colors := &l.theme.colors
+	colors := &example_style.palette.colors
 	b := Batch{first = first}
 	b.nodes = make([]Node, count, l.allocator)
 	b.node_instances = make([]draw.Instance, count, l.allocator)

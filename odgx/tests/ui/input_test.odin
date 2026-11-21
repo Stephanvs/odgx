@@ -32,7 +32,7 @@ ROW_HOVER :: ui.Color{200, 0, 0, 255}
 row_build :: proc(cx: ^ui.Context, s: ^Row_App) {
 	if ui.h_flex(cx, {w = ui.px(200), h = ui.px(40), pad = ui.pad_all(9), hover = {bg = ROW_HOVER}}) {
 		if ui.interact(cx).clicked {s.row_clicks += 1}
-		if test_button(cx, "Inner", style = {hover = {bg = ui.theme(cx).colors.ghost_element_hover}}).clicked {s.button_clicks += 1}
+		if test_button(cx, "Inner", style = {hover = {bg = example_style.palette.colors.ghost_element_hover}}).clicked {s.button_clicks += 1}
 	}
 }
 
@@ -56,7 +56,7 @@ a_button_inside_a_clickable_row_takes_the_click_while_the_row_shows_its_hover_lo
 	instances := f.h.last.draw.instances
 	testing.expect_value(t, instances[0].rect, [4]f32{0, 0, 200, 40})
 	testing.expect_value(t, instances[0].color, ROW_HOVER)
-	testing.expect_value(t, instances[1].color, example_style.one_dark().colors.ghost_element_hover)
+	testing.expect_value(t, instances[1].color, example_style.palette.colors.ghost_element_hover)
 
 	uitest.click_at(&f.h, {4, 20}) // the row's padding, beside the button
 	uitest.run(&f.h, &s, row_build)

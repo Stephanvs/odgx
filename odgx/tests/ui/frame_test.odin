@@ -4,6 +4,7 @@ import "core:fmt"
 import "core:math"
 import "core:mem"
 import "core:testing"
+import example_style "odgx:examples"
 import "odgx:ui"
 import "odgx:uitest"
 import fixtures "odgx:tests"
@@ -15,7 +16,7 @@ Caption :: struct {
 }
 
 caption_build :: proc(cx: ^ui.Context, s: ^Caption) {
-	if ui.v_flex(cx, {pad = ui.pad_all(8), bg = ui.theme(cx).colors.panel_background}) {
+	if ui.v_flex(cx, {pad = ui.pad_all(8), bg = example_style.palette.colors.panel_background}) {
 		ui.label(cx, s.text)
 	}
 	if s.wake_ms > 0 {ui.request_frame_at(cx, ui.now_ns(cx) + s.wake_ms * 1_000_000)}
@@ -262,10 +263,10 @@ a_clip_that_nothing_is_drawn_in_leaves_the_frame_unchanged :: proc(t: ^testing.T
 }
 
 scale_build :: proc(cx: ^ui.Context, _: ^Nothing) {
-	c := ui.theme(cx).colors
+	c := example_style.palette.colors
 	if ui.v_flex(cx, {pad = ui.pad_all(3), gap = 1.5, bg = c.panel_background, border_w = 1, radius = 4}) {
 		ui.label(cx, "Scale")
-		ui.divider(cx, {w = ui.grow(), h = ui.px(1), border = ui.theme(cx).colors.border_variant, border_w = 1, sides = {.Top}})
+		ui.divider(cx, {w = ui.grow(), h = ui.px(1), border = example_style.palette.colors.border_variant, border_w = 1, sides = {.Top}})
 		if ui.div(cx, {w = ui.px(10.5), h = ui.px(7), bg = c.text_accent}) {}
 	}
 }

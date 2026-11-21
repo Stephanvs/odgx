@@ -56,14 +56,6 @@ Sides :: distinct bit_set[Side; u8] // empty = all four
 
 Edges :: distinct [4]f32 // top, right, bottom, left; logical px
 
-// Zed's elevation scale: Flat is a plain surface; Raised is a popover or menu
-// (1 px border, one soft shadow, 8 px radius); Modal stacks four shadows.
-Elevation :: enum u8 {
-	Flat,
-	Raised,
-	Modal,
-}
-
 // What hover, press, and focus change. Paint only, never layout: the type has
 // no size or spacing fields, so a hover can never move the box it is over.
 // That is what lets the core pick these looks after layout from the pointer's
@@ -75,6 +67,11 @@ Paint_Delta :: struct {
 }
 
 Style :: struct {
+	using properties: Style_Properties,
+	shadows: []Shadow, // copied into the frame when the box opens
+}
+
+Style_Properties :: struct {
 	// Layout.
 	w, h:       Size,
 	dir:        Direction,
@@ -90,7 +87,6 @@ Style :: struct {
 	border_w:   f32,
 	sides:      Sides,
 	radius:     f32,
-	elevation:  Elevation,
 	cursor:     Cursor,
 	// Text, for labels and icons. Not inherited: zero means the theme default.
 	font:       text.Font,
@@ -436,6 +432,10 @@ add_box :: proc(cx: ^Context, style: Style, role: Role, id: Id, loc: runtime.Sou
 	if _, err := append(&f.boxes, Box{id = id, parent = parent, layer = f.boxes[parent].layer, role = role, style = style, loc = loc}); err != nil {
 		limit_hit(cx, .Boxes)
 		return nil
+	}
+	if len(style.shadows) > 0 {
+		f.boxes[index].style.shadows = make([]Shadow, len(style.shadows), f.allocator)
+		copy(f.boxes[index].style.shadows, style.shadows)
 	}
 	if last := f.boxes[parent].last; last != 0 {f.boxes[last].next = index} else {f.boxes[parent].first = index}
 	f.boxes[parent].last = index

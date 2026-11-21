@@ -1,9 +1,10 @@
 package workbench
 
+import example_style "odgx:examples"
 import "odgx:ui"
 
 @(private)
-list_scrollbar :: proc(th: ^ui.Theme) -> ui.List_Scrollbar {
+list_scrollbar :: proc(th: ^example_style.Palette) -> ui.List_Scrollbar {
 	return {
 		width = th.metrics.scrollbar_width, min_height = th.metrics.scrollbar_min_thumb, inset = 2,
 		style = {
@@ -14,7 +15,7 @@ list_scrollbar :: proc(th: ^ui.Theme) -> ui.List_Scrollbar {
 }
 
 @(private)
-list_row_style :: proc(th: ^ui.Theme, selected, focused: bool) -> ui.Style {
+list_row_style :: proc(th: ^example_style.Palette, selected, focused: bool) -> ui.Style {
 	border := th.colors.border_focused
 	if !selected || !focused {border.a = 0}
 	st := ui.Style {

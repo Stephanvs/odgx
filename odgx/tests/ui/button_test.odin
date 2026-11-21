@@ -161,12 +161,12 @@ test_button :: proc(cx: ^ui.Context, caption: string, name := "", disabled := fa
 	if st.h == {} {st.h = ui.px(22)}
 	st.pad, st.align, st.cursor = ui.pad_xy(8, 0), .Center, .Pointer
 	st.border, st.border_w = {0x47, 0x67, 0x9e, 0}, 1
-	st.focused = {border = ui.theme(cx).colors.border_focused}
+	st.focused = {border = example_style.palette.colors.border_focused}
 	if ui.button(cx, name if name != "" else caption, &signal, st, disabled, loc = loc) {ui.label(cx, caption)}
 	return
 }
 
 filled_test_style :: proc(cx: ^ui.Context) -> ui.Style {
-	c := &ui.theme(cx).colors
+	c := &example_style.palette.colors
 	return {bg = c.element_background, hover = {bg = c.element_hover}, active = {bg = c.element_active}}
 }

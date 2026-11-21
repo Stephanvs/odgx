@@ -47,7 +47,7 @@ main :: proc() {
 // `cx` is this window's UI context. Every ui procedure takes it explicitly;
 // there is no hidden global or thread-local state.
 build :: proc(cx: ^ui.Context, state: ^Hello) {
-	th := ui.theme(cx)
+	th := &example_style.palette
 
 	// A container is an `if`: the scope ends itself when the block ends, so an
 	// unbalanced begin/end cannot be written. Style is one struct literal; any
