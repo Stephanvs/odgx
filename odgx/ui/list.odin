@@ -1,6 +1,7 @@
 package ui
 
 import "base:runtime"
+import "core:math"
 
 // The half-open range of rows to build.
 
@@ -16,7 +17,7 @@ Row_Range :: struct {
 // precision past a few million pixels.
 List_State :: struct {
 	top_row:    int,
-	top_offset: f32, // px of top_row above the viewport, in [0, row_height)
+	top_offset: f32, // px from top_row's slot start, including its following gap
 	selected:   int,
 	reveal:     bool, // scroll `selected` into view at the next build; set by list_move
 	visible:    Row_Range, // written by uniform_list: the rows to build this frame
@@ -43,10 +44,14 @@ List_Scrollbar :: struct {
 //
 // h = fit(max = n) makes the list as tall as its rows, up to n px.
 //
-// The rows built inside are the list's children, one after another, and each
-// is row_height tall whatever its style asks: the scroll position counts on
-// it. A press on a row that is not a tab stop itself focuses the list. The
-// scrollbar's thumb shows while the rows overflow and can be dragged.
+// Each in-flow child occupies a slot of row_height logical pixels including
+// its top and bottom margins. The top margin takes at most the slot height
+// and the bottom takes at most what remains. Negative vertical margins count
+// as zero. The row's box takes the rest. style.gap separates adjacent slots.
+// A fitting list honors justify. Overflowing slots start at the scroll origin.
+// Count and gap must be nonnegative; row_height and the stride must be finite
+// and positive. Invalid dimensions assert in debug builds and return false.
+// Pressing a row without its own tab stop focuses the list.
 @(deferred_in_out = _uniform_list_end)
 uniform_list :: proc(
 	cx: ^Context,
@@ -58,13 +63,12 @@ uniform_list :: proc(
 	id: Id_Source = nil,
 	loc := #caller_location,
 ) -> bool {
-	assert(row_height > 0)
-	if row_height <= 0 {return false}
-	rh := row_height
-	extent := f64(count) * f64(rh)
+	valid := count >= 0 && row_height > 0 && style.gap >= 0 && !math.is_inf(row_height + style.gap)
+	assert(valid, "uniform_list requires a nonnegative count and gap, a positive row height, and a finite stride")
+	if !valid {return false}
+	stride, extent := list_geometry(count, row_height, style.gap)
 	st := style
 	st.dir = .Column
-	st.gap = 0
 	st.clip = true
 	if st.h.kind == .Fit {
 		h := f32(extent) + pad_sum(&st, 1)
@@ -77,43 +81,49 @@ uniform_list :: proc(
 	s := interact(cx, {.Focus, .Scroll})
 	if b.style.h.kind != .Fixed {b.assumed = s.rect.max - s.rect.min}
 	viewport := list_viewport(b)
+	if extent > f64(viewport) {b.style.justify = .Start}
 
-	page := max(int(viewport / rh), 1)
+	page := max(1, int(min(f64(count), (f64(viewport) + f64(st.gap)) / stride)))
 	keys := [?]List_Key{{.Select_Next, 1}, {.Select_Prev, -1}, {.Page_Down, page}, {.Page_Up, -page}, {.Select_First, -count}, {.Select_Last, count}}
 	for k in keys {
 		if declare_action(cx, action_of(k.action)) {list_move(state, k.rows, count)}
 	}
 	state.selected = clamp(state.selected, 0, max(count - 1, 0))
 
-	pos := list_position(state, rh) + f64(s.scroll.y)
+	pos := list_position(state, stride) + f64(s.scroll.y)
 	// The first pass reveals in the height of the last layout. When this
 	// frame's layout changes it, the pass after reveals again in the new one.
 	revealed := b.slot != nil && b.slot.revealed_frame == cx.frame
 	if (state.reveal || revealed) && viewport > 0 {
-		top := f64(state.selected) * f64(rh)
+		top := f64(state.selected) * stride
 		if top < pos {
 			pos = top
-		} else if top + f64(rh) > pos + f64(viewport) {
-			pos = top + f64(rh) - f64(viewport)
+		} else if top + f64(row_height) > pos + f64(viewport) {
+			pos = top + f64(row_height) - f64(viewport)
 		}
 		state.reveal = false
 		if b.slot != nil {b.slot.revealed_frame = cx.frame}
 	}
-	list_scroll_to(state, pos, rh, extent - f64(viewport))
+	list_scroll_to(state, pos, stride, extent - f64(viewport))
 
 	// A growing list's first pass has no height yet and builds no row; the
 	// layout that gives it one moves its slot's rect, which rebuilds it.
+	first, offset := state.top_row, f64(state.top_offset)
+	if offset >= f64(row_height) {
+		// The viewport starts in the gap. Leave that space above the next row.
+		first += 1
+		offset -= stride
+	}
 	rows := 0
 	if viewport > 0 {
-		covered := viewport + state.top_offset
-		rows = int(covered / rh)
-		if f32(rows) * rh < covered {rows += 1}
+		rows = int(clamp(math.ceil((f64(viewport) + offset) / stride), 0, f64(count - first)))
 	}
-	state.visible = {state.top_row, min(count, state.top_row + rows)}
-	b.scroll = {0, state.top_offset}
+	state.visible = {first, first + rows}
+	b.scroll = {0, f32(offset)}
 	b.scroll_room = {}
-	if list_position(state, rh) > 0 {b.scroll_room += {.Top}}
-	if list_position(state, rh) + f64(viewport) < extent - 0.01 {b.scroll_room += {.Bottom}}
+	pos = list_position(state, stride)
+	if pos > 0 {b.scroll_room += {.Top}}
+	if pos + f64(viewport) < extent - 0.01 {b.scroll_room += {.Bottom}}
 	return true
 }
 
@@ -124,7 +134,7 @@ _uniform_list_end :: proc(
 	count: int,
 	rh: f32,
 	scrollbar: List_Scrollbar,
-	_: Style,
+	style: Style,
 	id: Id_Source,
 	loc: runtime.Source_Code_Location,
 	opened: bool,
@@ -133,7 +143,12 @@ _uniform_list_end :: proc(
 	f := cx.curr
 	at := cx.stack[len(cx.stack) - 1]
 	for c := f.boxes[at].first; c != 0; c = f.boxes[c].next {
-		if f.boxes[c].float == nil {f.boxes[c].style.h = px(rh)}
+		row := &f.boxes[c]
+		if row.float != nil {continue}
+		top := clamp(row.style.margin[0], 0, rh)
+		bottom := clamp(row.style.margin[2], 0, rh - top)
+		row.style.margin[0], row.style.margin[2] = top, bottom
+		row.style.h = px(rh - top - bottom)
 	}
 	if pressed := cx.routed.pressed[.Left]; pressed != 0 {
 		for i in int(at) + 1 ..< len(f.boxes) {
@@ -142,7 +157,8 @@ _uniform_list_end :: proc(
 			break
 		}
 	}
-	list_scrollbar(cx, state, at, rh, f64(count) * f64(rh), scrollbar, loc)
+	stride, extent := list_geometry(count, rh, style.gap)
+	list_scrollbar(cx, state, at, stride, extent, scrollbar, loc)
 	close_box(cx)
 }
 
@@ -178,25 +194,30 @@ list_viewport :: proc(b: ^Box) -> f32 {
 	return max(h - pad_sum(&b.style, 1), 0)
 }
 
-// The scroll position in px from the top of row 0. f64, which is exact for
-// any row count a list can hold.
+// There is no gap after the final slot.
 @(private = "file")
-list_position :: proc(state: ^List_State, rh: f32) -> f64 {
-	return f64(state.top_row) * f64(rh) + f64(state.top_offset)
+list_geometry :: proc(count: int, height, gap: f32) -> (stride, extent: f64) {
+	return f64(height) + f64(gap), f64(count) * f64(height) + f64(max(0, count - 1)) * f64(gap)
+}
+
+// Keep the scroll position in f64 until positioning the visible rows.
+@(private = "file")
+list_position :: proc(state: ^List_State, stride: f64) -> f64 {
+	return f64(state.top_row) * stride + f64(state.top_offset)
 }
 
 @(private = "file")
-list_scroll_to :: proc(state: ^List_State, pos: f64, rh: f32, max_pos: f64) {
+list_scroll_to :: proc(state: ^List_State, pos, stride, max_pos: f64) {
 	p := clamp(pos, 0, max(max_pos, 0))
-	row := int(p / f64(rh))
+	row := int(p / stride)
 	state.top_row = row
-	state.top_offset = f32(p - f64(row) * f64(rh))
+	state.top_offset = f32(p - f64(row) * stride)
 }
 
 // The thumb over the right edge of list `at`, placed from the list's rect of
 // the last layout. Dragging it scrolls the list in proportion.
 @(private = "file")
-list_scrollbar :: proc(cx: ^Context, state: ^List_State, at: Box_Index, rh: f32, extent: f64, scrollbar: List_Scrollbar, loc: runtime.Source_Code_Location) {
+list_scrollbar :: proc(cx: ^Context, state: ^List_State, at: Box_Index, stride, extent: f64, scrollbar: List_Scrollbar, loc: runtime.Source_Code_Location) {
 	list := &cx.curr.boxes[at]
 	viewport := list_viewport(list)
 	if scrollbar.width <= 0 || viewport <= 0 || extent <= f64(viewport) + 0.5 || list.slot == nil {return}
@@ -207,7 +228,7 @@ list_scrollbar :: proc(cx: ^Context, state: ^List_State, at: Box_Index, rh: f32,
 	thumb := clamp(f32(f64(viewport) * f64(viewport) / extent), clamp(scrollbar.min_height, 0, viewport / 2), viewport)
 	travel := viewport - thumb
 	scrollable := extent - f64(viewport)
-	pos := list_position(state, rh)
+	pos := list_position(state, stride)
 	corner := Logical{rect.max.x - list.style.pad[1] - width - scrollbar.inset, rect.min.y + list.style.pad[0] + f32(pos / scrollable) * travel}
 	look := scrollbar.style
 	look.w, look.h = px(width), px(thumb)
@@ -216,7 +237,7 @@ list_scrollbar :: proc(cx: ^Context, state: ^List_State, at: Box_Index, rh: f32,
 	defer close_box(cx)
 	bar.float = Float_At_Point{corner}
 	s := interact(cx, {.Hover, .Drag})
-	if s.drag_delta.y != 0 && travel > 0 {list_scroll_to(state, pos + f64(s.drag_delta.y) * scrollable / f64(travel), rh, scrollable)}
+	if s.drag_delta.y != 0 && travel > 0 {list_scroll_to(state, pos + f64(s.drag_delta.y) * scrollable / f64(travel), stride, scrollable)}
 }
 
 // Opens a list row with the supplied selection, disabled state, and style.
