@@ -32,6 +32,8 @@ State :: struct {
 	stock: ui.Select_State,
 	menu, reset_dialog: ui.Popup,
 	summary_open: bool,
+	details_open: bool,
+	reviewed: [27]bool,
 }
 
 // init starts a specimen with its editable title already on the proof.
@@ -93,7 +95,9 @@ build :: proc(cx: ^ui.Context, state: ^State) {
 				case .Ink:
 					stock_select(cx, state)
 					ink_controls(cx, state)
-				case .Glyphs: glyph_list(cx, state)
+				case .Glyphs:
+					glyph_list(cx, state)
+					glyph_review(cx, state)
 				case .Summary: proof_summary(cx, state)
 				}
 			}

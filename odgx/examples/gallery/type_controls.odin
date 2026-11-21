@@ -37,17 +37,22 @@ type_controls :: proc(cx: ^ui.Context, state: ^State) {
 		ui.divider(cx, {w = ui.px(12), h = ui.px(12), bg = FERN, radius = 6})
 		if remaining > 0 {ui.divider(cx, {w = ui.grow(remaining), h = ui.px(3), bg = RULE})}
 	}
+	check_row(cx, "Character set", &state.show_alphabet, id = "character-set")
+}
+
+@(private)
+check_row :: proc(cx: ^ui.Context, name: string, value: ^bool, id: ui.Id_Source) {
 	check: ui.Signal
-	if ui.checkbox(cx, "Character set", &state.show_alphabet, &check, {
+	if ui.checkbox(cx, name, value, &check, {
 		w = ui.grow(), h = ui.px(30), gap = 8, pad = ui.pad_xy(3, 0), align = .Center,
 		border_w = 1, border = SURFACE, focused = {border = RUST}, cursor = .Pointer,
-	}, id = "character-set") {
+	}, id = id) {
 		if ui.div(cx, {
 			w = ui.px(16), h = ui.px(16), border_w = 1, border = FERN,
-			bg = FERN if state.show_alphabet else PAPER, align = .Center, justify = .Center,
+			bg = FERN if value^ else PAPER, align = .Center, justify = .Center,
 		}) {
-			if state.show_alphabet {ui.label(cx, "✓", {text_size = 13, text_color = PAPER})}
+			if value^ {ui.label(cx, "✓", {text_size = 13, text_color = PAPER})}
 		}
-		ui.label(cx, "Character set", {text_size = 15})
+		ui.label(cx, name, {text_size = 15})
 	}
 }

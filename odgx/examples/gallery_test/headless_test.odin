@@ -59,6 +59,18 @@ ink_and_glyph_inspectors_update_the_same_print :: proc(t: ^testing.T) {
 	if !click(t, &h, &state, {role = .List_Item, contains = "Aa"}) {return}
 	uitest.key(&h, "end")
 	uitest.run(&h, &state, gallery.build)
+	if !click(t, &h, &state, {role = .Disclosure, name = "Pair details"}) {return}
+	_, codepoints := uitest.find(&h, {role = .Label, name = "U+005A  U+007A"})
+	testing.expect(t, codepoints)
+	selected, row_visible := uitest.find(&h, {role = .List_Item, contains = "Zz"})
+	list, _ := uitest.find(&h, {role = .List})
+	if !testing.expect(t, row_visible) {return}
+	testing.expect(t, selected.rect.max.y <= list.rect.max.y)
+	if !click(t, &h, &state, {role = .Checkbox, name = "Reviewed"}) {return}
+	review, visible := uitest.find(&h, {role = .Progress_Bar, name = "Glyphs reviewed"})
+	if !testing.expect(t, visible) {return}
+	testing.expect_value(t, review.range_value.max, f32(27))
+	testing.expect_value(t, review.range_value.value, f32(1))
 	if !click(t, &h, &state, {role = .Tab, name = "Type"}) {return}
 	glyph, found := uitest.find(&h, {role = .Label, name = "Zz"})
 	if !testing.expect(t, found) {return}

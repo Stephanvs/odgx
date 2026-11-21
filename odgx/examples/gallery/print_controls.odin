@@ -49,7 +49,7 @@ glyph_pair :: proc(row: int) -> string {
 @(private)
 glyph_list :: proc(cx: ^ui.Context, state: ^State) {
 	list := &state.glyphs
-	if ui.uniform_list(cx, list, 27, 34, {
+	if ui.uniform_list(cx, list, len(state.reviewed), 34, {
 		width = 5, min_height = 20, inset = 2, style = {bg = MUTED, radius = 2, hover = {bg = INK}},
 	}, {w = ui.grow(), h = ui.grow(), bg = PAPER, border_w = 1, border = RULE, focused = {border = RUST}}, id = "glyphs") {
 		for i in list.visible.first ..< list.visible.end {
@@ -60,6 +60,10 @@ glyph_list :: proc(cx: ^ui.Context, state: ^State) {
 				row := ui.interact(cx, {.Click, .Hover})
 				if row.clicked {list.selected = i}
 				ui.label(cx, glyph_pair(i), {font = .Ui_Semibold, text_size = 17})
+				if state.reviewed[i] {
+					ui.spacer(cx)
+					ui.label(cx, "✓", {text_color = FERN, text_size = 15})
+				}
 			}
 		}
 	}
