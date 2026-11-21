@@ -17,7 +17,6 @@ package hello
 import "core:fmt"
 import "odgx:host"
 import "odgx:ui"
-import "odgx:widgets"
 
 Hello :: struct {
 	clicks: int,
@@ -56,7 +55,15 @@ build :: proc(cx: ^ui.Context, state: ^Hello) {
 
 		// The button's identity comes from this call site, so the changing label
 		// text does not change which widget it is.
-		if widgets.button(cx, fmt.tprintf("Clicked %d times", state.clicks), kind = .Filled).clicked {
+		caption := fmt.tprintf("Clicked %d times", state.clicks)
+		button: ui.Signal
+		focus := th.colors.border_focused
+		if ui.button(cx, caption, &button, style = {
+			h = ui.px(22), pad = ui.pad_xy(8, 0), align = .Center, radius = 4, cursor = .Pointer,
+			bg = th.colors.element_background, border_w = 1, border = {focus.r, focus.g, focus.b, 0},
+			hover = {bg = th.colors.element_hover}, active = {bg = th.colors.element_active}, focused = {border = focus},
+		}) {ui.label(cx, caption)}
+		if button.clicked {
 			state.clicks += 1
 		}
 	}

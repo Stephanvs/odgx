@@ -13,7 +13,7 @@ Counter :: struct {
 counter_build :: proc(cx: ^ui.Context, s: ^Counter) {
 	if ui.v_flex(cx, {gap = 4}) {
 		ui.label(cx, fmt.tprintf("Count %d", s.count))
-		if ui.button(cx, "Add").clicked {s.count += 1}
+		if test_button(cx, "Add").clicked {s.count += 1}
 	}
 }
 
@@ -51,7 +51,7 @@ width_build :: proc(cx: ^ui.Context, s: ^Width_App) {
 				ui.label(cx, fmt.tprintf("second %v", r.max.x - r.min.x))
 			}
 		}
-		if ui.button(cx, "Show").clicked {s.shown = true}
+		if test_button(cx, "Show").clicked {s.shown = true}
 	}
 }
 

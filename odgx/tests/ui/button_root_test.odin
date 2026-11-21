@@ -11,7 +11,7 @@ a_button_root_fits_its_children_edge_to_edge_with_square_corners :: proc(t: ^tes
 	build :: proc(cx: ^ui.Context, _: ^Nothing) {
 		if ui.div(cx, {pad = ui.pad_all(4)}) {
 			button: ui.Signal
-			if ui.button_root(cx, "Swatches", &button, style = {bg = RED, gap = 0, pad = {}, radius = 0}) {
+			if ui.button(cx, "Swatches", &button, style = {bg = RED, gap = 0, pad = {}, radius = 0}) {
 				if ui.div(cx, {w = ui.px(4), h = ui.px(4), bg = BLUE}) {}
 				if ui.div(cx, {w = ui.px(8), h = ui.px(12), bg = GREEN}) {}
 			}
@@ -48,7 +48,7 @@ only_the_button_children_paint_their_hover_held_and_keyboard_focus_colors :: pro
 	build :: proc(cx: ^ui.Context, _: ^Nothing) {
 		if ui.div(cx, {pad = ui.pad_all(8)}) {
 			button: ui.Signal
-			if ui.button_root(cx, "Mark selection", &button, style = {w = ui.px(112), h = ui.px(40)}) {
+			if ui.button(cx, "Mark selection", &button, style = {w = ui.px(112), h = ui.px(40)}) {
 				ui.icon(cx, ICON_TREE, {
 					text_size = 28, text_color = GREEN,
 					hover = {text_color = WHITE}, active = {text_color = BLUE}, focused = {text_color = RED},
@@ -120,7 +120,7 @@ only_the_button_children_paint_their_hover_held_and_keyboard_focus_colors :: pro
 an_interactive_child_and_its_content_paint_the_childs_own_state :: proc(t: ^testing.T) {
 	build :: proc(cx: ^ui.Context, child: ^ui.Signal) {
 		root: ui.Signal
-		if ui.button_root(cx, "Tools", &root, style = {w = ui.px(36), h = ui.px(16)}) {
+		if ui.button(cx, "Tools", &root, style = {w = ui.px(36), h = ui.px(16)}) {
 			if ui.div(cx, {w = ui.px(16), h = ui.px(16), bg = RED, hover = {bg = BLUE}, active = {bg = GREEN}}) {
 				if ui.div(cx, {w = ui.px(4), h = ui.px(4), bg = GREEN, active = {bg = WHITE}}) {}
 				child^ = ui.interact(cx)

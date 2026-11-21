@@ -4,7 +4,6 @@ import "core:strings"
 import "core:testing"
 import "odgx:ui"
 import "odgx:uitest"
-import "odgx:widgets"
 
 Focus_App :: struct {
 	preset_clicks, composed_clicks: int,
@@ -12,18 +11,18 @@ Focus_App :: struct {
 
 focus_build :: proc(cx: ^ui.Context, s: ^Focus_App) {
 	if ui.v_flex(cx, {pad = ui.pad_all(8), gap = 6}) {
-		if widgets.button(cx, "One", icon = ICON_TREE).clicked {s.preset_clicks += 1}
+		if test_button(cx, "One").clicked {s.preset_clicks += 1}
 		button: ui.Signal
-		if ui.button_root(cx, "Archive selection", &button) {
+		if ui.button(cx, "Archive selection", &button) {
 			ui.icon(cx, ICON_TREE)
 			ui.label(cx, "Move")
 		}
 		if button.clicked {s.composed_clicks += 1}
-		widgets.button(cx, "Off", disabled = true)
-		if ui.button_root(cx, "Unavailable", &button, disabled = true, take_focus = true) {
+		test_button(cx, "Off", disabled = true)
+		if ui.button(cx, "Unavailable", &button, disabled = true, take_focus = true) {
 			ui.label(cx, "Offline")
 		}
-		widgets.button(cx, "Three", kind = .Outlined)
+		test_button(cx, "Three")
 	}
 }
 

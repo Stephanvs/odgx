@@ -10,7 +10,7 @@ Fade_App :: struct {
 }
 
 fade_build :: proc(cx: ^ui.Context, s: ^Fade_App) {
-	if s.shown {ui.button(cx, "Fade", kind = .Filled)}
+	if s.shown {test_button(cx, "Fade", style = filled_test_style(cx))}
 }
 
 // The first Rect instance is the button's fill.
@@ -118,7 +118,7 @@ a_box_that_appears_under_the_pointer_starts_with_its_hover_look :: proc(t: ^test
 
 // A black button whose hover look is black too and whose active look is red.
 press_fade_build :: proc(cx: ^ui.Context, _: ^Nothing) {
-	ui.button(cx, "Press", style = {bg = {0, 0, 0, 255}, hover = {bg = ui.Color{0, 0, 0, 255}}, active = {bg = ui.Color{255, 0, 0, 255}}})
+	test_button(cx, "Press", style = {bg = {0, 0, 0, 255}, hover = {bg = ui.Color{0, 0, 0, 255}}, active = {bg = ui.Color{255, 0, 0, 255}}})
 }
 
 // The press frame steps toward the target the active fade had before it, 0,

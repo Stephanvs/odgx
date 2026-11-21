@@ -132,7 +132,7 @@ clicky_build :: proc(cx: ^ui.Context, s: ^Counter) {
 	if ui.v_flex(cx, {gap = 4, pad = ui.pad_all(4), hover = {bg = {40, 40, 40, 255}}}) {
 		ui.interact(cx, {.Scroll})
 		ui.label(cx, "Static text")
-		if ui.button(cx, "Add").clicked {s.count += 1}
+		if test_button(cx, "Add").clicked {s.count += 1}
 	}
 }
 
@@ -205,7 +205,7 @@ Copies_App :: struct {
 }
 
 copies_build :: proc(cx: ^ui.Context, s: ^Copies_App) {
-	if ui.button(cx, "Copy").clicked {
+	if test_button(cx, "Copy").clicked {
 		for i in 0 ..< s.copies {ui.clipboard_set(cx, fmt.tprint(i))}
 	}
 }

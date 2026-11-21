@@ -132,11 +132,11 @@ bubble_build :: proc(cx: ^ui.Context, s: ^Bubble_App) {
 		if ui.v_flex(cx) {
 			ui.key_context(cx, "Inner")
 			if ui.action(cx, Cmd.Save) {s.inner += 1}
-			ui.button(cx, "Deep")
+			test_button(cx, "Deep")
 		}
-		ui.button(cx, "Shallow")
+		test_button(cx, "Shallow")
 	}
-	ui.button(cx, "Top")
+	test_button(cx, "Top")
 }
 
 @(test)
@@ -191,7 +191,7 @@ inner_build :: proc(cx: ^ui.Context, s: ^Inner_App) {
 	if ui.action(cx, Cmd.Save_All) {s.save_all += 1}
 	if ui.v_flex(cx) {
 		ui.key_context(cx, "Inner")
-		ui.button(cx, "Deep")
+		test_button(cx, "Deep")
 	}
-	ui.button(cx, "Shallow")
+	test_button(cx, "Shallow")
 }

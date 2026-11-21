@@ -198,7 +198,7 @@ title_bar :: proc(cx: ^ui.Context, app: ^Workbench) {
 		ui.label(cx, "canopy", {text_color = th.colors.text_muted})
 		ui.spacer(cx)
 		s: ui.Signal
-		if ui.button_root(cx, "Commands", &s, style = {
+		if ui.button(cx, "Commands", &s, style = {
 			w = ui.px(28), h = ui.px(28), align = .Center, justify = .Center, cursor = .Pointer,
 			focused = {bg = th.colors.element_selected},
 		}) {

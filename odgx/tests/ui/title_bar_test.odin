@@ -15,7 +15,7 @@ title_build :: proc(cx: ^ui.Context, s: ^Title_App) {
 	if ui.title_bar(cx) {
 		ui.label(cx, "App")
 		ui.spacer(cx)
-		if ui.button(cx, "Run", style = {w = ui.px(60)}).clicked {s.runs += 1}
+		if test_button(cx, "Run", style = {w = ui.px(60)}).clicked {s.runs += 1}
 	}
 }
 
@@ -48,7 +48,7 @@ a_window_without_a_title_bar_publishes_no_regions :: proc(t: ^testing.T) {
 	uitest.init(&h, {size = {400, 300}})
 	defer uitest.destroy(&h)
 	s: Title_App
-	r := uitest.run(&h, &s, proc(cx: ^ui.Context, s: ^Title_App) {ui.button(cx, "Run")})
+	r := uitest.run(&h, &s, proc(cx: ^ui.Context, s: ^Title_App) {test_button(cx, "Run")})
 	testing.expect_value(t, r.out.region_count, 0)
 }
 

@@ -37,17 +37,10 @@ ICON_NONE :: Icon(0)
 // Buttons.
 // ---------------------------------------------------------------------------
 
-Button_Kind :: enum u8 {
-	Subtle, // Zed's default: transparent until hovered (ghost element colors)
-	Filled, // element colors
-	Outlined,
-	Transparent, // only the foreground changes on hover
-}
-
 // Opens one named button. The root uses the supplied style verbatim. Its
 // children can read the signal immediately and paint their own state looks.
-@(deferred_in_out = _button_root_end)
-button_root :: proc(
+@(deferred_in_out = _button_end)
+button :: proc(
 	cx: ^Context,
 	name: string,
 	signal: ^Signal,
@@ -83,131 +76,8 @@ button_root :: proc(
 }
 
 @(private)
-_button_root_end :: proc(cx: ^Context, _: string, _: ^Signal, _: Style, _: bool, _: bool, _: Id_Source, _: runtime.Source_Code_Location, opened: bool) {
+_button_end :: proc(cx: ^Context, _: string, _: ^Signal, _: Style, _: bool, _: bool, _: Id_Source, _: runtime.Source_Code_Location, opened: bool) {
 	if opened {close_box(cx)}
-}
-
-// Zed's Button: an optional icon and a label in one box, theme.metrics.button_height
-// tall, radius_sm corners. A tab stop; Std.Activate clicks it. A disabled button
-// has no Click sense, so it cannot be clicked (RAD's Disabled was visual only).
-//
-// `name` is the accessible name when the label does not say what the button
-// does, which is always the case for an icon-only button (label = ""). Empty =
-// the label. A button with neither is an Unnamed_Control finding.
-//
-// The kind supplies the colors and looks. `style` supplies layout, and any
-// color or look it sets wins over the kind's. A press or take_focus asks for
-// focus (Focus_Priority.Explicit). A disabled button reports no press and no
-// click, even when the previous frame routed one to it.
-button :: proc(
-	cx: ^Context,
-	label: string,
-	kind := Button_Kind.Subtle,
-	icon := ICON_NONE,
-	name := "",
-	disabled := false,
-	take_focus := false,
-	style := Style{},
-	id: Id_Source = nil,
-	loc := #caller_location,
-) -> (signal: Signal) {
-	root, caption, glyph := button_styles(theme(cx), kind, disabled, style)
-	if button_root(cx, name if name != "" else label, &signal, root, disabled, take_focus, id, loc) {
-		button_content(cx, label, icon, caption, glyph, loc)
-	}
-	return
-}
-
-@(private = "file")
-button_content :: proc(cx: ^Context, caption: string, glyph: Icon, caption_style, glyph_style: Style, loc: runtime.Source_Code_Location) {
-	if glyph != ICON_NONE {icon(cx, glyph, glyph_style, loc)}
-	if caption != "" {label(cx, caption, caption_style, loc)}
-}
-
-// Resolves the stock styles for a button root, its label, and its icon.
-button_styles :: proc(th: ^Theme, kind := Button_Kind.Subtle, disabled := false, style := Style{}) -> (root, caption, glyph: Style) {
-	look := button_look(&th.colors, kind, disabled)
-	st := style
-	st.dir = .Row
-	if st.h == {} {st.h = px(th.metrics.button_height)}
-	if st.pad == {} {st.pad = pad_xy(8, 0)}
-	if st.gap == 0 {st.gap = 4}
-	if st.radius == 0 {st.radius = th.metrics.radius_sm}
-	if st.align == .Start {st.align = .Center}
-	if st.cursor == .Arrow {st.cursor = .Not_Allowed if disabled else .Pointer}
-	if st.bg == {} {st.bg = look.box.bg}
-	if st.border == {} && st.border_w == 0 {st.border, st.border_w = look.box.border, look.box.border_w}
-	// A kind without a border gets an invisible one for the focus look to show.
-	if st.border_w == 0 {st.border, st.border_w = transparent(th.colors.border_focused), 1}
-	if !paint_delta_set(st.hover) {st.hover = look.box.hover}
-	if !paint_delta_set(st.active) {st.active = look.box.active}
-	if !paint_delta_set(st.focused) {st.focused = {border = th.colors.border_focused}}
-
-	return st, foreground(style, look.text, look.text_hover), foreground(style, look.icon, look.icon_hover)
-}
-
-// The style of a button's label or icon: the kind's colors, and the text
-// colors of the button's style where it sets them, its looks included.
-@(private = "file")
-foreground :: proc(style: Style, color: Color, hover: Maybe(Color)) -> Style {
-	fg := Style {
-		text_color = style.text_color if style.text_color != {} else color,
-		hover      = {text_color = hover},
-		active     = {text_color = hover},
-		focused    = {text_color = style.focused.text_color},
-	}
-	if c, set := style.hover.text_color.?; set {fg.hover.text_color = c}
-	if c, set := style.active.text_color.?; set {fg.active.text_color = c}
-	return fg
-}
-
-// `c` with no alpha: a border that is there for a look to fade it in.
-@(private)
-transparent :: proc(c: Color) -> Color {
-	out := c
-	out.a = 0
-	return out
-}
-
-// A button kind's colors, from Zed's ButtonLike styles. The foreground looks
-// are nil for every kind but Transparent, whose hover only mutes the
-// foreground.
-@(private = "file")
-Button_Look :: struct {
-	box:        Style,
-	text:       Color,
-	icon:       Color,
-	text_hover: Maybe(Color),
-	icon_hover: Maybe(Color),
-}
-
-@(private = "file")
-button_look :: proc(c: ^Theme_Colors, kind: Button_Kind, disabled: bool) -> (l: Button_Look) {
-	l.text, l.icon = c.text, c.icon
-	if disabled {
-		l.text, l.icon = c.text_disabled, c.icon_disabled
-		switch kind {
-		case .Subtle:
-			l.box.bg = c.ghost_element_disabled
-		case .Filled:
-			l.box.bg = c.element_disabled
-		case .Outlined:
-			l.box.bg, l.box.border, l.box.border_w = c.element_disabled, c.border_disabled, 1
-		case .Transparent:
-		}
-		return
-	}
-	switch kind {
-	case .Subtle:
-		l.box = {bg = c.ghost_element_background, hover = {bg = c.ghost_element_hover}, active = {bg = c.ghost_element_active}}
-	case .Filled:
-		l.box = {bg = c.element_background, hover = {bg = c.element_hover}, active = {bg = c.element_active}}
-	case .Outlined:
-		l.box = {bg = c.ghost_element_background, border = c.border_variant, border_w = 1, hover = {bg = c.ghost_element_hover, border = c.border}, active = {bg = c.ghost_element_active, border = c.border}}
-	case .Transparent:
-		l.text_hover, l.icon_hover = c.text_muted, c.icon_muted
-	}
-	return
 }
 
 // The chord bound to `a`, drawn as key caps (Zed's KeyBinding). Nothing when
@@ -1004,7 +874,7 @@ list_item :: proc(cx: ^Context, selected := false, disabled := false, style := S
 	if st.bg == {} && selected {st.bg = th.colors.ghost_element_selected}
 	if st.border == {} && st.border_w == 0 {
 		st.border_w = 1
-		st.border = th.colors.border_focused if selected && list_focused else transparent(th.colors.border_focused)
+		st.border = th.colors.border_focused if selected && list_focused else Color{th.colors.border_focused.r, th.colors.border_focused.g, th.colors.border_focused.b, 0}
 	}
 	if !disabled {
 		if !paint_delta_set(st.hover) && !selected {st.hover = {bg = th.colors.ghost_element_hover}}

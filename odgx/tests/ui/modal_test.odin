@@ -17,13 +17,13 @@ Modal_App :: struct {
 // and y = (300 - 86) / 5.
 modal_build :: proc(cx: ^ui.Context, s: ^Modal_App) {
 	if ui.v_flex(cx, {w = ui.grow(), h = ui.grow(), pad = ui.pad_all(10), gap = 6}) {
-		if ui.button(cx, "Open").clicked {ui.popup_open(cx, &s.dialog)}
-		if ui.button(cx, "Below").clicked {s.below += 1}
+		if test_button(cx, "Open").clicked {ui.popup_open(cx, &s.dialog)}
+		if test_button(cx, "Below").clicked {s.below += 1}
 	}
 	if ui.modal(cx, &s.dialog, {w = ui.px(200)}) {
 		ui.text_field(cx, &s.name, placeholder = "Name")
 		ui.text_field(cx, &s.note, placeholder = "Note")
-		if ui.button(cx, "Done").clicked {
+		if test_button(cx, "Done").clicked {
 			s.done += 1
 			ui.popup_close(cx, &s.dialog)
 		}
@@ -167,7 +167,7 @@ stacked_build :: proc(cx: ^ui.Context, s: ^Stacked_App) {
 		ui.popup_open(cx, &s.upper)
 	}
 	if ui.modal(cx, &s.lower) {ui.text_field(cx, &s.lower_field, placeholder = "Lower")}
-	if ui.modal(cx, &s.upper) {ui.button(cx, "Upper")}
+	if ui.modal(cx, &s.upper) {test_button(cx, "Upper")}
 }
 
 @(test)
@@ -257,7 +257,7 @@ Scrolled_Modal_App :: struct {
 // A button above a 240 px list of 100 rows; the button opens a modal.
 scrolled_modal_build :: proc(cx: ^ui.Context, s: ^Scrolled_Modal_App) {
 	if ui.v_flex(cx) {
-		if ui.button(cx, "Open").clicked {ui.popup_open(cx, &s.dialog)}
+		if test_button(cx, "Open").clicked {ui.popup_open(cx, &s.dialog)}
 		if ui.uniform_list(cx, &s.list, 100, style = {w = ui.px(200), h = ui.px(240)}) {
 			for row in s.list.visible.first ..< s.list.visible.end {
 				if ui.list_item(cx, id = row) {ui.label(cx, "Row")}

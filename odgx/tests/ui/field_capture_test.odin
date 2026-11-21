@@ -17,8 +17,8 @@ capture_build :: proc(cx: ^ui.Context, s: ^Capture_App) {
 	if ui.v_flex(cx, {w = ui.grow(), h = ui.grow(), pad = ui.pad_all(12), gap = 10, bg = ui.theme(cx).colors.panel_background}) {
 		ui.text_field(cx, &s.field, placeholder = "Filter symbols", style = {w = ui.px(240)})
 		if ui.h_flex(cx, {gap = 6}) {
-			ui.button(cx, "Cancel")
-			ui.button(cx, "Save", kind = .Filled)
+			test_button(cx, "Cancel")
+			test_button(cx, "Save", style = filled_test_style(cx))
 		}
 	}
 }

@@ -16,7 +16,7 @@ Faded_Canvas_App :: struct {
 // frame, on the right a square of the same color from a retained layer.
 faded_canvas_build :: proc(cx: ^ui.Context, s: ^Faded_Canvas_App) {
 	if ui.v_flex(cx, {w = ui.grow(), h = ui.grow(), pad = ui.pad_all(10)}) {
-		opener := ui.button(cx, "Open", style = {w = ui.px(120)})
+		opener := test_button(cx, "Open", style = {w = ui.px(120)})
 		if opener.right_clicked {ui.popup_open(cx, &s.menu)}
 		if ui.context_menu(cx, &s.menu) {
 			if ui.canvas(cx, {w = ui.px(60), h = ui.px(30)}) {

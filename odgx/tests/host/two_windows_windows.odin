@@ -53,7 +53,9 @@ build_first :: proc(cx: ^ui.Context, app: ^Windows_App) {
 		}
 	}
 	if !ui.settling(cx) && app.frames[0] == app.close_first_at {post_close(win32.L(FIRST_TITLE))}
-	if ui.button(cx, "Hover").hovered {app.hovered = true}
+	signal: ui.Signal
+	if ui.button(cx, "Hover", &signal, style = {w = ui.px(60), h = ui.px(22), hover = {bg = ui.Color{54, 60, 70, 255}}}) {ui.label(cx, "Hover")}
+	if signal.hovered {app.hovered = true}
 }
 
 build_second :: proc(cx: ^ui.Context, app: ^Windows_App) {

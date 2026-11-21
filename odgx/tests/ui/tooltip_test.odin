@@ -10,7 +10,7 @@ Tip_App :: struct {
 
 tip_build :: proc(cx: ^ui.Context, s: ^Tip_App) {
 	if ui.v_flex(cx, {pad = ui.pad_all(10)}) {
-		save := ui.button(cx, "Save")
+		save := test_button(cx, "Save")
 		if save.clicked {s.saves += 1}
 		ui.tooltip(cx, save.id, "Save the file")
 	}
@@ -66,7 +66,7 @@ a_tooltip_shows_after_its_delay_on_a_deadline_and_a_press_hides_it :: proc(t: ^t
 
 disabled_tip_build :: proc(cx: ^ui.Context, _: ^Nothing) {
 	if ui.v_flex(cx, {pad = ui.pad_all(10)}) {
-		save := ui.button(cx, "Save", disabled = true)
+		save := test_button(cx, "Save", disabled = true)
 		ui.tooltip(cx, save.id, "Nothing to save")
 	}
 }

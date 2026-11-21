@@ -60,7 +60,9 @@ Keys_App :: struct {
 }
 
 build_keys :: proc(cx: ^ui.Context, state: ^Keys_App) {
-	if ui.button(cx, "Press").clicked {state.clicks += 1}
+	signal: ui.Signal
+	if ui.button(cx, "Press", &signal, style = {w = ui.px(60), h = ui.px(22)}) {ui.label(cx, "Press")}
+	if signal.clicked {state.clicks += 1}
 	if !ui.settling(cx) {
 		state.frames += 1
 		found, visible := window_titled(win32.L(KEYS_TITLE))

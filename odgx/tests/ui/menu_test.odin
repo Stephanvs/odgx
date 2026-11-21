@@ -15,8 +15,8 @@ MENU_ITEMS :: [4]string{"Cut", "Copy", "Paste", "Delete"}
 
 menu_keys_build :: proc(cx: ^ui.Context, s: ^Menu_Keys_App) {
 	if ui.v_flex(cx, {w = ui.grow(), h = ui.grow(), pad = ui.pad_all(10), gap = 6}) {
-		if ui.button(cx, "Owner", style = {w = ui.px(120)}).right_clicked {ui.popup_open(cx, &s.menu)}
-		ui.button(cx, "Other")
+		if test_button(cx, "Owner", style = {w = ui.px(120)}).right_clicked {ui.popup_open(cx, &s.menu)}
+		test_button(cx, "Other")
 		if ui.context_menu(cx, &s.menu) {
 			items := MENU_ITEMS
 			for name, i in items {

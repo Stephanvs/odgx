@@ -12,7 +12,7 @@ Menu_App :: struct {
 
 menu_build :: proc(cx: ^ui.Context, s: ^Menu_App) {
 	if ui.v_flex(cx, {w = ui.grow(), h = ui.grow(), pad = ui.pad_all(10)}) {
-		below := ui.button(cx, "Below", style = {w = ui.px(120)})
+		below := test_button(cx, "Below", style = {w = ui.px(120)})
 		if below.clicked {s.below_clicks += 1}
 		if below.right_clicked {ui.popup_open(cx, &s.menu)}
 		if ui.context_menu(cx, &s.menu) {

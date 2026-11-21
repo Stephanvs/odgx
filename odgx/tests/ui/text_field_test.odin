@@ -23,7 +23,7 @@ field_build :: proc(cx: ^ui.Context, s: ^Field_App) {
 		sig := ui.text_field(cx, &s.field, placeholder = "Search", take_focus = s.take, style = {w = ui.px(200), font = .Mono, text_size = 10})
 		if sig.changed {s.changed += 1}
 		if sig.submitted {s.submitted += 1}
-		ui.button(cx, "After")
+		test_button(cx, "After")
 	}
 }
 

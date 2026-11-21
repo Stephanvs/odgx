@@ -30,7 +30,7 @@ ROW_HOVER :: ui.Color{200, 0, 0, 255}
 row_build :: proc(cx: ^ui.Context, s: ^Row_App) {
 	if ui.h_flex(cx, {w = ui.px(200), h = ui.px(40), pad = ui.pad_all(9), hover = {bg = ROW_HOVER}}) {
 		if ui.interact(cx).clicked {s.row_clicks += 1}
-		if ui.button(cx, "Inner").clicked {s.button_clicks += 1}
+		if test_button(cx, "Inner", style = {hover = {bg = ui.theme(cx).colors.ghost_element_hover}}).clicked {s.button_clicks += 1}
 	}
 }
 
@@ -68,8 +68,8 @@ Pair_App :: struct {
 
 pair_build :: proc(cx: ^ui.Context, s: ^Pair_App) {
 	if ui.h_flex(cx, {gap = 10}) {
-		if ui.button(cx, "One").clicked {s.clicks[0] += 1}
-		if ui.button(cx, "Two").clicked {s.clicks[1] += 1}
+		if test_button(cx, "One").clicked {s.clicks[0] += 1}
+		if test_button(cx, "Two").clicked {s.clicks[1] += 1}
 	}
 }
 
@@ -149,7 +149,7 @@ Double_App :: struct {
 }
 
 double_build :: proc(cx: ^ui.Context, s: ^Double_App) {
-	b := ui.button(cx, "Open")
+	b := test_button(cx, "Open")
 	if b.clicked {s.clicks += 1}
 	if b.double_clicked {s.doubles += 1}
 }
@@ -188,7 +188,7 @@ nested_scroll_build :: proc(cx: ^ui.Context, s: ^Scroll_App) {
 		s.outer += ui.interact(cx, {.Scroll}).scroll
 		if ui.div(cx, {w = ui.px(100), h = ui.px(100), pad = ui.pad_all(30)}) {
 			s.inner += ui.interact(cx, {.Scroll}).scroll
-			ui.button(cx, "On top")
+			test_button(cx, "On top")
 		}
 	}
 }
@@ -264,7 +264,7 @@ burst_build :: proc(cx: ^ui.Context, s: ^Burst_App) {
 	if !ui.settling(cx) {s.frames += 1}
 	if ui.v_flex(cx, {w = ui.px(200), h = ui.px(100)}) {
 		s.pointer = ui.interact(cx, {.Hover}).pointer
-		if ui.button(cx, "Add").clicked {s.count += 1}
+		if test_button(cx, "Add").clicked {s.count += 1}
 	}
 }
 
