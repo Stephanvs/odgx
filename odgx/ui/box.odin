@@ -157,6 +157,10 @@ Role :: enum u8 {
 	Checkbox,
 	Switch,
 	Slider,
+	Radio_Group,
+	Radio,
+	Listbox,
+	Option,
 }
 
 // What a box responds to. Recorded into the frame's hit boxes, which route the
@@ -430,7 +434,7 @@ add_box :: proc(cx: ^Context, style: Style, role: Role, id: Id, loc: runtime.Sou
 	f.boxes[parent].last = index
 	#partial switch role {
 	case .Group, .Label, .Icon, .None, .Canvas:
-		CONTROL_ROLES :: bit_set[Role]{.Button, .Checkbox, .Switch, .Slider}
+		CONTROL_ROLES :: bit_set[Role]{.Button, .Checkbox, .Switch, .Slider, .Radio, .Option}
 		if f.boxes[parent].role in CONTROL_ROLES || f.boxes[parent].fade_from != 0 {
 			f.boxes[index].fade_from = parent
 		}

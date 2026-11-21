@@ -925,6 +925,7 @@ routed_quiet :: proc(r: Routed, hover: Routed) -> Routed {
 Focus_Priority :: enum u8 {
 	Restore, // an overlay closed: give focus back to its opener
 	Autofocus, // a modal opened: its first focusable box
+	Keyboard, // an arrow or navigation key moved between options
 	Explicit, // take_focus = true, or a click on a focusable box
 }
 
@@ -941,6 +942,7 @@ request_focus :: proc(cx: ^Context, id: Id, priority: Focus_Priority) {
 // focus moved.
 //
 //   Explicit   the box it names
+//   Keyboard   the box it names, showing keyboard focus
 //   Autofocus  the first focus stop of the scope it names, or the scope itself
 //              (a modal with nothing to focus takes the keys itself)
 //   Restore    the box it names, or, when the topmost open modal does not
@@ -951,12 +953,14 @@ request_focus :: proc(cx: ^Context, id: Id, priority: Focus_Priority) {
 @(private)
 resolve_focus :: proc(cx: ^Context) -> (moved: bool) {
 	s := &cx.curr.routing
-	for priority in ([3]Focus_Priority{.Explicit, .Autofocus, .Restore}) {
+	for priority in ([?]Focus_Priority{.Explicit, .Keyboard, .Autofocus, .Restore}) {
 		target := cx.focus_requests[priority]
 		if target == 0 {continue}
 		switch priority {
 		case .Explicit:
 			cx.ix.focus_visible = false
+		case .Keyboard:
+			cx.ix.focus_visible = true
 		case .Autofocus:
 			target = first_stop(s, target)
 		case .Restore:

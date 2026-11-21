@@ -75,6 +75,7 @@ CTX_LIST :: "List" // uniform_list
 CTX_MENU :: "Menu" // context_menu
 CTX_PICKER :: "Picker" // declared by the application on a palette's container
 CTX_SLIDER :: "Slider" // arrow and page keys adjust the focused slider
+CTX_CHOICE :: "Choice" // radio groups and single-select listboxes
 
 Keystroke :: struct {
 	key:  Key,
@@ -154,6 +155,12 @@ DEFAULT_BINDINGS := [?]Default_Binding {
 	{"escape", "", .Cancel, ""},
 	{"space", "", .Activate, ""},
 	{"enter", "", .Activate, ""},
+	{"left", "", .Select_Prev, CTX_CHOICE},
+	{"up", "", .Select_Prev, CTX_CHOICE},
+	{"right", "", .Select_Next, CTX_CHOICE},
+	{"down", "", .Select_Next, CTX_CHOICE},
+	{"home", "", .Select_First, CTX_CHOICE},
+	{"end", "", .Select_Last, CTX_CHOICE},
 	{"left", "", .Select_Prev, CTX_SLIDER},
 	{"down", "", .Select_Prev, CTX_SLIDER},
 	{"right", "", .Select_Next, CTX_SLIDER},

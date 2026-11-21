@@ -32,6 +32,7 @@
 //   theme.odin    Zed-derived theme tokens and metrics
 //   widgets.odin  buttons, text fields, lists, tabs, title bar
 //   form_controls.odin  unstyled form controls with application-owned values
+//   choices.odin  radio groups and listboxes
 //   overlay.odin  popups, context menus, modals, tooltips
 //   canvas.odin   custom drawing and retained layers
 package ui
@@ -161,6 +162,7 @@ Context :: struct {
 	stack:          [dynamic]Box_Index, // open boxes, innermost last
 	actions_out:    [dynamic]Window_Action, // kept across passes, in the frame arena: returned, and valid until the next frame
 	focus_requests: [Focus_Priority]Id, // cleared at frame start, kept across passes, resolved after each pass
+	choice:         ^Choice_Build, // innermost radio group or listbox while building its options
 	popups:         [dynamic]^Popup, // open overlay scopes, innermost last; each pointer lives only inside its scope
 	out:            Window_Out,
 	request:        bool, // request_frame was called this frame

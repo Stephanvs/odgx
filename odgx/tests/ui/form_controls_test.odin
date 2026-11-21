@@ -95,3 +95,83 @@ slider_drags_past_its_edges_and_steps_back_from_a_short_last_interval :: proc(t:
 	uitest.run(&h, &s, build)
 	testing.expect_value(t, s.volume, f32(2))
 }
+
+@(test)
+choice_groups_keep_one_tab_stop_and_select_enabled_values_in_display_order :: proc(t: ^testing.T) {
+	App :: struct {
+		density, format: int,
+		disabled, reversed: bool,
+	}
+	build :: proc(cx: ^ui.Context, s: ^App) {
+		signal: ui.Signal
+		if ui.radio_group(cx, "Density", &s.density, disabled = s.disabled) {
+			values := [3]int{40, 90, 10}
+			names := [3]string{"Small", "Medium", "Large"}
+			for i in 0 ..< len(values) {
+				index := len(values) - 1 - i if s.reversed else i
+				value, name := values[index], names[index]
+				if ui.div(cx, id = value) {
+					if ui.radio_option(cx, name, value, &signal, disabled = value == 90) {ui.label(cx, name, {text_size = 14})}
+				}
+			}
+		}
+		if ui.listbox(cx, "Format", &s.format, style = {dir = .Column}) {
+			for name, i in ([3]string{"PNG", "JPEG", "SVG"}) {
+				if ui.option(cx, name, i + 1, &signal, disabled = i == 1) {ui.label(cx, name, {text_size = 14})}
+			}
+		}
+	}
+	h: uitest.Harness
+	uitest.init(&h)
+	defer uitest.destroy(&h)
+	s := App{density = 10, format = 1}
+	uitest.run(&h, &s, build)
+	uitest.key(&h, "tab")
+	uitest.run(&h, &s, build)
+	large, found := uitest.find(&h, {role = .Radio, name = "Large", within = .Radio_Group})
+	testing.expect(t, found && large.checked && large.focused)
+	uitest.key(&h, "right")
+	uitest.run(&h, &s, build)
+	small, _ := uitest.find(&h, {role = .Radio, name = "Small"})
+	testing.expect(t, small.checked && small.focused)
+	testing.expect_value(t, s.density, 40)
+	s.reversed = true
+	uitest.run(&h, &s, build)
+	moved, _ := uitest.find(&h, {role = .Radio, name = "Small"})
+	testing.expect(t, moved.focused && moved.id == small.id)
+	uitest.key(&h, "up")
+	uitest.run(&h, &s, build)
+	testing.expect_value(t, s.density, 10)
+
+	uitest.key(&h, "tab")
+	uitest.run(&h, &s, build)
+	png, _ := uitest.find(&h, {role = .Option, name = "PNG", within = .Listbox})
+	testing.expect(t, png.selected && png.focused)
+	uitest.key(&h, "down")
+	uitest.key(&h, "down")
+	uitest.run(&h, &s, build)
+	svg, _ := uitest.find(&h, {role = .Option, name = "SVG"})
+	testing.expect(t, svg.selected && svg.focused)
+	testing.expect_value(t, s.format, 3)
+	uitest.key(&h, "home")
+	uitest.run(&h, &s, build)
+	testing.expect_value(t, s.format, 1)
+	uitest.click(&h, svg)
+	uitest.run(&h, &s, build)
+	testing.expect_value(t, s.format, 3)
+	jpeg, _ := uitest.find(&h, {role = .Option, name = "JPEG"})
+	uitest.click(&h, jpeg)
+	uitest.run(&h, &s, build)
+	testing.expect_value(t, s.format, 3)
+
+	uitest.key(&h, "shift-tab")
+	uitest.run(&h, &s, build)
+	large, _ = uitest.find(&h, {role = .Radio, name = "Large"})
+	testing.expect(t, large.focused && large.checked)
+	s.disabled = true
+	uitest.key(&h, "end")
+	uitest.run(&h, &s, build)
+	large, _ = uitest.find(&h, {role = .Radio, name = "Large"})
+	testing.expect(t, large.disabled && large.checked && !large.focused)
+	testing.expect_value(t, s.density, 10)
+}
