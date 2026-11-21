@@ -6,6 +6,8 @@ import "odgx:ui"
 import "odgx:uitest"
 import fixtures "odgx:tests"
 
+LIST_THUMB :: ui.List_Scrollbar{width = 6, min_height = 25, inset = 2, style = {bg = {120, 130, 140, 255}}}
+
 List_App :: struct {
 	list:   ui.List_State,
 	count:  int,
@@ -15,10 +17,10 @@ List_App :: struct {
 
 // A 240 px list at the window's top-left holds ten 24 px rows.
 list_build :: proc(cx: ^ui.Context, s: ^List_App) {
-	if ui.uniform_list(cx, &s.list, s.count, style = {w = ui.px(200), h = ui.px(240)}) {
+	if ui.uniform_list(cx, &s.list, s.count, row_height = 24, scrollbar = LIST_THUMB, style = {w = ui.px(200), h = ui.px(240)}) {
 		if ui.action(cx, ui.Std.Confirm) {s.opened += 1}
 		for row in s.list.visible.first ..< s.list.visible.end {
-			if ui.list_item(cx, selected = row == s.list.selected, id = row) {
+			if ui.list_item(cx, selected = row == s.list.selected, style = {w = ui.grow()}, id = row) {
 				if ui.interact(cx).clicked {
 					s.list.selected = row
 					s.clicks += 1
@@ -135,12 +137,12 @@ Nested_App :: struct {
 nested_list_build :: proc(cx: ^ui.Context, s: ^Nested_App) {
 	if ui.uniform_list(cx, &s.outer, 50, row_height = 120, style = {w = ui.px(200), h = ui.px(240)}) {
 		for row in s.outer.visible.first ..< s.outer.visible.end {
-			if ui.list_item(cx, id = row) {
+			if ui.list_item(cx, style = {w = ui.grow()}, id = row) {
 				if row > 0 {
 					ui.label(cx, fmt.tprintf("Outer %d", row))
-				} else if ui.uniform_list(cx, &s.inner, 10, style = {w = ui.grow(), h = ui.px(96)}) {
+				} else if ui.uniform_list(cx, &s.inner, 10, row_height = 24, style = {w = ui.grow(), h = ui.px(96)}) {
 					for inner in s.inner.visible.first ..< s.inner.visible.end {
-						if ui.list_item(cx, id = inner) {ui.label(cx, fmt.tprintf("Inner %d", inner))}
+						if ui.list_item(cx, style = {w = ui.grow()}, id = inner) {ui.label(cx, fmt.tprintf("Inner %d", inner))}
 					}
 				}
 			}
@@ -173,13 +175,13 @@ a_nested_list_keeps_a_run_of_scrolls_and_hands_the_next_run_outward_at_its_end :
 nested_click_build :: proc(cx: ^ui.Context, s: ^Nested_App) {
 	if ui.uniform_list(cx, &s.outer, 50, row_height = 120, style = {w = ui.px(200), h = ui.px(240)}) {
 		for row in s.outer.visible.first ..< s.outer.visible.end {
-			if ui.list_item(cx, id = row) {
+			if ui.list_item(cx, style = {w = ui.grow()}, id = row) {
 				ui.interact(cx)
 				if row > 0 {
 					ui.label(cx, fmt.tprintf("Outer %d", row))
-				} else if ui.uniform_list(cx, &s.inner, 10, style = {w = ui.grow(), h = ui.px(96)}) {
+				} else if ui.uniform_list(cx, &s.inner, 10, row_height = 24, style = {w = ui.grow(), h = ui.px(96)}) {
 					for inner in s.inner.visible.first ..< s.inner.visible.end {
-						if ui.list_item(cx, id = inner) {
+						if ui.list_item(cx, style = {w = ui.grow()}, id = inner) {
 							ui.interact(cx)
 							ui.label(cx, fmt.tprintf("Inner %d", inner))
 						}
@@ -215,9 +217,9 @@ Growing_List_App :: struct {
 
 // A list that grows to the window's height; its rows are 24 px.
 growing_list_build :: proc(cx: ^ui.Context, s: ^Growing_List_App) {
-	if ui.uniform_list(cx, &s.list, 100, style = {w = ui.px(200), h = ui.grow()}) {
+	if ui.uniform_list(cx, &s.list, 100, row_height = 24, style = {w = ui.px(200), h = ui.grow()}) {
 		for row in s.list.visible.first ..< s.list.visible.end {
-			if ui.list_item(cx, id = row) {ui.label(cx, fmt.tprintf("Row %d", row))}
+			if ui.list_item(cx, style = {w = ui.grow()}, id = row) {ui.label(cx, fmt.tprintf("Row %d", row))}
 		}
 	}
 }
@@ -248,9 +250,9 @@ Sized_List_App :: struct {
 }
 
 sized_list_build :: proc(cx: ^ui.Context, s: ^Sized_List_App) {
-	if ui.uniform_list(cx, &s.list, 100, style = {w = ui.px(200), h = s.h}) {
+	if ui.uniform_list(cx, &s.list, 100, row_height = 24, scrollbar = LIST_THUMB, style = {w = ui.px(200), h = s.h}) {
 		for row in s.list.visible.first ..< s.list.visible.end {
-			if ui.list_item(cx, id = row) {ui.label(cx, "Row")}
+			if ui.list_item(cx, style = {w = ui.grow()}, id = row) {ui.label(cx, "Row")}
 		}
 	}
 }
@@ -311,9 +313,9 @@ Clipped_List_App :: struct {
 // A 240 px list inside a container that clips it to its top 48 px.
 clipped_list_build :: proc(cx: ^ui.Context, s: ^Clipped_List_App) {
 	if ui.div(cx, {w = ui.px(200), h = ui.px(48), clip = true}) {
-		if ui.uniform_list(cx, &s.list, 100, style = {w = ui.px(200), h = ui.px(240)}) {
+		if ui.uniform_list(cx, &s.list, 100, row_height = 24, scrollbar = LIST_THUMB, style = {w = ui.px(200), h = ui.px(240)}) {
 			for row in s.list.visible.first ..< s.list.visible.end {
-				if ui.list_item(cx, id = row) {ui.label(cx, "Row")}
+				if ui.list_item(cx, style = {w = ui.grow()}, id = row) {ui.label(cx, "Row")}
 			}
 		}
 	}

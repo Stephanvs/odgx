@@ -130,9 +130,9 @@ Disabled_Rows_App :: struct {
 
 // A 240 px list of 100 disabled rows that hold only a label.
 disabled_rows_build :: proc(cx: ^ui.Context, s: ^Disabled_Rows_App) {
-	if ui.uniform_list(cx, &s.list, 100, style = {w = ui.px(200), h = ui.px(240)}) {
+	if ui.uniform_list(cx, &s.list, 100, row_height = 24, style = {w = ui.px(200), h = ui.px(240)}) {
 		for row in s.list.visible.first ..< s.list.visible.end {
-			if ui.list_item(cx, disabled = true, id = row) {ui.label(cx, "Row")}
+			if ui.list_item(cx, disabled = true, style = {w = ui.grow()}, id = row) {ui.label(cx, "Row")}
 		}
 	}
 }

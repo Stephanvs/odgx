@@ -8,9 +8,9 @@ import fixtures "odgx:tests"
 
 // A list that fills the window: 24 px rows.
 filling_list_build :: proc(cx: ^ui.Context, s: ^List_App) {
-	if ui.uniform_list(cx, &s.list, s.count, style = {w = ui.grow(), h = ui.grow()}) {
+	if ui.uniform_list(cx, &s.list, s.count, row_height = 24, style = {w = ui.grow(), h = ui.grow()}) {
 		for row in s.list.visible.first ..< s.list.visible.end {
-			if ui.list_item(cx, id = row) {ui.label(cx, fmt.tprintf("Row %d", row))}
+			if ui.list_item(cx, style = {w = ui.grow()}, id = row) {ui.label(cx, fmt.tprintf("Row %d", row))}
 		}
 	}
 }

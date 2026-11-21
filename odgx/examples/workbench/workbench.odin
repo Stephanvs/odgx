@@ -228,7 +228,7 @@ symbol_panel :: proc(cx: ^ui.Context, app: ^Workbench, focus_filter: bool) {
 		// Only the rows in `app.list.visible` are built. The list owns scrolling,
 		// the scrollbar, and Up/Down/Page/Home/End while it has focus; the
 		// application owns `app.list` itself.
-		if ui.uniform_list(cx, &app.list, count = len(app.filtered), style = {w = ui.grow(), h = ui.grow()}) {
+		if ui.uniform_list(cx, &app.list, len(app.filtered), th.metrics.row_height, list_scrollbar(th), style = {w = ui.grow(), h = ui.grow()}) {
 			// Bindings in the "List" context reach this scope while the list has focus.
 			if ui.action(cx, ui.Std.Confirm) && len(app.filtered) > 0 {
 				open_symbol(app, app.filtered[app.list.selected])
@@ -239,11 +239,13 @@ symbol_panel :: proc(cx: ^ui.Context, app: ^Workbench, focus_filter: bool) {
 			show_menu := ui.action(cx, Cmd.Show_Symbol_Menu) && len(app.filtered) > 0
 			selected_rect: ui.Rect // where the selected row was laid out, for a menu opened from the keyboard
 
+			focused := ui.interact(cx, {}).focused
 			for row in app.list.visible.first ..< app.list.visible.end {
 				sym := &app.symbols[app.filtered[row]]
 				// A loop needs an id. The symbol's own id keeps hover state with
 				// the symbol when the filter reorders the rows.
-				if ui.list_item(cx, selected = row == app.list.selected, id = int(sym.id)) {
+				selected := row == app.list.selected
+				if ui.list_item(cx, selected = selected, style = list_row_style(th, selected, focused), id = int(sym.id)) {
 					s := ui.interact(cx)
 					ui.icon(cx, kind_icon(sym.kind), {text_color = kind_color(th, sym.kind)})
 					ui.label(cx, sym.name)
@@ -356,10 +358,13 @@ command_palette :: proc(cx: ^ui.Context, app: ^Workbench) {
 		if q.submitted && len(p.matches) > 0 {chosen = p.list.selected}
 
 		ui.divider(cx, {w = ui.grow(), h = ui.px(1), border = ui.theme(cx).colors.border_variant, border_w = 1, sides = {.Top}})
-		if ui.uniform_list(cx, &p.list, count = len(p.matches), style = {w = ui.grow(), h = ui.fit(max = 360)}) {
+		th := ui.theme(cx)
+		if ui.uniform_list(cx, &p.list, len(p.matches), th.metrics.row_height, list_scrollbar(th), style = {w = ui.grow(), h = ui.fit(max = 360)}) {
+			focused := ui.interact(cx, {}).focused
 			for i in p.list.visible.first ..< p.list.visible.end {
 				cmd := p.matches[i]
-				if ui.list_item(cx, selected = i == p.list.selected, id = int(cmd)) {
+				selected := i == p.list.selected
+				if ui.list_item(cx, selected = selected, style = list_row_style(th, selected, focused), id = int(cmd)) {
 					s := ui.interact(cx)
 					ui.label(cx, CMD_TITLES[cmd])
 					ui.spacer(cx)

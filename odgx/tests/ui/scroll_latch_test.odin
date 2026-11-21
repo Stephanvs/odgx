@@ -16,7 +16,7 @@ overlay_list_build :: proc(cx: ^ui.Context, s: ^Overlay_List_App) {
 	rows :: proc(cx: ^ui.Context, s: ^Overlay_List_App) {
 		if ui.uniform_list(cx, &s.list, 100, row_height = 20, style = {w = ui.px(100), h = ui.px(80)}) {
 			for row in s.list.visible.first ..< s.list.visible.end {
-				if ui.list_item(cx, id = row) {ui.label(cx, "Row")}
+				if ui.list_item(cx, style = {w = ui.grow()}, id = row) {ui.label(cx, "Row")}
 			}
 		}
 	}

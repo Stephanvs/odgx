@@ -260,9 +260,9 @@ Scrolled_Modal_App :: struct {
 scrolled_modal_build :: proc(cx: ^ui.Context, s: ^Scrolled_Modal_App) {
 	if ui.v_flex(cx) {
 		if test_button(cx, "Open").clicked {ui.popup_open(cx, &s.dialog)}
-		if ui.uniform_list(cx, &s.list, 100, style = {w = ui.px(200), h = ui.px(240)}) {
+		if ui.uniform_list(cx, &s.list, 100, row_height = 24, style = {w = ui.px(200), h = ui.px(240)}) {
 			for row in s.list.visible.first ..< s.list.visible.end {
-				if ui.list_item(cx, id = row) {ui.label(cx, "Row")}
+				if ui.list_item(cx, style = {w = ui.grow()}, id = row) {ui.label(cx, "Row")}
 			}
 		}
 	}
