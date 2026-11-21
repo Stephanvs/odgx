@@ -546,7 +546,7 @@ first_difference :: proc(a, b: []Box, a_canvases, b_canvases: []Canvas_Rec) -> (
 		if x.id != y.id || x.parent != y.parent || x.role != y.role || x.layer != y.layer {
 			return {reason = .Structure, id = y.id, loc = y.loc}, true
 		}
-		if x.style != y.style || x.label != y.label || x.name != y.name || x.flags != y.flags || x.senses != y.senses || x.scroll != y.scroll || x.scroll_room != y.scroll_room || x.key_context != y.key_context || x.float != y.float || x.deco != y.deco {
+		if x.style != y.style || x.label != y.label || x.name != y.name || x.range_value != y.range_value || x.flags != y.flags || x.senses != y.senses || x.scroll != y.scroll || x.scroll_room != y.scroll_room || x.key_context != y.key_context || x.float != y.float || x.deco != y.deco {
 			return {reason = .Content, id = y.id, loc = y.loc}, true
 		}
 		recorded, again := a_canvases[x.canvas], b_canvases[y.canvas]

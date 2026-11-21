@@ -347,6 +347,7 @@ Node :: struct {
 	hovered:  bool,
 	selected: bool,
 	checked:  bool,
+	range_value: ui.Slider_Value, // numeric state when role is Slider
 	disabled: bool,
 }
 
@@ -418,6 +419,7 @@ node_of :: proc(h: ^Harness, f: ^ui.Frame, i: ui.Box_Index, allocator := context
 		hovered = hovered(h, b.id),
 		selected = .Selected in b.flags,
 		checked = .Checked in b.flags,
+		range_value = b.range_value,
 		disabled = .Disabled in b.flags,
 	}
 }
@@ -491,6 +493,7 @@ dump_tree :: proc(h: ^Harness, allocator := context.allocator) -> string {
 			if b.id != 0 && h.cx.ix.focused == b.id {strings.write_string(&sb, " focused")}
 			if .Selected in b.flags {strings.write_string(&sb, " selected")}
 			if .Checked in b.flags {strings.write_string(&sb, " checked")}
+			if b.role == .Slider {fmt.sbprintf(&sb, " value %v [%v, %v]", b.range_value.value, b.range_value.min, b.range_value.max)}
 			if .Disabled in b.flags {strings.write_string(&sb, " disabled")}
 			strings.write_byte(&sb, '\n')
 

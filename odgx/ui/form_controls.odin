@@ -1,6 +1,7 @@
 package ui
 
 import "base:runtime"
+import "core:math"
 import "core:strings"
 
 // Opens a named interaction owner. Passive children inherit its paint state.
@@ -67,5 +68,73 @@ open_check :: proc(
 
 @(private)
 _check_end :: proc(cx: ^Context, _: string, _: ^bool, _: ^Signal, _: Style, _: bool, _: bool, _: Id_Source, _: runtime.Source_Code_Location, opened: bool) {
+	if opened {close_box(cx)}
+}
+
+// Inclusive slider endpoints and a positive step measured from min. Both
+// endpoints are reachable even when the last interval is shorter than step.
+Slider_Range :: struct {
+	min, max, step: f32,
+}
+
+// The range and current value published by a box with the Slider role.
+Slider_Value :: struct {
+	using bounds: Slider_Range,
+	value: f32,
+}
+
+// Opens a horizontal slider. A primary press or drag maps the root's full width
+// onto bounds. Arrows move one step, Page Up/Down ten, and Home/End go to the
+// endpoints. The caller supplies a finite, in-range value and paints the result
+// inside the root. The control borrows value only for this call.
+@(deferred_in_out = _slider_end)
+slider :: proc(
+	cx: ^Context, name: string, value: ^f32, bounds: Slider_Range, signal: ^Signal,
+	style := Style{}, disabled := false, take_focus := false, id: Id_Source = nil, loc := #caller_location,
+) -> bool {
+	assert(bounds.max > bounds.min && bounds.step > 0 && !math.is_inf(bounds.min) && !math.is_inf(bounds.max) && !math.is_inf(bounds.step))
+	assert(value^ >= bounds.min && value^ <= bounds.max)
+	b := open_control(cx, .Slider, name, signal, style, disabled, take_focus, id, loc, {.Hover, .Click, .Focus, .Drag}, activate = false)
+	if b == nil {return false}
+	if !disabled {
+		key_context(cx, CTX_SLIDER)
+		width := signal.rect.max.x - signal.rect.min.x
+		if cx.pass == 0 && width > 0 && (signal.held || cx.routed.released[.Left] == signal.id) {
+			fraction := clamp(f64(signal.pointer.x - signal.rect.min.x) / f64(width), 0, 1)
+			extent := f64(bounds.max) - f64(bounds.min)
+			offset := fraction * extent
+			tick := math.round(offset / f64(bounds.step)) * f64(bounds.step)
+			// The upper endpoint can be nearer than the nearest regular tick.
+			next := bounds.max if extent - offset <= abs(tick - offset) else f32(f64(bounds.min) + tick)
+			if next != value^ {
+				value^ = next
+				cx.curr.consumed_input = true
+			}
+		}
+		if action(cx, Std.Select_Prev) {value^ = slider_step(value^, bounds, -1)}
+		if action(cx, Std.Select_Next) {value^ = slider_step(value^, bounds, +1)}
+		if action(cx, Std.Page_Down) {value^ = slider_step(value^, bounds, -10)}
+		if action(cx, Std.Page_Up) {value^ = slider_step(value^, bounds, +10)}
+		if action(cx, Std.Select_First) {value^ = bounds.min}
+		if action(cx, Std.Select_Last) {value^ = bounds.max}
+	}
+	b.range_value = {bounds, value^}
+	return true
+}
+
+@(private = "file")
+slider_step :: proc(value: f32, bounds: Slider_Range, count: int) -> f32 {
+	start, step := f64(bounds.min), f64(bounds.step)
+	index := math.round((f64(value) - start) / step)
+	nearest := f32(start + index * step)
+	// When starting between ticks, the first step reaches the next tick in
+	// the requested direction. Comparing stored f32s avoids repeating a tick.
+	if count < 0 && nearest < value {index += 1}
+	if count > 0 && nearest > value {index -= 1}
+	return clamp(f32(start + (index + f64(count)) * step), bounds.min, bounds.max)
+}
+
+@(private)
+_slider_end :: proc(cx: ^Context, _: string, _: ^f32, _: Slider_Range, _: ^Signal, _: Style, _: bool, _: bool, _: Id_Source, _: runtime.Source_Code_Location, opened: bool) {
 	if opened {close_box(cx)}
 }

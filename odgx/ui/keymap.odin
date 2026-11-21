@@ -74,6 +74,7 @@ CTX_TEXT_INPUT :: "TextInput" // text_field
 CTX_LIST :: "List" // uniform_list
 CTX_MENU :: "Menu" // context_menu
 CTX_PICKER :: "Picker" // declared by the application on a palette's container
+CTX_SLIDER :: "Slider" // arrow and page keys adjust the focused slider
 
 Keystroke :: struct {
 	key:  Key,
@@ -153,6 +154,14 @@ DEFAULT_BINDINGS := [?]Default_Binding {
 	{"escape", "", .Cancel, ""},
 	{"space", "", .Activate, ""},
 	{"enter", "", .Activate, ""},
+	{"left", "", .Select_Prev, CTX_SLIDER},
+	{"down", "", .Select_Prev, CTX_SLIDER},
+	{"right", "", .Select_Next, CTX_SLIDER},
+	{"up", "", .Select_Next, CTX_SLIDER},
+	{"home", "", .Select_First, CTX_SLIDER},
+	{"end", "", .Select_Last, CTX_SLIDER},
+	{"pageup", "", .Page_Up, CTX_SLIDER},
+	{"pagedown", "", .Page_Down, CTX_SLIDER},
 	{"left", "", .Move_Left, CTX_TEXT_INPUT},
 	{"right", "", .Move_Right, CTX_TEXT_INPUT},
 	{"shift-left", "", .Select_Left, CTX_TEXT_INPUT},

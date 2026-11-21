@@ -156,6 +156,7 @@ Role :: enum u8 {
 	Scroll_View,
 	Checkbox,
 	Switch,
+	Slider,
 }
 
 // What a box responds to. Recorded into the frame's hit boxes, which route the
@@ -234,6 +235,7 @@ Box :: struct {
 	style:       Style,
 	label:       string, // display text, copied into the frame arena
 	name:        string, // accessible name; defaults to label
+	range_value: Slider_Value, // numeric state of a Slider
 	key_context: u64, // hashed context name; 0 = none
 	float:       Float,
 	canvas:      Canvas_Index,
@@ -428,7 +430,7 @@ add_box :: proc(cx: ^Context, style: Style, role: Role, id: Id, loc: runtime.Sou
 	f.boxes[parent].last = index
 	#partial switch role {
 	case .Group, .Label, .Icon, .None, .Canvas:
-		CONTROL_ROLES :: bit_set[Role]{.Button, .Checkbox, .Switch}
+		CONTROL_ROLES :: bit_set[Role]{.Button, .Checkbox, .Switch, .Slider}
 		if f.boxes[parent].role in CONTROL_ROLES || f.boxes[parent].fade_from != 0 {
 			f.boxes[index].fade_from = parent
 		}
