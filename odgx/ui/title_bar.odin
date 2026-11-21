@@ -3,14 +3,11 @@ package ui
 import "base:runtime"
 import "core:strings"
 
-// Opens a window drag region. On macOS the leading padding reserves at least
-// 80 logical pixels for the native traffic lights. Children supply the title,
-// interactive client areas, and any caption controls.
+// Opens a window drag region. The application arranges its title, client
+// controls, and any space reserved for the platform's native controls.
 @(deferred_in_out = _title_bar_end)
 title_bar :: proc(cx: ^Context, style := Style{}, loc := #caller_location) -> bool {
-	st := style
-	if cx.desc.os == .Mac {st.pad[3] = max(st.pad[3], 80)}
-	if open_box(cx, st, .Title_Bar, {}, nil, loc) == nil {return false}
+	if open_box(cx, style, .Title_Bar, {}, nil, loc) == nil {return false}
 	interact(cx, {.Window_Drag})
 	return true
 }

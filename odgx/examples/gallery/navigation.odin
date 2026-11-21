@@ -13,8 +13,9 @@ PAGE_NAMES := [Page]string{.Type = "Typesetting", .Ink = "Paper & ink", .Glyphs 
 
 @(private)
 title_bar :: proc(cx: ^ui.Context) {
+	leading: f32 = 80 if cx.desc.os == .Mac else 24
 	if ui.title_bar(cx, {
-		w = ui.grow(), h = ui.px(54), pad = {0, 0, 0, 24}, align = .Center, bg = INK,
+		w = ui.grow(), h = ui.px(54), pad = {0, 0, 0, leading}, align = .Center, bg = INK,
 	}) {
 		if ui.h_flex(cx, {align = .Center, gap = 12}) {
 			ui.icon(cx, ui.Icon(0xE2F3), {text_size = 21, text_color = LIME}) // Lucide tree-deciduous

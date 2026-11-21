@@ -9,12 +9,13 @@ import fixtures "odgx:tests"
 
 Title_App :: struct {
 	runs: int,
+	leading: f32,
 }
 
 // In a 400 px window: the caption buttons are 46 px each from x = 262, and the
 // 60 px button sits 8 px before them, centered in the 34 px bar.
 title_build :: proc(cx: ^ui.Context, s: ^Title_App) {
-	if ui.title_bar(cx, {w = ui.grow(), h = ui.px(34), align = .Center, gap = 8}) {
+	if ui.title_bar(cx, {w = ui.grow(), h = ui.px(34), align = .Center, gap = 8, pad = {0, 0, 0, s.leading}}) {
 		ui.label(cx, "App")
 		ui.spacer(cx)
 		run: ui.Signal
@@ -119,7 +120,7 @@ a_caption_button_answers_for_every_pixel_it_paints_at_a_fractional_scale :: proc
 }
 
 @(test)
-a_mac_title_bar_leaves_room_for_native_traffic_lights :: proc(t: ^testing.T) {
+a_mac_title_bar_uses_app_padding_and_native_controls :: proc(t: ^testing.T) {
 	h: uitest.Harness
 	uitest.init(&h, {size = {400, 300}, os = .Mac})
 	defer uitest.destroy(&h)
@@ -127,9 +128,13 @@ a_mac_title_bar_leaves_room_for_native_traffic_lights :: proc(t: ^testing.T) {
 	r := uitest.run(&h, &s, title_build)
 	title, found := uitest.find(&h, {role = .Label, name = "App"})
 	testing.expect(t, found)
-	testing.expect_value(t, title.rect.min.x, 80)
+	testing.expect_value(t, title.rect.min.x, 0)
 	testing.expect_value(t, len(uitest.find_all(&h, {role = .Button})), 1)
 	testing.expect_value(t, r.out.region_count, 2) // Run and the drag region
+	s.leading = 96
+	uitest.run(&h, &s, title_build)
+	title, _ = uitest.find(&h, {role = .Label, name = "App"})
+	testing.expect_value(t, title.rect.min.x, 96)
 }
 
 @(test)

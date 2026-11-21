@@ -7,9 +7,10 @@ import "odgx:ui"
 
 @(private)
 title_bar_style :: proc(cx: ^ui.Context) -> ui.Style {
+	leading: f32 = 80 if cx.desc.os == .Mac else 8
 	th := &example_style.palette
 	return {
-		w = ui.grow(), h = ui.px(th.metrics.title_bar_height), align = .Center, gap = 8, pad = {0, 0, 0, 8},
+		w = ui.grow(), h = ui.px(th.metrics.title_bar_height), align = .Center, gap = 8, pad = {0, 0, 0, leading},
 		bg = th.colors.title_bar_background if cx.input.active else th.colors.title_bar_inactive_background,
 		border = th.colors.border_variant, border_w = 1, sides = {.Bottom},
 	}
