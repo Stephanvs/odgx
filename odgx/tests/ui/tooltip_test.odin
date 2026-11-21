@@ -14,7 +14,10 @@ tip_build :: proc(cx: ^ui.Context, s: ^Tip_App) {
 	if ui.v_flex(cx, {pad = ui.pad_all(10)}) {
 		save := test_button(cx, "Save")
 		if save.clicked {s.saves += 1}
-		ui.tooltip(cx, save.id, "Save the file")
+		if ui.tooltip(cx, save.id, ui.Float_At_Point{save.rect.min}, 500, {w = ui.px(120)}) {
+			// Even a child that ordinarily takes clicks passes input through the tooltip.
+			test_button(cx, "Save the file", style = {w = ui.grow()})
+		}
 	}
 }
 
@@ -49,7 +52,8 @@ a_tooltip_shows_after_its_delay_on_a_deadline_and_a_press_hides_it :: proc(t: ^t
 	tip, found := uitest.find(&h, {role = .Tooltip})
 	testing.expect(t, found)
 	testing.expect_value(t, tip.text, "Save the file")
-	testing.expect_value(t, tip.rect.min, center(save) + {0, 20})
+	testing.expect_value(t, tip.rect.min, save.rect.min)
+	testing.expect_value(t, tip.rect.max.x - tip.rect.min.x, f32(120))
 	testing.expect_value(t, r.next, ui.Next_Frame{})
 	save, _ = uitest.find(&h, {role = .Button, name = "Save"})
 	testing.expect(t, save.hovered, "the tooltip takes no hover from its target")
@@ -69,7 +73,7 @@ a_tooltip_shows_after_its_delay_on_a_deadline_and_a_press_hides_it :: proc(t: ^t
 disabled_tip_build :: proc(cx: ^ui.Context, _: ^Nothing) {
 	if ui.v_flex(cx, {pad = ui.pad_all(10)}) {
 		save := test_button(cx, "Save", disabled = true)
-		ui.tooltip(cx, save.id, "Nothing to save")
+		if ui.tooltip(cx, save.id, ui.Float_Below{save.id}, 500) {ui.label(cx, "Nothing to save")}
 	}
 }
 

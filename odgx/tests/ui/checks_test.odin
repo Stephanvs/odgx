@@ -66,8 +66,8 @@ Drift_App :: struct {
 drifting_menu_build :: proc(cx: ^ui.Context, user: rawptr) {
 	s := (^Drift_App)(user)
 	if open, ok := &s.menu.(ui.Popup_Open); ok && ui.settling(cx) {open.anchor.x += 10}
-	if ui.context_menu(cx, &s.menu) {
-		ui.menu_item(cx, "Item")
+	if ui.context_menu(cx, &s.menu, ui.Float_At_Point{ui.popup_anchor(s.menu)}) {
+		ui.label(cx, "Item")
 	}
 }
 

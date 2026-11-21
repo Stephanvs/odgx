@@ -14,15 +14,14 @@ Modal_App :: struct {
 	done:       int,
 }
 
-// The dialog is 200 px wide and 86 tall: 4 of padding, two 24 px fields, a
-// 22 px button, and two 4 px gaps. In a 400 x 300 window it sits at x = 100
-// and y = (300 - 86) / 5.
+// The dialog at (72, 48) has 4 px of padding around two 24 px fields
+// and a 22 px button, with no gaps.
 modal_build :: proc(cx: ^ui.Context, s: ^Modal_App) {
 	if ui.v_flex(cx, {w = ui.grow(), h = ui.grow(), pad = ui.pad_all(10), gap = 6}) {
 		if test_button(cx, "Open").clicked {ui.popup_open(cx, &s.dialog)}
 		if test_button(cx, "Below").clicked {s.below += 1}
 	}
-	if ui.modal(cx, &s.dialog, {w = ui.px(200)}) {
+	if ui.modal(cx, &s.dialog, ui.Float_At_Point{{72, 48}}, {bg = {10, 20, 30, 90}}, {w = ui.px(200), dir = .Column, pad = ui.pad_all(4)}) {
 		example_style.field(cx, &s.name, placeholder = "Name")
 		example_style.field(cx, &s.note, placeholder = "Note")
 		if test_button(cx, "Done").clicked {
@@ -55,7 +54,8 @@ a_modal_focuses_its_first_field_traps_tab_and_gives_focus_back_on_escape :: proc
 	testing.expect(t, ui.popup_is_open(s.dialog))
 	testing.expect_value(t, focused_name(h), "Name")
 	dialog, _ := uitest.find(h, {role = .Dialog})
-	testing.expect_value(t, dialog.rect, ui.Rect{{100, 42.8}, {300, 128.8}})
+	testing.expect_value(t, dialog.rect, ui.Rect{{72, 48}, {272, 126}})
+	testing.expect(t, strings.contains(uitest.dump_draw(h, context.temp_allocator), "#0a141e5a"))
 	testing.expect_value(t, carets(h), 1)
 	testing.expect(t, !r.next.asap, "the frame that opens the modal draws its autofocus")
 
@@ -130,7 +130,7 @@ Notice_App :: struct {
 // Enter in the field opens a modal that holds nothing to focus.
 notice_build :: proc(cx: ^ui.Context, s: ^Notice_App) {
 	if example_style.field(cx, &s.field, placeholder = "Field").submitted {ui.popup_open(cx, &s.dialog)}
-	if ui.modal(cx, &s.dialog) {ui.label(cx, "Saved")}
+	if ui.modal(cx, &s.dialog, ui.Float_Window_Top_Center{}) {ui.label(cx, "Saved")}
 }
 
 @(test)
@@ -168,8 +168,8 @@ stacked_build :: proc(cx: ^ui.Context, s: ^Stacked_App) {
 		ui.popup_open(cx, &s.lower)
 		ui.popup_open(cx, &s.upper)
 	}
-	if ui.modal(cx, &s.lower) {example_style.field(cx, &s.lower_field, placeholder = "Lower")}
-	if ui.modal(cx, &s.upper) {test_button(cx, "Upper")}
+	if ui.modal(cx, &s.lower, ui.Float_Window_Top_Center{}) {example_style.field(cx, &s.lower_field, placeholder = "Lower")}
+	if ui.modal(cx, &s.upper, ui.Float_Window_Top_Center{}) {test_button(cx, "Upper")}
 }
 
 @(test)
@@ -206,7 +206,7 @@ vanishing_build :: proc(cx: ^ui.Context, s: ^Vanishing_App) {
 		ui.popup_open(cx, &s.dialog.dialog)
 		s.hide_opener = true
 	}
-	if ui.modal(cx, &s.dialog.dialog, {w = ui.px(200)}) {example_style.field(cx, &s.dialog.name, placeholder = "Name")}
+	if ui.modal(cx, &s.dialog.dialog, ui.Float_Window_Top_Center{}, style = {w = ui.px(200)}) {example_style.field(cx, &s.dialog.name, placeholder = "Name")}
 }
 
 // Focus does not stay on an id that nothing has: a box that comes back later
@@ -266,7 +266,7 @@ scrolled_modal_build :: proc(cx: ^ui.Context, s: ^Scrolled_Modal_App) {
 			}
 		}
 	}
-	if ui.modal(cx, &s.dialog) {ui.label(cx, "Modal")}
+	if ui.modal(cx, &s.dialog, ui.Float_Window_Top_Center{}) {ui.label(cx, "Modal")}
 }
 
 @(test)

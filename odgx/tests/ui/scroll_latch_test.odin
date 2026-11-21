@@ -21,8 +21,8 @@ overlay_list_build :: proc(cx: ^ui.Context, s: ^Overlay_List_App) {
 		}
 	}
 	if s.modal {
-		if ui.modal(cx, &s.overlay) {rows(cx, s)}
-	} else if ui.context_menu(cx, &s.overlay) {rows(cx, s)}
+		if ui.modal(cx, &s.overlay, ui.Float_Window_Top_Center{}, style = {pad = ui.pad_all(4)}) {rows(cx, s)}
+	} else if ui.context_menu(cx, &s.overlay, ui.Float_At_Point{ui.popup_anchor(s.overlay)}, {pad = ui.pad_all(4)}) {rows(cx, s)}
 }
 
 // The second scroll lands 2 px left of the list, on the padding of the menu or

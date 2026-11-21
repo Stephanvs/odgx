@@ -7,9 +7,10 @@ import "odgx:uitest"
 import fixtures "odgx:tests"
 
 Menu_Keys_App :: struct {
-	menu:    ui.Popup,
-	chosen:  string,
-	choices: int,
+	menu:         ui.Popup,
+	chosen:       string,
+	choices:      int,
+	disable_copy: bool,
 }
 
 MENU_ITEMS :: [4]string{"Cut", "Copy", "Paste", "Delete"}
@@ -18,10 +19,16 @@ menu_keys_build :: proc(cx: ^ui.Context, s: ^Menu_Keys_App) {
 	if ui.v_flex(cx, {w = ui.grow(), h = ui.grow(), pad = ui.pad_all(10), gap = 6}) {
 		if test_button(cx, "Owner", style = {w = ui.px(120)}).right_clicked {ui.popup_open(cx, &s.menu)}
 		test_button(cx, "Other")
-		if ui.context_menu(cx, &s.menu) {
+		if ui.context_menu(cx, &s.menu, ui.Float_At_Point{ui.popup_anchor(s.menu)}, {dir = .Column, pad = ui.pad_all(4)}) {
 			items := MENU_ITEMS
 			for name, i in items {
-				if ui.menu_item(cx, name, shortcut = "Ctrl+X" if i == 0 else "", disabled = name == "Paste", id = i).clicked {
+				item: ui.Menu_Item_Signal
+				disabled := name == "Paste" || (name == "Copy" && s.disable_copy)
+				if ui.menu_item(cx, name, &item, {w = ui.px(130), h = ui.px(24)}, disabled = disabled, id = i) {
+					ui.label(cx, name)
+					if item.highlighted {ui.label(cx, "Highlighted")}
+				}
+				if item.clicked {
 					s.chosen = name
 					s.choices += 1
 				}
@@ -68,6 +75,9 @@ arrows_move_the_highlight_past_disabled_items_and_enter_chooses :: proc(t: ^test
 	testing.expect_value(t, strings.join(got[:], " ", context.temp_allocator), "Cut Copy Delete Cut Delete Cut Delete Delete")
 	menu, _ = uitest.find(&h, {role = .Menu})
 	testing.expect(t, menu.focused, "Tab stays inside the menu")
+	marked, found := uitest.find(&h, {role = .Menu_Item, contains = "Highlighted"})
+	testing.expect(t, found)
+	testing.expect_value(t, marked.name, "Delete")
 
 	uitest.key(&h, "enter")
 	uitest.run(&h, &s, menu_keys_build)
@@ -119,6 +129,17 @@ a_click_on_a_menu_item_chooses_it_and_a_disabled_one_does_nothing :: proc(t: ^te
 	testing.expect(t, ui.popup_is_open(s.menu))
 
 	copy_item, _ := uitest.find(&h, {role = .Menu_Item, name = "Copy"})
+	uitest.send(&h, ui.Pointer_Event{kind = .Down, pos = center(copy_item)})
+	uitest.run(&h, &s, menu_keys_build)
+	s.disable_copy = true
+	uitest.run(&h, &s, menu_keys_build)
+	s.disable_copy = false
+	uitest.run(&h, &s, menu_keys_build)
+	uitest.send(&h, ui.Pointer_Event{kind = .Up, pos = center(copy_item)})
+	uitest.run(&h, &s, menu_keys_build)
+	testing.expect(t, s.choices == 0, "disabling an item cancels the press it owns")
+	testing.expect(t, ui.popup_is_open(s.menu))
+
 	uitest.click(&h, copy_item)
 	uitest.run(&h, &s, menu_keys_build)
 	testing.expect_value(t, s.chosen, "Copy")
@@ -157,6 +178,38 @@ the_pointer_moving_onto_a_menu_item_moves_the_highlight_there :: proc(t: ^testin
 	testing.expect_value(t, s.chosen, "Copy")
 }
 
+many_menu_items_build :: proc(cx: ^ui.Context, s: ^Menu_Keys_App) {
+	if ui.context_menu(cx, &s.menu, ui.Float_At_Point{}, {dir = .Column}) {
+		for i in 0 ..< 66 {
+			item: ui.Menu_Item_Signal
+			if ui.menu_item(cx, "Choice", &item, {w = ui.px(30), h = ui.px(4)}, id = i) {
+				if item.highlighted {ui.label(cx, "Here")}
+			}
+			if item.clicked {s.choices += 1}
+		}
+	}
+}
+
+@(test)
+the_pointer_can_highlight_and_choose_items_beyond_the_keyboard_limit :: proc(t: ^testing.T) {
+	h: uitest.Harness
+	uitest.init(&h, {size = {100, 300}})
+	defer uitest.destroy(&h)
+	s := Menu_Keys_App{menu = ui.Popup_Open{}}
+	uitest.run(&h, &s, many_menu_items_build)
+	items := uitest.find_all(&h, {role = .Menu_Item})
+	if !testing.expect_value(t, len(items), 66) {return}
+	uitest.pointer_move(&h, center(items[65]))
+	uitest.run(&h, &s, many_menu_items_build)
+	marked := uitest.find_all(&h, {role = .Menu_Item, contains = "Here"})
+	if !testing.expect_value(t, len(marked), 1) {return}
+	testing.expect_value(t, marked[0].id, items[65].id)
+	uitest.click(&h, marked[0])
+	uitest.run(&h, &s, many_menu_items_build)
+	testing.expect_value(t, s.choices, 1)
+	testing.expect(t, !ui.popup_is_open(s.menu))
+}
+
 Two_Menus_App :: struct {
 	menus:  [2]ui.Popup,
 	chosen: [2]int,
@@ -167,8 +220,10 @@ two_menus_build :: proc(cx: ^ui.Context, s: ^Two_Menus_App) {
 	if ui.v_flex(cx, {w = ui.grow(), h = ui.grow()}) {
 		for i in 0 ..< 2 {
 			if ui.div(cx, {w = ui.px(100), h = ui.px(20)}, id = i) {
-				if ui.context_menu(cx, &s.menus[i]) {
-					if ui.menu_item(cx, "Go").clicked {s.chosen[i] += 1}
+				if ui.context_menu(cx, &s.menus[i], ui.Float_At_Point{ui.popup_anchor(s.menus[i])}) {
+					item: ui.Menu_Item_Signal
+					if ui.menu_item(cx, "Go", &item) {ui.label(cx, "Go")}
+					if item.clicked {s.chosen[i] += 1}
 				}
 			}
 		}

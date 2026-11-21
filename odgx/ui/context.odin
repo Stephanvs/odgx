@@ -163,7 +163,7 @@ Context :: struct {
 	actions_out:    [dynamic]Window_Action, // kept across passes, in the frame arena: returned, and valid until the next frame
 	focus_requests: [Focus_Priority]Id, // cleared at frame start, kept across passes, resolved after each pass
 	choice:         ^Choice_Build, // innermost radio group or listbox while building its options
-	popups:         [dynamic]^Popup, // open overlay scopes, innermost last; each pointer lives only inside its scope
+	popups:         [dynamic]Popup_Scope, // open overlay scopes, innermost last
 	out:            Window_Out,
 	request:        bool, // request_frame was called this frame
 	wake_at:        Maybe(i64), // the earliest request_frame_at of this frame; nil = none was made
@@ -292,7 +292,7 @@ context_init :: proc(cx: ^Context, desc: Context_Desc) -> Error {
 	if err == .None {
 		stack_err, popups_err: mem.Allocator_Error
 		cx.stack, stack_err = make([dynamic]Box_Index, 0, limits.max_depth + 1, allocator)
-		cx.popups, popups_err = make([dynamic]^Popup, 0, MAX_LAYERS, allocator)
+		cx.popups, popups_err = make([dynamic]Popup_Scope, 0, MAX_LAYERS, allocator)
 		if stack_err != nil || popups_err != nil {err = .Out_Of_Memory}
 	}
 	if err != .None {context_destroy(cx)}

@@ -933,7 +933,7 @@ Focus_Priority :: enum u8 {
 // focus scope (a modal) whose first stop takes focus.
 @(private)
 request_focus :: proc(cx: ^Context, id: Id, priority: Focus_Priority) {
-	if id != 0 {cx.focus_requests[priority] = id}
+	if id != 0 && current_box(cx).layer != TOOLTIP_LAYER {cx.focus_requests[priority] = id}
 }
 
 // Applies the frame's requests after a pass, against that pass's routing

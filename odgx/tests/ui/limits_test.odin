@@ -164,7 +164,7 @@ Menu_Canvases_App :: struct {
 // The canvases of alternating_transforms, in an open context menu.
 canvases_in_a_menu :: proc(cx: ^ui.Context, user: rawptr) {
 	s := (^Menu_Canvases_App)(user)
-	if ui.context_menu(cx, &s.menu) {alternating_transforms(cx, &s.app)}
+	if ui.context_menu(cx, &s.menu, ui.Float_At_Point{ui.popup_anchor(s.menu)}, painted_menu()) {alternating_transforms(cx, &s.app)}
 }
 
 // A menu fades in from an opacity of 0 in the frame it opens. The second

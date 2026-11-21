@@ -207,7 +207,7 @@ title_bar :: proc(cx: ^ui.Context, app: ^Workbench) {
 			})
 		}
 		if s.clicked {palette_toggle(cx, app)}
-		ui.tooltip(cx, s.id, fmt.tprintf("Command palette  %s", ui.binding_label(cx, Cmd.Toggle_Palette)))
+		workbench_tooltip(cx, s, fmt.tprintf("Command palette  %s", ui.binding_label(cx, Cmd.Toggle_Palette)))
 		ui.spacer(cx)
 		window_controls(cx)
 	}
@@ -219,7 +219,7 @@ symbol_panel :: proc(cx: ^ui.Context, app: ^Workbench, focus_filter: bool) {
 		if ui.div(cx, {w = ui.grow(), pad = ui.pad_all(6)}) {
 			f := example_style.field(cx, &app.filter, placeholder = "Filter symbols", take_focus = focus_filter, style = {w = ui.grow()})
 			if f.changed {refilter(app)}
-			ui.tooltip(cx, f.id, fmt.tprintf("Filter by name  %s", ui.binding_label(cx, Cmd.Focus_Filter)))
+			workbench_tooltip(cx, f.signal, fmt.tprintf("Filter by name  %s", ui.binding_label(cx, Cmd.Focus_Filter)))
 		}
 
 		// Only the rows in `app.list.visible` are built. The list owns scrolling,
@@ -272,11 +272,11 @@ symbol_panel :: proc(cx: ^ui.Context, app: ^Workbench, focus_filter: bool) {
 
 		// An overlay can be declared anywhere. It paints above everything built
 		// before it, and an outside click or Escape closes it.
-		if ui.context_menu(cx, &app.symbol_menu) {
-			if ui.menu_item(cx, "Open").clicked {open_symbol(app, app.menu_symbol)}
-			if ui.menu_item(cx, "Reveal in Graph").clicked {reveal_in_graph(app, app.menu_symbol)}
+		if ui.context_menu(cx, &app.symbol_menu, ui.Float_At_Point{ui.popup_anchor(app.symbol_menu)}, overlay_panel_style(th)) {
+			if symbol_menu_item(cx, "Open") {open_symbol(app, app.menu_symbol)}
+			if symbol_menu_item(cx, "Reveal in Graph") {reveal_in_graph(app, app.menu_symbol)}
 			ui.divider(cx, {w = ui.grow(), h = ui.px(1), border = ui.theme(cx).colors.border_variant, border_w = 1, sides = {.Top}})
-			if ui.menu_item(cx, "Copy Name", shortcut = ui.binding_label(cx, Cmd.Copy_Symbol_Name)).clicked {
+			if symbol_menu_item(cx, "Copy Name", shortcut = ui.binding_label(cx, Cmd.Copy_Symbol_Name)) {
 				ui.clipboard_set(cx, app.symbols[app.menu_symbol].name)
 			}
 		}
@@ -337,10 +337,13 @@ status_bar :: proc(cx: ^ui.Context, app: ^Workbench) {
 
 command_palette :: proc(cx: ^ui.Context, app: ^Workbench) {
 	p := &app.palette
+	th := ui.theme(cx)
+	dialog := overlay_panel_style(th)
+	dialog.w, dialog.gap, dialog.elevation = ui.px(560), 4, .Modal
 	// A modal blocks input to everything under it, traps Tab inside itself,
 	// focuses its first focusable child when it opens, closes on Escape or an
 	// outside click, and gives focus back to its opener when it closes.
-	if ui.modal(cx, &p.popup, {w = ui.px(560)}) {
+	if ui.modal(cx, &p.popup, ui.Float_Window_Top_Center{}, {bg = th.colors.modal_scrim}, dialog) {
 		ui.key_context(cx, ui.CTX_PICKER) // Up, Down, Enter, Escape bindings for pickers
 
 		q := example_style.field(cx, &p.query, placeholder = "Execute a command…", style = {w = ui.grow()})
@@ -355,7 +358,6 @@ command_palette :: proc(cx: ^ui.Context, app: ^Workbench) {
 		if q.submitted && len(p.matches) > 0 {chosen = p.list.selected}
 
 		ui.divider(cx, {w = ui.grow(), h = ui.px(1), border = ui.theme(cx).colors.border_variant, border_w = 1, sides = {.Top}})
-		th := ui.theme(cx)
 		if ui.uniform_list(cx, &p.list, len(p.matches), th.metrics.row_height, list_scrollbar(th), style = {w = ui.grow(), h = ui.fit(max = 360)}) {
 			focused := ui.interact(cx, {}).focused
 			for i in p.list.visible.first ..< p.list.visible.end {

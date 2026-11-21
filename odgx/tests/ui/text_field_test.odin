@@ -456,7 +456,7 @@ handover_build :: proc(cx: ^ui.Context, s: ^Handover_App) {
 		if example_style.field(cx, &s.first, placeholder = "First").submitted {ui.popup_open(cx, &s.dialog)}
 		example_style.field(cx, &s.second, placeholder = "Second", take_focus = s.take)
 	}
-	if ui.modal(cx, &s.dialog) {example_style.field(cx, &s.inside, placeholder = "Inside")}
+	if ui.modal(cx, &s.dialog, ui.Float_Window_Top_Center{}) {example_style.field(cx, &s.inside, placeholder = "Inside")}
 }
 
 // Focus moved by a request from code, or given back when a modal closes,

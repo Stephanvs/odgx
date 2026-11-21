@@ -11,12 +11,20 @@ Menu_App :: struct {
 	below_clicks: int,
 }
 
+// The fill and shadows used by the opacity and drawing-limit tests.
+painted_menu :: proc() -> ui.Style {
+	return {
+		dir = .Column, pad = ui.pad_all(4), elevation = .Raised,
+		bg = {0x2f, 0x34, 0x3e, 0xff}, border_w = 1,
+	}
+}
+
 menu_build :: proc(cx: ^ui.Context, s: ^Menu_App) {
 	if ui.v_flex(cx, {w = ui.grow(), h = ui.grow(), pad = ui.pad_all(10)}) {
 		below := test_button(cx, "Below", style = {w = ui.px(120)})
 		if below.clicked {s.below_clicks += 1}
 		if below.right_clicked {ui.popup_open(cx, &s.menu)}
-		if ui.context_menu(cx, &s.menu) {
+		if ui.context_menu(cx, &s.menu, ui.Float_At_Point{ui.popup_anchor(s.menu)}, painted_menu()) {
 			ui.label(cx, "Inside the menu")
 		}
 	}

@@ -401,6 +401,7 @@ collect :: proc(cx: ^Context, f: ^Frame) {
 	node_of := make([]u32, len(f.boxes), f.allocator)
 	for i in paint_order(f) {
 		b := &f.boxes[i]
+		if b.layer == TOOLTIP_LAYER {break}
 		parent_node := node_of[b.parent]
 		if .Dispatch in b.flags {
 			node_of[i] = u32(len(r.dispatch))

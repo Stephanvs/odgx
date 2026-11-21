@@ -442,6 +442,7 @@ action :: proc(cx: ^Context, a: $A) -> bool where intrinsics.type_is_enum(A) {
 // stops at its layer root, whose actions bubble to the window's root.
 @(private)
 declare_action :: proc(cx: ^Context, a: Action) -> bool {
+	if current_box(cx).layer == TOOLTIP_LAYER {return false}
 	f := cx.curr
 	box := Box_Index(1)
 	#reverse for i in cx.stack {

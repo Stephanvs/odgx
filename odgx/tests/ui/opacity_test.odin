@@ -19,7 +19,7 @@ faded_canvas_build :: proc(cx: ^ui.Context, s: ^Faded_Canvas_App) {
 	if ui.v_flex(cx, {w = ui.grow(), h = ui.grow(), pad = ui.pad_all(10)}) {
 		opener := test_button(cx, "Open", style = {w = ui.px(120)})
 		if opener.right_clicked {ui.popup_open(cx, &s.menu)}
-		if ui.context_menu(cx, &s.menu) {
+		if ui.context_menu(cx, &s.menu, ui.Float_At_Point{ui.popup_anchor(s.menu)}, painted_menu()) {
 			if ui.canvas(cx, {w = ui.px(60), h = ui.px(30)}) {
 				ui.draw_rect(cx, {{5, 5}, {25, 25}}, RED)
 				ui.draw_retained(cx, s.layer, draw.XFORM_IDENTITY)
