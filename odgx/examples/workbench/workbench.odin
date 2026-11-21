@@ -191,11 +191,7 @@ workbench_build :: proc(cx: ^ui.Context, app: ^Workbench) {
 
 title_bar :: proc(cx: ^ui.Context, app: ^Workbench) {
 	th := ui.theme(cx)
-	// Empty title-bar space drags the window (and on Windows gives the system's
-	// snap and double-click behavior). The minimize, maximize, and close buttons
-	// are added by the framework: drawn on Windows and Linux, the native traffic
-	// lights on macOS.
-	if ui.title_bar(cx) {
+	if ui.title_bar(cx, title_bar_style(cx)) {
 		ui.icon(cx, ICON_TREE, {text_color = th.colors.icon_accent})
 		ui.label(cx, "canopy", {text_color = th.colors.text_muted})
 		ui.spacer(cx)
@@ -213,6 +209,7 @@ title_bar :: proc(cx: ^ui.Context, app: ^Workbench) {
 		if s.clicked {palette_toggle(cx, app)}
 		ui.tooltip(cx, s.id, fmt.tprintf("Command palette  %s", ui.binding_label(cx, Cmd.Toggle_Palette)))
 		ui.spacer(cx)
+		window_controls(cx)
 	}
 }
 
@@ -287,11 +284,11 @@ symbol_panel :: proc(cx: ^ui.Context, app: ^Workbench, focus_filter: bool) {
 }
 
 doc_tabs :: proc(cx: ^ui.Context, app: ^Workbench) {
-	if ui.tab_bar(cx) {
+	if ui.tab_bar(cx, tab_bar_style(ui.theme(cx))) {
 		for doc, i in app.docs {
-			t := ui.tab(cx, doc.title, active = i == app.active_doc, id = int(doc.id))
-			if t.clicked {app.active_doc = i}
-			if t.close_clicked {
+			clicked, closed := document_tab(cx, doc, i == app.active_doc)
+			if clicked {app.active_doc = i}
+			if closed {
 				close_doc(app, i)
 				break // the slice changed under the loop
 			}

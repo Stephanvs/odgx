@@ -2,6 +2,7 @@ package ui_test
 
 import "core:testing"
 import "odgx:draw"
+import "odgx:gpu"
 import "odgx:ui"
 import "odgx:uitest"
 import fixtures "odgx:tests"
@@ -13,10 +14,21 @@ Title_App :: struct {
 // In a 400 px window: the caption buttons are 46 px each from x = 262, and the
 // 60 px button sits 8 px before them, centered in the 34 px bar.
 title_build :: proc(cx: ^ui.Context, s: ^Title_App) {
-	if ui.title_bar(cx) {
+	if ui.title_bar(cx, {w = ui.grow(), h = ui.px(34), align = .Center, gap = 8}) {
 		ui.label(cx, "App")
 		ui.spacer(cx)
-		if test_button(cx, "Run", style = {w = ui.px(60)}).clicked {s.runs += 1}
+		run: ui.Signal
+		if ui.button(cx, "Run", &run, style = {w = ui.px(60), h = ui.px(22)}) {ui.label(cx, "Run")}
+		if run.clicked {s.runs += 1}
+		if ui.div(cx, {h = ui.grow()}) {
+			names := [ui.Caption_Control]string{.Minimize = "Minimize", .Maximize = "Maximize", .Close = "Close"}
+			for control in ui.Caption_Control {
+				signal: ui.Signal
+				if ui.caption_region(cx, control, names[control], &signal, {w = ui.px(46), h = ui.grow()}) {
+					ui.label(cx, names[control])
+				}
+			}
+		}
 	}
 }
 
@@ -49,7 +61,7 @@ a_window_without_a_title_bar_publishes_no_regions :: proc(t: ^testing.T) {
 	fixtures.init(&h, {size = {400, 300}})
 	defer uitest.destroy(&h)
 	s: Title_App
-	r := uitest.run(&h, &s, proc(cx: ^ui.Context, s: ^Title_App) {test_button(cx, "Run")})
+	r := uitest.run(&h, &s, proc(cx: ^ui.Context, s: ^Title_App) {ui.label(cx, "App")})
 	testing.expect_value(t, r.out.region_count, 0)
 }
 
@@ -63,14 +75,19 @@ a_caption_button_click_is_a_window_action_on_linux_and_none_on_windows :: proc(t
 		defer uitest.destroy(&h)
 		s: Title_App
 		uitest.run(&h, &s, title_build)
-		maximize, _ := uitest.find(&h, {role = .Button, name = "Maximize"})
-		uitest.click(&h, maximize)
-		r := uitest.run(&h, &s, title_build) // the release's frame
-		if os == .Windows {
-			testing.expectf(t, len(r.actions) == 0, "Windows: %v", r.actions)
-		} else if testing.expectf(t, len(r.actions) == 1, "Linux: %v", r.actions) {
-			_, toggles := r.actions[0].(ui.Toggle_Maximize)
-			testing.expect(t, toggles)
+		controls := [?]struct{name: string, action: ui.Window_Action}{
+			{"Minimize", ui.Minimize_Window{}}, {"Maximize", ui.Toggle_Maximize{}}, {"Close", ui.Close_Window{}},
+		}
+		for control in controls {
+			button, found := uitest.find(&h, {role = .Button, name = control.name})
+			if !testing.expect(t, found) {return}
+			uitest.click(&h, button)
+			r := uitest.run(&h, &s, title_build)
+			if os == .Windows {
+				testing.expect_value(t, len(r.actions), 0)
+			} else if testing.expect_value(t, len(r.actions), 1) {
+				testing.expect_value(t, r.actions[0], control.action)
+			}
 		}
 	}
 }
@@ -99,4 +116,54 @@ a_caption_button_answers_for_every_pixel_it_paints_at_a_fractional_scale :: proc
 	testing.expect_value(t, zone_at_column(r.out, 441, 1.25), ui.Hit_Zone.Close)
 	testing.expect_value(t, zone_at_column(r.out, 383, 1.25), ui.Hit_Zone.Minimize)
 	testing.expect_value(t, zone_at_column(r.out, 384, 1.25), ui.Hit_Zone.Maximize)
+}
+
+@(test)
+a_mac_title_bar_leaves_room_for_native_traffic_lights :: proc(t: ^testing.T) {
+	h: uitest.Harness
+	uitest.init(&h, {size = {400, 300}, os = .Mac})
+	defer uitest.destroy(&h)
+	s: Title_App
+	r := uitest.run(&h, &s, title_build)
+	title, found := uitest.find(&h, {role = .Label, name = "App"})
+	testing.expect(t, found)
+	testing.expect_value(t, title.rect.min.x, 80)
+	testing.expect_value(t, len(uitest.find_all(&h, {role = .Button})), 1)
+	testing.expect_value(t, r.out.region_count, 2) // Run and the drag region
+}
+
+@(test)
+caption_and_tab_controls_paint_only_the_application_content :: proc(t: ^testing.T) {
+	build :: proc(cx: ^ui.Context, _: ^Nothing) {
+		signal: ui.Signal
+		swatch := ui.Style{w = ui.px(5), h = ui.px(4), bg = {190, 20, 90, 255}}
+		if ui.title_bar(cx) {
+			if ui.caption_region(cx, .Close, "Exit", &signal) {ui.div(cx, swatch)}
+		}
+		if ui.tab_bar(cx) {
+			if ui.tab(cx, "Document", true, &signal) {
+				if ui.div(cx, swatch) {}
+				if ui.tab_close(cx, "Discard", &signal) {ui.div(cx, swatch)}
+			}
+		}
+	}
+	h: uitest.Harness
+	uitest.init(&h, {size = {20, 16}, os = .Windows})
+	defer uitest.destroy(&h)
+	state: Nothing
+	r := uitest.run(&h, &state, build)
+	img, err := gpu.reference_render(r.draw, nil)
+	if !testing.expect_value(t, err, gpu.Error.None) {return}
+	defer delete(img.pixels)
+	background := canvas_pixel(img, 19, 15)
+	for y in 0 ..< 16 {
+		for x in 0 ..< 20 {
+			want := background
+			if y < 4 && x < 5 || 4 <= y && y < 8 && x < 10 {want = {190, 20, 90, 255}}
+			if got := canvas_pixel(img, x, y); got != want {
+				testing.expectf(t, false, "pixel (%d, %d) is %v, want %v", x, y, got, want)
+				return
+			}
+		}
+	}
 }

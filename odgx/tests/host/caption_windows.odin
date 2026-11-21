@@ -24,9 +24,14 @@ Caption_App :: struct {
 
 // The caption buttons sit at the right of the title bar, 46 px wide each.
 build_caption :: proc(cx: ^ui.Context, app: ^Caption_App) {
-	if ui.title_bar(cx) {
+	if ui.title_bar(cx, {w = ui.grow(), h = ui.px(34)}) {
 		ui.label(cx, "caption")
 		ui.spacer(cx)
+		names := [ui.Caption_Control]string{.Minimize = "Minimize", .Maximize = "Maximize", .Close = "Close"}
+		for control in ui.Caption_Control {
+			s: ui.Signal
+			ui.caption_region(cx, control, names[control], &s, {w = ui.px(46), h = ui.grow()})
+		}
 	}
 	if ui.settling(cx) {return}
 	if cx.input.maximized && app.maximized_size == {} {app.maximized_size = cx.input.size}

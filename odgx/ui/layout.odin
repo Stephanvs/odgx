@@ -176,6 +176,7 @@ distribute :: proc(f: ^Frame, size: [][2]f32, i: Box_Index, axis: int, window: L
 	}
 	if count > 1 {used += b.style.gap * f32(count - 1)}
 	free := inner - used
+	if free < 0 && b.role == .Tab_List {return} // overflow scrolls at the measured widths
 
 	// A growing round places all of `free` or pins a child at its maximum. A
 	// shrinking round fits the row, pins a child at its minimum, or brings the
@@ -267,12 +268,11 @@ place :: proc(f: ^Frame, size: [][2]f32, i: Box_Index, window: Logical) {
 		b.rect = float_rect(f, b, Logical(size[i]), window)
 	}
 	child_clip := draw.rect_intersect(b.clip, b.rect) if b.style.clip else b.clip
-	if b.first == 0 {return}
+	if b.first == 0 && b.role != .Tab_List {return}
 
 	main := main_axis(&b.style)
 	cross := 1 - main
 	inner := size[i] - {pad_sum(&b.style, 0), pad_sum(&b.style, 1)}
-	origin := cast([2]f32)(b.rect.min - b.scroll) + {b.style.pad[3], b.style.pad[0]}
 
 	used: f32
 	count := 0
@@ -283,6 +283,11 @@ place :: proc(f: ^Frame, size: [][2]f32, i: Box_Index, window: Logical) {
 	}
 	if count > 1 {used += b.style.gap * f32(count - 1)}
 	free := inner[main] - used
+	if b.role == .Tab_List {
+		place_tab_scroll(f, b, size, inner.x, max(-free, 0))
+		free = max(free, 0) // justify only the space left over in a scrolling strip
+	}
+	origin := cast([2]f32)(b.rect.min - b.scroll) + {b.style.pad[3], b.style.pad[0]}
 	gap := b.style.gap
 	cursor := origin[main]
 	switch b.style.justify {

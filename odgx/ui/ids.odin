@@ -67,6 +67,7 @@ Slot :: struct {
 	fade_targets:   [3]f32, // where hot_t, active_t, and focus_t were going in the last frame
 	hover_since_ns: i64, // tooltip delay; 0 = not hovered, -1 = pressed while hovered
 	scroll_x:       f32, // a tab bar's sideways scroll, logical px
+	selected_tab:   Id, // last selection revealed in this tab bar
 	blink_epoch_ns: i64, // caret blink phase origin; reset by every edit
 	revealed_frame: u64, // a list revealed its selection in this frame, so its later passes reveal it again in the height layout gave
 	rect:           Rect, // latest laid-out rect, window space

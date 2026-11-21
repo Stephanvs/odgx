@@ -85,8 +85,7 @@ animate :: proc(cx: ^Context) -> bool {
 		now := painted_colors(th, &b, {slot.hot_t, slot.active_t, slot.focus_t})
 		end := painted_colors(th, &b, targets[owner])
 		if b.style.border_w == 0 {now[1], end[1] = {}, {}}
-		_, glyph := b.deco.(Chrome_Glyph)
-		if b.role != .Label && b.role != .Icon && !glyph {now[2], end[2] = {}, {}}
+		if b.role != .Label && b.role != .Icon {now[2], end[2] = {}, {}}
 		changing[owner] = now != end
 	}
 	moving := false
@@ -145,21 +144,6 @@ painted_colors :: proc(th: ^Theme, b: ^Box, t: [3]f32) -> (c: [3]Color) {
 // its thumb is a box, which can be hovered and dragged.
 Decoration :: union {
 	Edit_Decoration,
-	Chrome_Glyph,
-}
-
-// The glyphs the framework's own widgets need, drawn from Line and Rect
-// instances at the box's center in the box's text color, one physical pixel
-// wide. They need no font, so a window's controls render even when an
-// application ships no icon font.
-Chrome_Glyph :: enum u8 {
-	Close, // two diagonals: tab close, the window's close button
-	Minimize, // one horizontal line
-	Maximize, // a square outline
-	Restore, // two offset square outlines
-	Chevron_Right,
-	Chevron_Down,
-	Check,
 }
 
 Edit_Decoration :: struct {
@@ -197,8 +181,7 @@ Edit_Decoration :: struct {
 //   limits  at max_instances, or with the clip table full, record
 //           Limit.Instances or Limit.Clips in f.over_limit and stop emitting;
 //           the frame shows what fit.
-//   decoration (caret, selection, composition underline, chrome
-//           glyphs)
+//   decoration (caret, selection, composition underline)
 //   canvas  splice the recording: each of its transforms composed with the
 //           canvas origin and the scale and pushed once (a Canvas_Xform_Index
 //           becomes a draw.Xform_Index here and nowhere else), its instances
@@ -267,10 +250,6 @@ paint_box :: proc(cx: ^Context, f: ^Frame, b: ^Box) -> Maybe(Limit) {
 		for side in b.style.sides {inst.flags += {SIDE_FLAGS[side]}}
 		emit(f, inst, clip_px) or_return
 	}
-	if glyph, is_glyph := b.deco.(Chrome_Glyph); is_glyph && text_color.a > 0 {
-		paint_chrome_glyph(f, glyph, rect, text_color, scale, clip_px) or_return
-	}
-
 	#partial switch b.role {
 	case .Label:
 		edit, editing := b.deco.(Edit_Decoration)
@@ -444,52 +423,6 @@ paint_caret :: proc(cx: ^Context, f: ^Frame, b: ^Box, edit: Edit_Decoration, cli
 		inst := draw.rect_instance({{x, math.round(b.rect.min.y * scale)}, {x + max(1, math.round(edit.paint.caret_width * scale)), math.round(b.rect.max.y * scale)}}, edit.paint.caret)
 		emit(f, inst, clip_px) or_return
 	}
-	return nil
-}
-
-// A Chrome_Glyph centered in `rect` (target px): 10 logical px across in a box
-// as large as a window's caption button, smaller in a small box. The strokes
-// are whole physical pixels on pixel centers, so they stay crisp at any scale.
-@(private = "file")
-paint_chrome_glyph :: proc(f: ^Frame, glyph: Chrome_Glyph, rect: draw.Rect, color: Color, scale: f32, clip: draw.Rect) -> Maybe(Limit) {
-	size := rect.max - rect.min
-	half := math.round(clamp(min(size.x, size.y) / 4, 3 * scale, 5 * scale))
-	width := max(1, math.floor(scale))
-	c := [2]f32{math.floor((rect.min.x + rect.max.x) / 2), math.floor((rect.min.y + rect.max.y) / 2)} + width / 2
-	gap := math.round(2 * scale)
-	Stroke :: [2][2]f32
-	strokes: [4]Stroke
-	n := 0
-	switch glyph {
-	case .Close:
-		strokes[0] = {c - half, c + half}
-		strokes[1] = {{c.x - half, c.y + half}, {c.x + half, c.y - half}}
-		n = 2
-	case .Minimize:
-		strokes[0] = {{c.x - half, c.y}, {c.x + half, c.y}}
-		n = 1
-	case .Maximize:
-		return emit(f, draw.rect_instance({c - half - width / 2, c + half + width / 2}, {}, 0, color, width), clip)
-	case .Restore:
-		front := draw.Rect{{c.x - half, c.y - half + gap}, {c.x + half - gap, c.y + half}}
-		emit(f, draw.rect_instance({front.min - width / 2, front.max + width / 2}, {}, 0, color, width), clip) or_return
-		strokes[0] = {{front.min.x + gap, front.min.y - gap}, {front.max.x + gap, front.min.y - gap}}
-		strokes[1] = {{front.max.x + gap, front.min.y - gap}, {front.max.x + gap, front.max.y - gap}}
-		n = 2
-	case .Chevron_Right:
-		strokes[0] = {{c.x - half / 2, c.y - half}, {c.x + half / 2, c.y}}
-		strokes[1] = {{c.x + half / 2, c.y}, {c.x - half / 2, c.y + half}}
-		n = 2
-	case .Chevron_Down:
-		strokes[0] = {{c.x - half, c.y - half / 2}, {c.x, c.y + half / 2}}
-		strokes[1] = {{c.x, c.y + half / 2}, {c.x + half, c.y - half / 2}}
-		n = 2
-	case .Check:
-		strokes[0] = {{c.x - half, c.y}, {c.x - half / 3, c.y + half * 2 / 3}}
-		strokes[1] = {{c.x - half / 3, c.y + half * 2 / 3}, {c.x + half, c.y - half * 2 / 3}}
-		n = 2
-	}
-	for s in strokes[:n] {emit(f, draw.line_instance(s[0], s[1], width, color), clip) or_return}
 	return nil
 }
 

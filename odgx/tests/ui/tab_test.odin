@@ -1,5 +1,6 @@
 package ui_test
 
+import "core:fmt"
 import "core:strings"
 import "core:testing"
 import "odgx:ui"
@@ -18,11 +19,23 @@ Tabs_App :: struct {
 }
 
 tabs_build :: proc(cx: ^ui.Context, s: ^Tabs_App) {
-	if ui.tab_bar(cx) {
+	if ui.tab_bar(cx, {w = ui.grow(), h = ui.px(32)}) {
 		for i in 0 ..< s.count {
-			t := ui.tab(cx, s.docs[i].title, active = i == s.active, id = s.docs[i].id)
-			if t.clicked {s.active = i}
-			if t.close_clicked {
+			tab, close: ui.Signal
+			doc := s.docs[i]
+			if ui.tab(cx, doc.title, i == s.active, &tab, {h = ui.grow(), gap = 4}, id = doc.id) {
+				ui.label(cx, doc.title, {w = ui.px(60)})
+				close_style := ui.Style{w = ui.px(16), h = ui.px(20)}
+				if i == s.active || tab.hovered {
+					if ui.tab_close(cx, fmt.tprintf("Close %s", doc.title), &close, close_style) {
+						ui.label(cx, "x")
+					}
+				} else {
+					ui.div(cx, close_style)
+				}
+			}
+			if tab.clicked {s.active = i}
+			if close.clicked {
 				copy(s.docs[i:], s.docs[i + 1:s.count])
 				s.count -= 1
 				if s.active > i || s.active == s.count {s.active = max(s.active - 1, 0)}
@@ -71,4 +84,26 @@ a_tab_closes_from_its_button_and_the_others_keep_their_identity :: proc(t: ^test
 	testing.expect_value(t, s.active, 0)
 	beta, _ = uitest.find(&h, {role = .Tab, name = "beta"})
 	testing.expect(t, beta.selected)
+}
+
+@(test)
+changing_the_active_tab_reveals_it_and_the_wheel_can_scroll_away :: proc(t: ^testing.T) {
+	h: uitest.Harness
+	uitest.init(&h, {size = {120, 100}})
+	defer uitest.destroy(&h)
+	s := Tabs_App{docs = {{1, "alpha"}, {2, "beta"}, {3, "gamma"}, {}}, count = 3}
+	uitest.run(&h, &s, tabs_build)
+	s.active = 2
+	uitest.run(&h, &s, tabs_build)
+	gamma, _ := uitest.find(&h, {role = .Tab, name = "gamma"})
+	testing.expect_value(t, gamma.rect, ui.Rect{{40, 0}, {120, 32}})
+
+	uitest.scroll(&h, {60, 16}, {0, -100})
+	uitest.run(&h, &s, tabs_build)
+	gamma, _ = uitest.find(&h, {role = .Tab, name = "gamma"})
+	testing.expect_value(t, gamma.rect.min.x, 140)
+	s.active = 0
+	uitest.run(&h, &s, tabs_build)
+	alpha, _ := uitest.find(&h, {role = .Tab, name = "alpha"})
+	testing.expect_value(t, alpha.rect, ui.Rect{{0, 0}, {80, 32}})
 }

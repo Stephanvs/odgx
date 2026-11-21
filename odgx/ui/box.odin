@@ -244,7 +244,7 @@ Box :: struct {
 	key_context: u64, // hashed context name; 0 = none
 	float:       Float,
 	canvas:      Canvas_Index,
-	deco:        Decoration, // what a built-in widget adds to its box's paint (caret, chrome glyph)
+	deco:        Decoration, // selection, caret, and composition for editable text
 	slot:        ^Slot, // nil until the box registers; slots only move during eviction, after paint
 	fade_from:   Box_Index, // parent inside control content, resolved to the interaction owner before paint
 	assumed:     Logical, // size this box was built against (the last layout); 0 = none
