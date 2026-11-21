@@ -192,6 +192,11 @@ text_field :: proc(
 			text_size  = st.text_size,
 			text_color = paint.placeholder if edit.placeholder else st.text_color,
 		}
+		if !edit.placeholder {
+			label_style.hover.text_color = st.hover.text_color
+			label_style.active.text_color = st.active.text_color
+			label_style.focused.text_color = st.focused.text_color
+		}
 		if l := add_box(cx, label_style, .Label, 0, loc); l != nil {
 			l.label = shown
 			l.deco = edit

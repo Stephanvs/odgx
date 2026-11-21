@@ -441,7 +441,9 @@ add_box :: proc(cx: ^Context, style: Style, role: Role, id: Id, loc: runtime.Sou
 	f.boxes[parent].last = index
 	#partial switch role {
 	case .Group, .Label, .Icon, .None, .Canvas:
-		CONTROL_ROLES :: bit_set[Role]{.Button, .Checkbox, .Switch, .Slider, .Radio, .Option, .Combobox, .Disclosure}
+		CONTROL_ROLES :: bit_set[Role]{
+			.Button, .Text_Field, .Tab, .List_Item, .Menu_Item, .Checkbox, .Switch, .Slider, .Radio, .Option, .Combobox, .Disclosure,
+		}
 		if f.boxes[parent].role in CONTROL_ROLES || f.boxes[parent].fade_from != 0 {
 			f.boxes[index].fade_from = parent
 		}

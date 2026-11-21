@@ -222,8 +222,12 @@ paint_box :: proc(cx: ^Context, f: ^Frame, b: ^Box) -> Maybe(Limit) {
 	clip_px := snap(draw.rect_to_target(b.clip, scale))
 	if clip_px.min.x >= clip_px.max.x || clip_px.min.y >= clip_px.max.y {return nil}
 	rect := snap(draw.rect_to_target(b.rect, scale))
-	// A shadow reaches past its box, so only a flat box is skipped this way.
-	visible := draw.rect_intersect(rect, clip_px)
+	// A caret can extend past the last glyph or occupy an empty label.
+	bounds := rect
+	if edit, ok := b.deco.(Edit_Decoration); ok && edit.caret_visible {
+		bounds.max.x += max(1, math.round(edit.paint.caret_width * scale))
+	}
+	visible := draw.rect_intersect(bounds, clip_px)
 	if len(b.style.shadows) == 0 && (visible.min.x >= visible.max.x || visible.min.y >= visible.max.y) {return nil}
 	radius := b.style.radius * scale
 
