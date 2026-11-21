@@ -2,6 +2,7 @@ package ui_test
 
 import "core:testing"
 import "odgx:ui"
+import example_style "odgx:examples"
 import "odgx:uitest"
 
 // The framework defaults plus the test's own bindings, for Windows.
@@ -95,7 +96,7 @@ find_build :: proc(cx: ^ui.Context, s: ^Find_App) {
 	opening := ui.action(cx, Cmd.Open)
 	if opening {s.open = true}
 	if ui.action(cx, Cmd.Kill) {s.killed += 1}
-	if s.open {ui.text_field(cx, &s.field, placeholder = "Find", take_focus = opening)}
+	if s.open {example_style.field(cx, &s.field, placeholder = "Find", take_focus = opening)}
 }
 
 // The action a timed-out chord takes is built before the keys typed after it

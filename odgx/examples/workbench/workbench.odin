@@ -13,6 +13,7 @@ import "core:mem/virtual"
 import "core:strings"
 import "odgx:host"
 import "odgx:ui"
+import example_style "odgx:examples"
 
 // ---------------------------------------------------------------------------
 // Commands. Any enum can be an action: the keymap binds chords to its values
@@ -218,7 +219,7 @@ symbol_panel :: proc(cx: ^ui.Context, app: ^Workbench, focus_filter: bool) {
 	th := ui.theme(cx)
 	if ui.v_flex(cx, {w = ui.px(300), h = ui.grow(), bg = th.colors.panel_background, border = th.colors.border, border_w = 1, sides = {.Right}}) {
 		if ui.div(cx, {w = ui.grow(), pad = ui.pad_all(6)}) {
-			f := ui.text_field(cx, &app.filter, placeholder = "Filter symbols", take_focus = focus_filter, style = {w = ui.grow()})
+			f := example_style.field(cx, &app.filter, placeholder = "Filter symbols", take_focus = focus_filter, style = {w = ui.grow()})
 			if f.changed {refilter(app)}
 			ui.tooltip(cx, f.id, fmt.tprintf("Filter by name  %s", ui.binding_label(cx, Cmd.Focus_Filter)))
 		}
@@ -342,7 +343,7 @@ command_palette :: proc(cx: ^ui.Context, app: ^Workbench) {
 	if ui.modal(cx, &p.popup, {w = ui.px(560)}) {
 		ui.key_context(cx, ui.CTX_PICKER) // Up, Down, Enter, Escape bindings for pickers
 
-		q := ui.text_field(cx, &p.query, placeholder = "Execute a command…", style = {w = ui.grow()})
+		q := example_style.field(cx, &p.query, placeholder = "Execute a command…", style = {w = ui.grow()})
 		if q.changed {palette_filter(p)}
 
 		// Focus stays in the query field; the arrows still move the selection

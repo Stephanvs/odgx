@@ -4,6 +4,7 @@ import "core:mem"
 import "core:strings"
 import "core:testing"
 import "odgx:ui"
+import example_style "odgx:examples"
 import "odgx:uitest"
 
 Field_App :: struct {
@@ -20,7 +21,7 @@ field_build :: proc(cx: ^ui.Context, s: ^Field_App) {
 	if ui.action(cx, Cmd.Save) {s.saved += 1}
 	if ui.action(cx, Cmd.Kill) {s.killed += 1}
 	if ui.v_flex(cx, {pad = ui.pad_all(10), gap = 8}) {
-		sig := ui.text_field(cx, &s.field, placeholder = "Search", take_focus = s.take, style = {w = ui.px(200), font = .Mono, text_size = 10})
+		sig := example_style.field(cx, &s.field, placeholder = "Search", take_focus = s.take, style = {w = ui.px(200), font = .Mono, text_size = 10})
 		if sig.changed {s.changed += 1}
 		if sig.submitted {s.submitted += 1}
 		test_button(cx, "After")
@@ -177,8 +178,8 @@ Two_Fields_App :: struct {
 name_names_a_field_with_or_without_a_placeholder :: proc(t: ^testing.T) {
 	build :: proc(cx: ^ui.Context, s: ^Two_Fields_App) {
 		if ui.v_flex(cx, {gap = 4}) {
-			ui.text_field(cx, &s.path, name = "Path")
-			ui.text_field(cx, &s.query, placeholder = "Type to search", name = "Query")
+			example_style.field(cx, &s.path, name = "Path")
+			example_style.field(cx, &s.query, placeholder = "Type to search", name = "Query")
 		}
 	}
 	h: uitest.Harness
@@ -416,8 +417,8 @@ a_warm_frame_with_key_input_allocates_nothing_outside_the_frame_arena_and_the_fi
 
 two_fields_build :: proc(cx: ^ui.Context, s: ^Two_Fields_App) {
 	if ui.v_flex(cx, {pad = ui.pad_all(10), gap = 8}) {
-		ui.text_field(cx, &s.path, placeholder = "Path")
-		ui.text_field(cx, &s.query, placeholder = "Query")
+		example_style.field(cx, &s.path, placeholder = "Path")
+		example_style.field(cx, &s.query, placeholder = "Query")
 	}
 }
 
@@ -451,10 +452,10 @@ Handover_App :: struct {
 // Enter in the first field opens a modal with a field of its own.
 handover_build :: proc(cx: ^ui.Context, s: ^Handover_App) {
 	if ui.v_flex(cx, {pad = ui.pad_all(10), gap = 8}) {
-		if ui.text_field(cx, &s.first, placeholder = "First").submitted {ui.popup_open(cx, &s.dialog)}
-		ui.text_field(cx, &s.second, placeholder = "Second", take_focus = s.take)
+		if example_style.field(cx, &s.first, placeholder = "First").submitted {ui.popup_open(cx, &s.dialog)}
+		example_style.field(cx, &s.second, placeholder = "Second", take_focus = s.take)
 	}
-	if ui.modal(cx, &s.dialog) {ui.text_field(cx, &s.inside, placeholder = "Inside")}
+	if ui.modal(cx, &s.dialog) {example_style.field(cx, &s.inside, placeholder = "Inside")}
 }
 
 // Focus moved by a request from code, or given back when a modal closes,

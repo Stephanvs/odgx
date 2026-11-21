@@ -11,6 +11,7 @@ import "odgx:draw"
 import "odgx:gpu"
 import "odgx:text"
 import "odgx:ui"
+import example_style "odgx:examples"
 import "odgx:uitest"
 
 // A harness whose fonts fall back to the system's, for the Hebrew that the
@@ -48,7 +49,7 @@ Hebrew_Field_App :: struct {
 // 6 inside the field.
 hebrew_field_build :: proc(cx: ^ui.Context, s: ^Hebrew_Field_App) {
 	if ui.v_flex(cx, {pad = ui.pad_all(10)}) {
-		ui.text_field(cx, &s.field, name = "Name", style = {w = ui.px(200), text_size = 10})
+		example_style.field(cx, &s.field, name = "Name", style = {w = ui.px(200), text_size = 10})
 	}
 }
 
@@ -182,7 +183,7 @@ Hebrew_Capture_App :: struct {
 
 hebrew_capture_build :: proc(cx: ^ui.Context, s: ^Hebrew_Capture_App) {
 	if ui.v_flex(cx, {w = ui.grow(), h = ui.grow(), pad = ui.pad_all(10), gap = 8, bg = ui.theme(cx).colors.panel_background}) {
-		ui.text_field(cx, &s.field, name = "Name", style = {w = ui.px(120)})
+		example_style.field(cx, &s.field, name = "Name", style = {w = ui.px(120)})
 		ui.label(cx, "אבג דהו")
 		ui.label(cx, "אבג דהו", style = {w = ui.px(34)})
 	}

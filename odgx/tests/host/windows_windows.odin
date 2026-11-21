@@ -10,6 +10,7 @@ import win32 "core:sys/windows"
 import "core:testing"
 import "odgx:host"
 import "odgx:ui"
+import example_style "odgx:examples"
 
 // One host at a time: the platform exists once per process, and the script and
 // ODGX_HIDDEN are read from the process's environment.
@@ -181,7 +182,7 @@ Field_App :: struct {
 }
 
 build_field :: proc(cx: ^ui.Context, app: ^Field_App) {
-	ui.text_field(cx, &app.field, name = "Field", take_focus = true)
+	example_style.field(cx, &app.field, name = "Field", take_focus = true)
 }
 
 // `quit` in the same step as `type` runs after the typed keys reach the field.

@@ -496,7 +496,7 @@ publish_ime :: proc(cx: ^Context) {
 		lo, hi := min(edit.caret, edit.anchor), max(edit.caret, edit.anchor)
 		cx.out.ime = {
 			active          = true,
-			caret           = {{x, label.rect.min.y}, {x + CARET_WIDTH, label.rect.max.y}},
+			caret           = {{x, label.rect.min.y}, {x + max(0, edit.paint.caret_width), label.rect.max.y}},
 			selection_utf16 = {utf16_offset(shown, lo), utf16_offset(shown, hi)},
 			marked_utf16    = {utf16_offset(shown, edit.compose[0]), utf16_offset(shown, edit.compose[1])},
 		}

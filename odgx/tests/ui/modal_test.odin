@@ -3,6 +3,7 @@ package ui_test
 import "core:strings"
 import "core:testing"
 import "odgx:ui"
+import example_style "odgx:examples"
 import "odgx:uitest"
 
 Modal_App :: struct {
@@ -21,8 +22,8 @@ modal_build :: proc(cx: ^ui.Context, s: ^Modal_App) {
 		if test_button(cx, "Below").clicked {s.below += 1}
 	}
 	if ui.modal(cx, &s.dialog, {w = ui.px(200)}) {
-		ui.text_field(cx, &s.name, placeholder = "Name")
-		ui.text_field(cx, &s.note, placeholder = "Note")
+		example_style.field(cx, &s.name, placeholder = "Name")
+		example_style.field(cx, &s.note, placeholder = "Note")
 		if test_button(cx, "Done").clicked {
 			s.done += 1
 			ui.popup_close(cx, &s.dialog)
@@ -127,7 +128,7 @@ Notice_App :: struct {
 
 // Enter in the field opens a modal that holds nothing to focus.
 notice_build :: proc(cx: ^ui.Context, s: ^Notice_App) {
-	if ui.text_field(cx, &s.field, placeholder = "Field").submitted {ui.popup_open(cx, &s.dialog)}
+	if example_style.field(cx, &s.field, placeholder = "Field").submitted {ui.popup_open(cx, &s.dialog)}
 	if ui.modal(cx, &s.dialog) {ui.label(cx, "Saved")}
 }
 
@@ -162,11 +163,11 @@ Stacked_App :: struct {
 // Enter in the field opens two modals side by side in one layer; the one
 // built last is on top.
 stacked_build :: proc(cx: ^ui.Context, s: ^Stacked_App) {
-	if ui.text_field(cx, &s.field, placeholder = "Field").submitted {
+	if example_style.field(cx, &s.field, placeholder = "Field").submitted {
 		ui.popup_open(cx, &s.lower)
 		ui.popup_open(cx, &s.upper)
 	}
-	if ui.modal(cx, &s.lower) {ui.text_field(cx, &s.lower_field, placeholder = "Lower")}
+	if ui.modal(cx, &s.lower) {example_style.field(cx, &s.lower_field, placeholder = "Lower")}
 	if ui.modal(cx, &s.upper) {test_button(cx, "Upper")}
 }
 
@@ -200,11 +201,11 @@ Vanishing_App :: struct {
 
 // Enter in the opener opens Modal_App's dialog and removes the opener.
 vanishing_build :: proc(cx: ^ui.Context, s: ^Vanishing_App) {
-	if !s.hide_opener && ui.text_field(cx, &s.opener, placeholder = "Opener").submitted {
+	if !s.hide_opener && example_style.field(cx, &s.opener, placeholder = "Opener").submitted {
 		ui.popup_open(cx, &s.dialog.dialog)
 		s.hide_opener = true
 	}
-	if ui.modal(cx, &s.dialog.dialog, {w = ui.px(200)}) {ui.text_field(cx, &s.dialog.name, placeholder = "Name")}
+	if ui.modal(cx, &s.dialog.dialog, {w = ui.px(200)}) {example_style.field(cx, &s.dialog.name, placeholder = "Name")}
 }
 
 // Focus does not stay on an id that nothing has: a box that comes back later

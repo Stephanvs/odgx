@@ -163,6 +163,7 @@ Chrome_Glyph :: enum u8 {
 }
 
 Edit_Decoration :: struct {
+	paint: Field_Paint,
 	caret:         int, // byte offsets into the label
 	anchor:        int,
 	compose:       [2]int, // IME composition range, underlined
@@ -273,9 +274,10 @@ paint_box :: proc(cx: ^Context, f: ^Frame, b: ^Box) -> Maybe(Limit) {
 	#partial switch b.role {
 	case .Label:
 		edit, editing := b.deco.(Edit_Decoration)
+		if editing && edit.placeholder {text_color = edit.paint.placeholder}
 		if editing {paint_selection(cx, f, b, edit, clip_px) or_return}
 		paint_label(cx, f, b, clip_px, text_color) or_return
-		if editing {paint_caret(cx, f, b, edit, clip_px, text_color) or_return}
+		if editing {paint_caret(cx, f, b, edit, clip_px) or_return}
 		return nil
 	case .Icon:
 		return paint_icon(cx, f, b, clip_px, text_color)
@@ -398,10 +400,6 @@ kept_glyphs :: proc(glyphs: []text.Glyph, size, room: f32) -> (kept: []text.Glyp
 	return glyphs[:end], false
 }
 
-// The caret's width in logical px, as in Zed.
-@(private)
-CARET_WIDTH :: 2
-
 // The x of byte `at` of a label's single line, in target px.
 @(private = "file")
 label_x :: proc(cx: ^Context, b: ^Box, at: int) -> f32 {
@@ -422,28 +420,28 @@ label_span :: proc(cx: ^Context, b: ^Box, from, to: int) -> (left, right: f32) {
 // A text field's selection, behind its text, over the label's full height.
 @(private = "file")
 paint_selection :: proc(cx: ^Context, f: ^Frame, b: ^Box, edit: Edit_Decoration, clip_px: draw.Rect) -> Maybe(Limit) {
-	if edit.caret == edit.anchor {return nil}
+	if edit.caret == edit.anchor || edit.paint.selection.a == 0 {return nil}
 	scale := cx.input.scale
 	left, right := label_span(cx, b, edit.caret, edit.anchor)
-	inst := draw.rect_instance(snap({{left, b.rect.min.y * scale}, {right, b.rect.max.y * scale}}), cx.desc.theme.colors.text_selection_background)
+	inst := draw.rect_instance(snap({{left, b.rect.min.y * scale}, {right, b.rect.max.y * scale}}), edit.paint.selection)
 	return emit(f, inst, clip_px)
 }
 
 // A composition's underline, one physical pixel under the baseline, and the
 // caret in text_accent, over the text.
 @(private = "file")
-paint_caret :: proc(cx: ^Context, f: ^Frame, b: ^Box, edit: Edit_Decoration, clip_px: draw.Rect, color: Color) -> Maybe(Limit) {
+paint_caret :: proc(cx: ^Context, f: ^Frame, b: ^Box, edit: Edit_Decoration, clip_px: draw.Rect) -> Maybe(Limit) {
 	scale := cx.input.scale
-	if edit.compose[0] != edit.compose[1] {
-		thickness := max(1, math.round(scale))
+	if edit.compose[0] != edit.compose[1] && edit.paint.underline_width > 0 && edit.paint.composition.a > 0 {
+		thickness := max(1, math.round(edit.paint.underline_width * scale))
 		ascent := text.line_metrics(cx.desc.text_system, b.style.font, text_px(cx, b) * scale).ascent
 		y := math.round(b.rect.min.y * scale + ascent) + thickness
 		left, right := label_span(cx, b, edit.compose[0], edit.compose[1])
-		emit(f, draw.rect_instance(snap({{left, y}, {right, y + thickness}}), color), clip_px) or_return
+		emit(f, draw.rect_instance(snap({{left, y}, {right, y + thickness}}), edit.paint.composition), clip_px) or_return
 	}
 	if edit.caret_visible {
 		x := math.round(label_x(cx, b, edit.caret))
-		inst := draw.rect_instance({{x, math.round(b.rect.min.y * scale)}, {x + max(1, math.round(CARET_WIDTH * scale)), math.round(b.rect.max.y * scale)}}, cx.desc.theme.colors.text_accent)
+		inst := draw.rect_instance({{x, math.round(b.rect.min.y * scale)}, {x + max(1, math.round(edit.paint.caret_width * scale)), math.round(b.rect.max.y * scale)}}, edit.paint.caret)
 		emit(f, inst, clip_px) or_return
 	}
 	return nil

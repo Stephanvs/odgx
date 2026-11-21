@@ -172,8 +172,15 @@ Field_Signal :: struct {
 // change, and stays on after theme.metrics.caret_blink_timeout_ms without
 // one. The frame that takes focus already draws as focused.
 //
-// The style's font and text_size set the text. An empty field shows the
-// placeholder in text_placeholder.
+// Paint for the editable text. Widths are logical pixels. A zero width
+// hides that mark without changing selection or IME behavior.
+Field_Paint :: struct {
+	placeholder, selection, caret, composition: Color,
+	caret_width, underline_width: f32,
+}
+
+// Edits the application's UTF-8 buffer and returns the input consumed this frame.
+// The caller sets the field's geometry, typography, and edit decorations.
 text_field :: proc(
 	cx: ^Context,
 	f: ^Text_Field,
@@ -181,22 +188,11 @@ text_field :: proc(
 	name := "",
 	take_focus := false,
 	style := Style{},
+	paint := Field_Paint{},
 	id: Id_Source = nil,
 	loc := #caller_location,
 ) -> Field_Signal {
-	th := cx.desc.theme
 	st := style
-	st.dir = .Row
-	if st.w == {} {st.w = px(200)}
-	if st.h == {} {st.h = px(th.metrics.row_height)}
-	if st.pad == {} {st.pad = pad_xy(6, 0)}
-	if st.align == .Start {st.align = .Center}
-	if st.radius == 0 {st.radius = th.metrics.radius_sm}
-	if st.cursor == .Arrow {st.cursor = .Text}
-	if st.bg == {} {st.bg = th.colors.editor_background}
-	if st.border == {} && st.border_w == 0 {st.border, st.border_w = th.colors.border_variant, 1}
-	if !paint_delta_set(st.focused) {st.focused = {border = th.colors.border_focused}}
-
 	b := open_box(cx, st, .Text_Field, {}, id, loc)
 	if b == nil {return {}}
 	defer close_box(cx)
@@ -232,7 +228,7 @@ text_field :: proc(
 	s.submitted = declare_action(cx, action_of(Std.Confirm))
 
 	ts := cx.desc.text_system
-	size := st.text_size if st.text_size > 0 else th.metrics.text_base
+	size := st.text_size if st.text_size > 0 else cx.desc.theme.metrics.text_base
 	plain := text_field_string(f)
 	// A drag's last moves can arrive with its release, after `dragging` ends.
 	if s.pressed || s.dragging || s.drag_delta != 0 || s.double_clicked {
@@ -266,19 +262,21 @@ text_field :: proc(
 	run := text.shape_cached(ts, shown, st.font) if shown != "" else nil
 	width := text.measure(run, size).x if run != nil else 0
 
+	caret_width := max(0, paint.caret_width)
 	inner := s.rect.max.x - s.rect.min.x - st.pad[1] - st.pad[3]
 	if edit.placeholder {
 		f.scroll_x = 0
 	} else if inner > 0 && run != nil {
 		at := text.caret_x(run, size, edit.caret)
-		if at - f.scroll_x > inner - CARET_WIDTH {f.scroll_x = at - inner + CARET_WIDTH}
+		if at - f.scroll_x > inner - caret_width {f.scroll_x = at - inner + caret_width}
 		if at < f.scroll_x {f.scroll_x = at}
-		f.scroll_x = clamp(f.scroll_x, 0, max(width + CARET_WIDTH - inner, 0))
+		f.scroll_x = clamp(f.scroll_x, 0, max(width + caret_width - inner, 0))
 	}
 	edit.scroll_x = f.scroll_x
+	edit.paint = paint
 
 	if slot := b.slot; slot != nil {
-		if !focused {
+		if !focused || caret_width == 0 || paint.caret.a == 0 {
 			slot.blink_epoch_ns = 0
 		} else {
 			if slot.blink_epoch_ns == 0 || field_look(f) != before {slot.blink_epoch_ns = max(cx.input.time_ns, 1)}
@@ -292,7 +290,7 @@ text_field :: proc(
 			w          = px(width),
 			font       = st.font,
 			text_size  = st.text_size,
-			text_color = th.colors.text_placeholder if edit.placeholder else st.text_color,
+			text_color = paint.placeholder if edit.placeholder else st.text_color,
 		}
 		if l := add_box(cx, label_style, .Label, 0, loc); l != nil {
 			l.label = shown
