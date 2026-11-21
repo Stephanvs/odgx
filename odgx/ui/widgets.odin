@@ -49,29 +49,7 @@ button :: proc(
 	id: Id_Source = nil,
 	loc := #caller_location,
 ) -> bool {
-	b := open_box(cx, style, .Button, {.Disabled} if disabled else {}, id, loc)
-	if b == nil {
-		signal^ = {}
-		return false
-	}
-	b.name = strings.clone(name, cx.curr.allocator)
-	signal^ = interact(cx, {.Hover} if disabled else {.Hover, .Click, .Focus})
-	if disabled {
-		// Input was routed against the previous frame, when the button may
-		// still have been enabled.
-		for mouse_button in Mouse_Button {
-			if cx.ix.held[mouse_button] == signal.id {
-				release_capture(&cx.ix, mouse_button)
-			}
-		}
-		if cx.ix.clicks.id == signal.id {cx.ix.clicks = {}}
-		signal.held, signal.dragging, signal.drag_delta = false, false, {}
-		signal.pressed, signal.clicked, signal.double_clicked, signal.right_clicked = false, false, false, false
-	} else {
-		if declare_action(cx, action_of(Std.Activate)) {signal.clicked = true}
-		if take_focus || signal.pressed {request_focus(cx, signal.id, .Explicit)}
-	}
-	return true
+	return open_control(cx, .Button, name, signal, style, disabled, take_focus, id, loc) != nil
 }
 
 @(private)

@@ -154,6 +154,8 @@ Role :: enum u8 {
 	Title_Bar,
 	Canvas,
 	Scroll_View,
+	Checkbox,
+	Switch,
 }
 
 // What a box responds to. Recorded into the frame's hit boxes, which route the
@@ -181,6 +183,7 @@ Box_Flag :: enum u8 {
 	Dismiss_Outside, // a press outside this overlay's subtree closes it
 	Disabled,
 	Selected,
+	Checked,
 	Scroll_X,
 	Scroll_Y,
 }
@@ -236,7 +239,7 @@ Box :: struct {
 	canvas:      Canvas_Index,
 	deco:        Decoration, // what a built-in widget adds to its box's paint (caret, chrome glyph)
 	slot:        ^Slot, // nil until the box registers; slots only move during eviction, after paint
-	fade_from:   Box_Index, // parent inside button content, resolved to the interaction owner before paint
+	fade_from:   Box_Index, // parent inside control content, resolved to the interaction owner before paint
 	assumed:     Logical, // size this box was built against (the last layout); 0 = none
 	scroll:      Logical, // how far the children are shifted. Copied in at build time by the widget that scrolls, from the caller's state, because layout runs after that state was handed back
 	scroll_room: Scroll_Room, // the sides where content is still out of view. Written with `scroll`, by the same widget
@@ -425,7 +428,8 @@ add_box :: proc(cx: ^Context, style: Style, role: Role, id: Id, loc: runtime.Sou
 	f.boxes[parent].last = index
 	#partial switch role {
 	case .Group, .Label, .Icon, .None, .Canvas:
-		if f.boxes[parent].role == .Button || f.boxes[parent].fade_from != 0 {
+		CONTROL_ROLES :: bit_set[Role]{.Button, .Checkbox, .Switch}
+		if f.boxes[parent].role in CONTROL_ROLES || f.boxes[parent].fade_from != 0 {
 			f.boxes[index].fade_from = parent
 		}
 	}

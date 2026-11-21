@@ -31,6 +31,7 @@
 //   paint.odin    animation and draw-list emission
 //   theme.odin    Zed-derived theme tokens and metrics
 //   widgets.odin  buttons, text fields, lists, tabs, title bar
+//   form_controls.odin  unstyled form controls with application-owned values
 //   overlay.odin  popups, context menus, modals, tooltips
 //   canvas.odin   custom drawing and retained layers
 package ui

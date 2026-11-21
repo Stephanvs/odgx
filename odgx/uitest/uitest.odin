@@ -346,6 +346,7 @@ Node :: struct {
 	focused:  bool,
 	hovered:  bool,
 	selected: bool,
+	checked:  bool,
 	disabled: bool,
 }
 
@@ -416,6 +417,7 @@ node_of :: proc(h: ^Harness, f: ^ui.Frame, i: ui.Box_Index, allocator := context
 		focused = b.id != 0 && h.cx.ix.focused == b.id,
 		hovered = hovered(h, b.id),
 		selected = .Selected in b.flags,
+		checked = .Checked in b.flags,
 		disabled = .Disabled in b.flags,
 	}
 }
@@ -488,6 +490,7 @@ dump_tree :: proc(h: ^Harness, allocator := context.allocator) -> string {
 			if hovered(h, b.id) {strings.write_string(&sb, " hovered")}
 			if b.id != 0 && h.cx.ix.focused == b.id {strings.write_string(&sb, " focused")}
 			if .Selected in b.flags {strings.write_string(&sb, " selected")}
+			if .Checked in b.flags {strings.write_string(&sb, " checked")}
 			if .Disabled in b.flags {strings.write_string(&sb, " disabled")}
 			strings.write_byte(&sb, '\n')
 
