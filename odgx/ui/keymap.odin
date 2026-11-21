@@ -67,6 +67,7 @@ Std :: enum u16 {
 	Paste,
 	Undo,
 	Redo,
+	Close_Tab, // Delete on a tab with a close control
 }
 
 // Contexts declared by built-in widgets, and the one pickers use.
@@ -76,6 +77,7 @@ CTX_MENU :: "Menu" // context_menu
 CTX_PICKER :: "Picker" // declared by the application on a palette's container
 CTX_SLIDER :: "Slider" // arrow and page keys adjust the focused slider
 CTX_CHOICE :: "Choice" // radio groups and single-select listboxes
+CTX_TAB_BAR :: "TabBar" // horizontal tab selection and close
 
 Keystroke :: struct {
 	key:  Key,
@@ -155,6 +157,11 @@ DEFAULT_BINDINGS := [?]Default_Binding {
 	{"escape", "", .Cancel, ""},
 	{"space", "", .Activate, ""},
 	{"enter", "", .Activate, ""},
+	{"left", "", .Select_Prev, CTX_TAB_BAR},
+	{"right", "", .Select_Next, CTX_TAB_BAR},
+	{"home", "", .Select_First, CTX_TAB_BAR},
+	{"end", "", .Select_Last, CTX_TAB_BAR},
+	{"delete", "", .Close_Tab, CTX_TAB_BAR},
 	{"left", "", .Select_Prev, CTX_CHOICE},
 	{"up", "", .Select_Prev, CTX_CHOICE},
 	{"right", "", .Select_Next, CTX_CHOICE},

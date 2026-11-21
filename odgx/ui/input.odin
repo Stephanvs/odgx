@@ -311,6 +311,7 @@ Routed :: struct {
 	pinch_log2:    f32, // summed Pinch_Event deltas, delivered to scroll_target
 	actions:       [MAX_ROUTED_ACTIONS]Routed_Action,
 	action_count:  int,
+	tab_target:    Id, // the sibling a tab bar's navigation action activates this pass
 	text_target:   Id, // the focused box, if it accepts text
 	text:          string, // coalesced committed text for text_target
 	ime:           Maybe(Ime_Event),
