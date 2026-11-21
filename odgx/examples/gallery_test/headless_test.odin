@@ -5,6 +5,37 @@ import "core:testing"
 import "odgx:uitest"
 import gallery "../gallery"
 
+@(private)
+click :: proc(t: ^testing.T, h: ^uitest.Harness, state: ^gallery.State, query: uitest.Query) -> bool {
+	node, found := uitest.find(h, query)
+	if !testing.expect(t, found) {return false}
+	uitest.click(h, node)
+	uitest.run(h, state, gallery.build)
+	return true
+}
+
+@(test)
+type_controls_change_the_proof :: proc(t: ^testing.T) {
+	settings := gallery.theme()
+	h: uitest.Harness
+	uitest.init(&h, {size = {920, 620}, theme = &settings})
+	defer uitest.destroy(&h)
+	state: gallery.State
+	gallery.init(&state)
+	uitest.run(&h, &state, gallery.build)
+	if !click(t, &h, &state, {role = .Radio, name = "Mono"}) {return}
+	_, mono := uitest.find(&h, {role = .Label, name = "Lilex"})
+	testing.expect(t, mono)
+	if !click(t, &h, &state, {role = .Slider, name = "Title size"}) {return}
+	uitest.key(&h, "end")
+	uitest.run(&h, &state, gallery.build)
+	_, largest := uitest.find(&h, {role = .Label, name = "60 px"})
+	testing.expect(t, largest)
+	if !click(t, &h, &state, {role = .Checkbox, name = "Character set"}) {return}
+	_, alphabet := uitest.find(&h, {role = .Label, name = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"})
+	testing.expect(t, !alphabet)
+}
+
 @(test)
 apply_changes_the_print_proof_and_disables_until_the_next_edit :: proc(t: ^testing.T) {
 	settings := gallery.theme()

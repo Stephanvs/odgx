@@ -4,6 +4,7 @@ package gallery
 
 import "core:fmt"
 import "odgx:host"
+import "odgx:text"
 import "odgx:ui"
 
 // The inks, stock, and work surface used by the gallery.
@@ -21,10 +22,14 @@ State :: struct {
 	draft:     ui.Text_Field,
 	title:     [ui.TEXT_FIELD_CAPACITY]u8,
 	title_len: int,
+	typeface: int,
+	title_size: f32,
+	show_alphabet: bool,
 }
 
 // init starts a specimen with its editable title already on the proof.
 init :: proc(state: ^State) {
+	state^ = {title_size = 42, show_alphabet = true}
 	ui.text_field_set(&state.draft, "Fern & Field")
 	apply_title(state)
 }
@@ -80,6 +85,7 @@ build :: proc(cx: ^ui.Context, state: ^State) {
 				ui.label(cx, "Typesetting", {text_size = 24, font = .Ui_Semibold})
 				ui.divider(cx, {w = ui.grow(), h = ui.px(1), bg = RULE})
 				title_controls(cx, state)
+				type_controls(cx, state)
 			}
 			proof(cx, state)
 		}
@@ -114,6 +120,7 @@ title_controls :: proc(cx: ^ui.Context, state: ^State) {
 
 @(private)
 proof :: proc(cx: ^ui.Context, state: ^State) {
+	font := text.Font.Ui_Semibold if state.typeface == 0 else text.Font.Mono
 	if ui.v_flex(cx, {
 		w = ui.grow(), h = ui.grow(), pad = ui.pad_all(28), gap = 14, clip = true,
 		bg = PAPER, border_w = 1, border = RULE,
@@ -121,17 +128,19 @@ proof :: proc(cx: ^ui.Context, state: ^State) {
 		if ui.h_flex(cx, {w = ui.grow(), align = .Center}) {
 			ui.label(cx, "TYPE SPECIMEN", {font = .Mono, text_size = 13, text_color = FERN})
 			ui.spacer(cx)
-			ui.label(cx, "IBM Plex Sans", {text_size = 14, text_color = MUTED})
+			ui.label(cx, "IBM Plex Sans" if state.typeface == 0 else "Lilex", {text_size = 14, text_color = MUTED})
 		}
 		ui.divider(cx, {w = ui.grow(), h = ui.px(3), bg = FERN})
 		ui.spacer(cx)
-		ui.label(cx, "Ag", {text_size = 108, font = .Ui_Semibold, text_color = FERN})
+		ui.label(cx, "Ag", {text_size = 108, font = font, text_color = FERN})
 		ui.label(cx, string(state.title[:state.title_len]), {
-			w = ui.grow(), text_size = 42, font = .Ui_Semibold, text_color = INK,
+			w = ui.grow(), text_size = state.title_size, font = font, text_color = INK,
 		})
 		ui.spacer(cx)
-		ui.divider(cx, {w = ui.grow(), h = ui.px(1), bg = RULE})
-		ui.label(cx, "ABCDEFGHIJKLMNOPQRSTUVWXYZ", {w = ui.grow(), text_size = 20})
-		ui.label(cx, "abcdefghijklmnopqrstuvwxyz  0123456789", {w = ui.grow(), text_size = 17, text_color = MUTED})
+		if state.show_alphabet {
+			ui.divider(cx, {w = ui.grow(), h = ui.px(1), bg = RULE})
+			ui.label(cx, "ABCDEFGHIJKLMNOPQRSTUVWXYZ", {w = ui.grow(), font = font, text_size = 20})
+			ui.label(cx, "abcdefghijklmnopqrstuvwxyz  0123456789", {w = ui.grow(), font = font, text_size = 17, text_color = MUTED})
+		}
 	}
 }
