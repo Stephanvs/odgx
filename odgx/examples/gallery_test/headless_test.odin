@@ -7,6 +7,43 @@ import "odgx:uitest"
 import gallery "../gallery"
 
 @(test)
+paper_selection_summary_and_confirmed_reset :: proc(t: ^testing.T) {
+	settings := gallery.theme()
+	h: uitest.Harness
+	uitest.init(&h, {size = {920, 620}, theme = &settings, icon_font = gallery.ICON_FONT})
+	defer uitest.destroy(&h)
+	state: gallery.State
+	gallery.init(&state)
+	uitest.run(&h, &state, gallery.build)
+	if !click(t, &h, &state, {role = .Tab, name = "Ink"}) {return}
+	if !click(t, &h, &state, {role = .Combobox, name = "Paper stock"}) {return}
+	uitest.key(&h, "end")
+	uitest.key(&h, "enter")
+	uitest.run(&h, &state, gallery.build)
+	actions, found := uitest.find(&h, {role = .Button, name = "Proof actions"})
+	if !testing.expect(t, found) {return}
+	uitest.pointer_move(&h, (actions.rect.min + actions.rect.max) / 2)
+	uitest.run(&h, &state, gallery.build)
+	uitest.advance(&h, 500)
+	uitest.run(&h, &state, gallery.build)
+	_, hint := uitest.find(&h, {role = .Tooltip, contains = "Review or reset this specimen"})
+	testing.expect(t, hint)
+	if !click(t, &h, &state, {role = .Button, name = "Proof actions"}) {return}
+	if !click(t, &h, &state, {role = .Menu_Item, name = "Proof summary"}) {return}
+	_, buff := uitest.find(&h, {role = .Label, name = "Buff"})
+	testing.expect(t, buff)
+	if !click(t, &h, &state, {role = .Button, name = "Close summary"}) {return}
+	_, closed := uitest.find(&h, {role = .Tab, name = "Summary"})
+	testing.expect(t, !closed)
+	if !click(t, &h, &state, {role = .Button, name = "Proof actions"}) {return}
+	if !click(t, &h, &state, {role = .Menu_Item, name = "Reset specimen…"}) {return}
+	if !click(t, &h, &state, {role = .Button, name = "Reset", within = .Dialog}) {return}
+	if !click(t, &h, &state, {role = .Tab, name = "Ink"}) {return}
+	_, ivory := uitest.find(&h, {role = .Combobox, name = "Paper stock", contains = "Ivory"})
+	testing.expect(t, ivory)
+}
+
+@(test)
 ink_and_glyph_inspectors_update_the_same_print :: proc(t: ^testing.T) {
 	settings := gallery.theme()
 	h: uitest.Harness

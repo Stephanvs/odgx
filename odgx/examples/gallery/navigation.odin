@@ -6,10 +6,10 @@ import "odgx:ui"
 ICON_FONT :: #load("../workbench/icons.ttf")
 
 @(private)
-Page :: enum {Type, Ink, Glyphs}
+Page :: enum {Type, Ink, Glyphs, Summary}
 
 @(private, rodata)
-PAGE_NAMES := [Page]string{.Type = "Typesetting", .Ink = "Paper & ink", .Glyphs = "Display pair"}
+PAGE_NAMES := [Page]string{.Type = "Typesetting", .Ink = "Paper & ink", .Glyphs = "Display pair", .Summary = "Proof summary"}
 
 @(private)
 title_bar :: proc(cx: ^ui.Context) {
@@ -52,8 +52,9 @@ title_bar :: proc(cx: ^ui.Context) {
 @(private)
 page_tabs :: proc(cx: ^ui.Context, state: ^State) {
 	if ui.tab_bar(cx, {w = ui.grow(), h = ui.px(42), bg = PAPER, pad = ui.pad_xy(24, 0), gap = 4}, id = "inspectors") {
-		names := [Page]string{.Type = "Type", .Ink = "Ink", .Glyphs = "Glyphs"}
+		names := [Page]string{.Type = "Type", .Ink = "Ink", .Glyphs = "Glyphs", .Summary = "Summary"}
 		for page in Page {
+			if page == .Summary && !state.summary_open {continue}
 			active := page == state.page
 			tab: ui.Signal
 			if ui.tab(cx, names[page], active, &tab, {
@@ -61,9 +62,18 @@ page_tabs :: proc(cx: ^ui.Context, state: ^State) {
 				border = FERN if active else PAPER, border_w = 3, sides = {.Bottom},
 				hover = {bg = SURFACE}, focused = {border = RUST},
 			}, id = int(page)) {
-				ui.interact(cx, {.Focus})
-				if tab.clicked || ui.action(cx, ui.Std.Activate) {state.page = page}
+				if tab.clicked {state.page = page}
 				ui.label(cx, names[page], {font = .Ui_Semibold, text_size = 15, text_color = INK if active else MUTED})
+				if page == .Summary {
+					close: ui.Signal
+					if ui.tab_close(cx, "Close summary", &close, {w = ui.px(26), h = ui.px(24), align = .Center, justify = .Center, hover = {bg = RULE}}) {
+						ui.label(cx, "×", {text_size = 17})
+					}
+					if close.clicked {
+						state.summary_open = false
+						if active {state.page = .Type}
+					}
+				}
 			}
 		}
 	}

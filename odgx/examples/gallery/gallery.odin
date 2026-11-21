@@ -29,6 +29,9 @@ State :: struct {
 	ink: int,
 	reverse: bool,
 	glyphs: ui.List_State,
+	stock: ui.Select_State,
+	menu, reset_dialog: ui.Popup,
+	summary_open: bool,
 }
 
 // init starts a specimen with its editable title already on the proof.
@@ -75,7 +78,10 @@ main :: proc() {
 build :: proc(cx: ^ui.Context, state: ^State) {
 	if ui.v_flex(cx, {w = ui.grow(), h = ui.grow(), bg = SURFACE}) {
 		title_bar(cx)
-		page_tabs(cx, state)
+		if ui.h_flex(cx, {w = ui.grow(), h = ui.px(42), align = .Center, bg = PAPER, pad = {0, 24, 0, 0}}) {
+			page_tabs(cx, state)
+			proof_actions(cx, state)
+		}
 		if ui.h_flex(cx, {w = ui.grow(), h = ui.grow(), gap = 20, pad = ui.pad_all(24)}) {
 			if ui.v_flex(cx, {w = ui.px(206), h = ui.grow(), pad = {4, 8, 0, 0}, gap = 14}) {
 				ui.label(cx, PAGE_NAMES[state.page], {text_size = 24, font = .Ui_Semibold})
@@ -84,12 +90,16 @@ build :: proc(cx: ^ui.Context, state: ^State) {
 				case .Type:
 					title_controls(cx, state)
 					type_controls(cx, state)
-				case .Ink: ink_controls(cx, state)
+				case .Ink:
+					stock_select(cx, state)
+					ink_controls(cx, state)
 				case .Glyphs: glyph_list(cx, state)
+				case .Summary: proof_summary(cx, state)
 				}
 			}
 			proof(cx, state)
 		}
+		reset_dialog(cx, state)
 	}
 }
 
@@ -122,7 +132,7 @@ title_controls :: proc(cx: ^ui.Context, state: ^State) {
 @(private)
 proof :: proc(cx: ^ui.Context, state: ^State) {
 	font := text.Font.Ui_Semibold if state.typeface == 0 else text.Font.Mono
-	paper, ink := PAPER, INKS[state.ink].color
+	paper, ink := STOCK[state.stock.value].color, INKS[state.ink].color
 	if state.reverse {paper, ink = ink, paper}
 	if ui.v_flex(cx, {
 		w = ui.grow(), h = ui.grow(), pad = ui.pad_all(28), gap = 14, clip = true,
