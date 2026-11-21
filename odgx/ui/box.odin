@@ -80,6 +80,7 @@ Style :: struct {
 	dir:        Direction,
 	gap:        f32,
 	pad:        Edges,
+	margin:     Edges, // outside an in-flow child's rect; adjoining margins add
 	align:      Align,
 	justify:    Justify,
 	clip:       bool, // clip descendants to this box

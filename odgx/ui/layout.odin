@@ -13,7 +13,8 @@ import "odgx:text"
 // in order, so a menu can anchor to a rect the base layer produced this frame:
 //
 //   1. Widths, bottom-up. Fit = intrinsic width: a label's shaped width, or the
-//      children's sum (main axis) or maximum (cross axis) plus padding and gaps.
+//      children's sum (main axis) or maximum (cross axis), including their
+//      margins, plus the parent's padding and gaps.
 //      Clamp to [min, max].
 //   2. Widths, top-down. Percent takes a share of the parent's content box. Grow
 //      children split the leftover space by weight. On overflow, Fit children
@@ -112,7 +113,8 @@ measure :: proc(cx: ^Context, f: ^Frame, size: [][2]f32, i: Box_Index, axis: int
 		count := 0
 		for c := b.first; c != 0; c = f.boxes[c].next {
 			if f.boxes[c].float != nil {continue}
-			content = content + size[c][axis] if main else max(content, size[c][axis])
+			outer := size[c][axis] + edge_sum(f.boxes[c].style.margin, axis)
+			content = content + outer if main else max(content, outer)
 			count += 1
 		}
 		if main && count > 1 {content += b.style.gap * f32(count - 1)}
@@ -133,9 +135,9 @@ measure :: proc(cx: ^Context, f: ^Frame, size: [][2]f32, i: Box_Index, axis: int
 // Top-down on one axis: box `i` hands its content box to its children. Along
 // its main axis Percent children take their share first, Grow children split
 // what is left by weight, and on overflow Fit and Grow children shrink toward
-// their minimum, widest first. Across it, Grow and Percent fill or share the
-// content box, Align.Stretch stretches Fit children, and a Fit child wider than
-// the content box shrinks to it.
+// their minimum, widest first. Percent sizes use the parent's content box on
+// both axes. Across the flow, Grow and stretched Fit children fill the space
+// between their margins, and other Fit children shrink to that space.
 @(private = "file")
 distribute :: proc(f: ^Frame, size: [][2]f32, i: Box_Index, axis: int, window: Logical) {
 	b := &f.boxes[i]
@@ -148,13 +150,14 @@ distribute :: proc(f: ^Frame, size: [][2]f32, i: Box_Index, axis: int, window: L
 			child := &f.boxes[c]
 			if child.float != nil {continue}
 			s := axis_size(&child.style, axis)
+			available := inner - edge_sum(child.style.margin, axis)
 			switch s.kind {
 			case .Percent:
 				size[c][axis] = clamp_size(s.value * inner, s)
 			case .Grow:
-				size[c][axis] = clamp_size(inner, s)
+				size[c][axis] = clamp_size(available, s)
 			case .Fit:
-				v := inner if b.style.align == .Stretch else min(size[c][axis], inner)
+				v := available if b.style.align == .Stretch else min(size[c][axis], available)
 				size[c][axis] = clamp_size(v, s)
 			case .Fixed:
 			}
@@ -168,7 +171,7 @@ distribute :: proc(f: ^Frame, size: [][2]f32, i: Box_Index, axis: int, window: L
 		child := &f.boxes[c]
 		if child.float != nil {continue}
 		if s := axis_size(&child.style, axis); s.kind == .Percent {size[c][axis] = clamp_size(s.value * inner, s)}
-		used += size[c][axis]
+		used += size[c][axis] + edge_sum(child.style.margin, axis)
 		count += 1
 	}
 	if count > 1 {used += b.style.gap * f32(count - 1)}
@@ -275,7 +278,7 @@ place :: proc(f: ^Frame, size: [][2]f32, i: Box_Index, window: Logical) {
 	count := 0
 	for c := b.first; c != 0; c = f.boxes[c].next {
 		if f.boxes[c].float != nil {continue}
-		used += size[c][main]
+		used += size[c][main] + edge_sum(f.boxes[c].style.margin, main)
 		count += 1
 	}
 	if count > 1 {used += b.style.gap * f32(count - 1)}
@@ -296,18 +299,20 @@ place :: proc(f: ^Frame, size: [][2]f32, i: Box_Index, window: Logical) {
 		child := &f.boxes[c]
 		child.clip = child_clip
 		if child.float != nil {continue}
-		pos: [2]f32
-		pos[main] = cursor
-		pos[cross] = origin[cross]
+		margin := child.style.margin
+		pos := [2]f32{margin[3], margin[0]}
+		pos[main] += cursor
+		pos[cross] += origin[cross]
+		cross_free := inner[cross] - size[c][cross] - edge_sum(margin, cross)
 		switch b.style.align {
 		case .Start, .Stretch:
 		case .Center:
-			pos[cross] += (inner[cross] - size[c][cross]) / 2
+			pos[cross] += cross_free / 2
 		case .End:
-			pos[cross] += inner[cross] - size[c][cross]
+			pos[cross] += cross_free
 		}
 		child.rect = {Logical(pos), Logical(pos + size[c])}
-		cursor += size[c][main] + gap
+		cursor += size[c][main] + edge_sum(margin, main) + gap
 	}
 }
 
@@ -357,9 +362,14 @@ main_axis :: proc(s: ^Style) -> int {
 }
 
 // Edges are top, right, bottom, left.
+@(private = "file")
+edge_sum :: proc(edges: Edges, axis: int) -> f32 {
+	return edges[3] + edges[1] if axis == 0 else edges[0] + edges[2]
+}
+
 @(private)
 pad_sum :: proc(s: ^Style, axis: int) -> f32 {
-	return s.pad[3] + s.pad[1] if axis == 0 else s.pad[0] + s.pad[2]
+	return edge_sum(s.pad, axis)
 }
 
 // The minimum wins over the maximum when they disagree.
