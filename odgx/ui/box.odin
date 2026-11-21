@@ -368,21 +368,8 @@ spacer :: proc(cx: ^Context, loc := #caller_location) {
 	add_box(cx, style, .None, 0, loc)
 }
 
-// A 1 px line across the parent's cross axis in theme.colors.border_variant.
-//
-// The line is the box's border on one side, not its fill, so it stays one
-// physical pixel wide at fractional scales, where a 1 px fill would cover one or
-// two pixel rows depending on where it lands.
-divider :: proc(cx: ^Context, loc := #caller_location) {
-	style := Style {
-		border   = cx.desc.theme.colors.border_variant,
-		border_w = 1,
-	}
-	if current_box(cx).style.dir == .Row {
-		style.w, style.h, style.sides = px(1), grow(), {.Left}
-	} else {
-		style.w, style.h, style.sides = grow(), px(1), {.Top}
-	}
+// Adds a decorative separator with the application's dimensions and paint.
+divider :: proc(cx: ^Context, style: Style, loc := #caller_location) {
 	add_box(cx, style, .None, 0, loc)
 }
 

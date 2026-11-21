@@ -2,6 +2,7 @@ package ui_test
 
 import "core:testing"
 import "odgx:ui"
+import example_style "odgx:examples"
 import "odgx:uitest"
 
 Cmd :: enum {
@@ -130,7 +131,7 @@ Label_App :: struct {
 
 label_build :: proc(cx: ^ui.Context, s: ^Label_App) {
 	s.labels = {ui.binding_label(cx, Cmd.Toggle), ui.binding_label(cx, Cmd.Open), ui.binding_label(cx, Cmd.Kill)}
-	ui.keybinding(cx, Cmd.Toggle)
+	example_style.keycaps(cx, Cmd.Toggle)
 }
 
 @(test)

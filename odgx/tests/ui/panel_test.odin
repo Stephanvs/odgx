@@ -27,7 +27,7 @@ panel_build :: proc(cx: ^ui.Context, _: ^Nothing) {
 				ui.spacer(cx)
 				ui.label(cx, "12 items", {text_size = m.text_sm, text_color = c.text_muted})
 			}
-			ui.divider(cx)
+			ui.divider(cx, {w = ui.grow(), h = ui.px(1), border = ui.theme(cx).colors.border_variant, border_w = 1, sides = {.Top}})
 			if ui.v_flex(cx, {w = ui.grow(), pad = ui.pad_all(12), gap = 8}) {
 				ui.label(cx, "IBM Plex Sans sets the interface")
 				ui.label(cx, "fn walk_tree(node: ^Node) -> int", {font = .Mono, text_size = 13})

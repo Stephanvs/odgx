@@ -264,7 +264,7 @@ scale_build :: proc(cx: ^ui.Context, _: ^Nothing) {
 	c := ui.theme(cx).colors
 	if ui.v_flex(cx, {pad = ui.pad_all(3), gap = 1.5, bg = c.panel_background, border_w = 1, radius = 4}) {
 		ui.label(cx, "Scale")
-		ui.divider(cx)
+		ui.divider(cx, {w = ui.grow(), h = ui.px(1), border = ui.theme(cx).colors.border_variant, border_w = 1, sides = {.Top}})
 		if ui.div(cx, {w = ui.px(10.5), h = ui.px(7), bg = c.text_accent}) {}
 	}
 }

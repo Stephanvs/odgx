@@ -473,8 +473,7 @@ binding_label :: proc(cx: ^Context, a: $A, allocator := context.temp_allocator) 
 	return strings.to_string(sb)
 }
 
-// The keystrokes of the last binding of `a`.
-@(private)
+// The keystrokes of the last binding of `a`. The keymap owns the returned slice.
 bound_keys :: proc(cx: ^Context, a: Action) -> ([]Keystroke, bool) {
 	km := cx.desc.keymap
 	if km == nil {return nil, false}
@@ -486,7 +485,6 @@ bound_keys :: proc(cx: ^Context, a: Action) -> ([]Keystroke, bool) {
 
 // The names a label shows for one keystroke, modifiers first in the OS's
 // order, the key last. A modifier that is not held is an empty string.
-@(private)
 keystroke_parts :: proc(k: Keystroke, os: OS) -> (parts: [5]string) {
 	names := &MOD_NAMES[os]
 	for m, i in names {

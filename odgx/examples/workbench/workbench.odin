@@ -275,7 +275,7 @@ symbol_panel :: proc(cx: ^ui.Context, app: ^Workbench, focus_filter: bool) {
 		if ui.context_menu(cx, &app.symbol_menu) {
 			if ui.menu_item(cx, "Open").clicked {open_symbol(app, app.menu_symbol)}
 			if ui.menu_item(cx, "Reveal in Graph").clicked {reveal_in_graph(app, app.menu_symbol)}
-			ui.divider(cx)
+			ui.divider(cx, {w = ui.grow(), h = ui.px(1), border = ui.theme(cx).colors.border_variant, border_w = 1, sides = {.Top}})
 			if ui.menu_item(cx, "Copy Name", shortcut = ui.binding_label(cx, Cmd.Copy_Symbol_Name)).clicked {
 				ui.clipboard_set(cx, app.symbols[app.menu_symbol].name)
 			}
@@ -354,7 +354,7 @@ command_palette :: proc(cx: ^ui.Context, app: ^Workbench) {
 		chosen := -1
 		if q.submitted && len(p.matches) > 0 {chosen = p.list.selected}
 
-		ui.divider(cx)
+		ui.divider(cx, {w = ui.grow(), h = ui.px(1), border = ui.theme(cx).colors.border_variant, border_w = 1, sides = {.Top}})
 		if ui.uniform_list(cx, &p.list, count = len(p.matches), style = {w = ui.grow(), h = ui.fit(max = 360)}) {
 			for i in p.list.visible.first ..< p.list.visible.end {
 				cmd := p.matches[i]
@@ -362,7 +362,7 @@ command_palette :: proc(cx: ^ui.Context, app: ^Workbench) {
 					s := ui.interact(cx)
 					ui.label(cx, CMD_TITLES[cmd])
 					ui.spacer(cx)
-					ui.keybinding(cx, cmd) // the bound chord, drawn as key caps
+					example_style.keycaps(cx, cmd) // the bound chord, drawn as key caps
 					if s.clicked {chosen = i}
 				}
 			}
