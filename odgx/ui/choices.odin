@@ -230,17 +230,20 @@ _select_end :: proc(cx: ^Context, _: string, _: ^Select_State, _: ^Signal, _: St
 	if opened {close_box(cx)}
 }
 
-// Opens the select's listbox below its trigger, flipped or clamped to the
-// window. Call directly inside select with the same state, and declare option
+// Opens the listbox at placement, defaulting to the trigger's lower edge.
+// Call directly inside select with the same state, and declare option
 // children inside. The listbox takes its name and identity from the trigger.
 @(deferred_in_out = _select_listbox_end)
-select_listbox :: proc(cx: ^Context, state: ^Select_State, style := Style{}, loc := #caller_location) -> bool {
+select_listbox :: proc(cx: ^Context, state: ^Select_State, style := Style{}, placement: Float = nil, loc := #caller_location) -> bool {
 	open, ok := state.open.?
 	if !ok {return false}
 	trigger := current_box(cx)
 	ensure(trigger.role == .Combobox, "ui: a select_listbox belongs directly inside a select", loc)
 	anchor, name, layer := trigger.id, trigger.name, trigger.layer + 1
-	assert(int(layer) < MAX_LAYERS, "ui: overlays nest deeper than MAX_LAYERS")
+	if layer >= TOOLTIP_LAYER {
+		assert(false, "ui: overlays nest deeper than MAX_LAYERS")
+		return false
+	}
 	// Keys are dispatched to the trigger, which keeps focus while expanded.
 	move, confirm := choice_move(cx), action(cx, Std.Activate)
 	if !open_layer(cx, layer, {.Dismiss_Outside}, loc) {return false}
@@ -250,7 +253,7 @@ select_listbox :: proc(cx: ^Context, state: ^Select_State, style := Style{}, loc
 		return false
 	}
 	b.name = name
-	b.float = Float_Below{anchor}
+	b.float = placement if placement != nil else Float_Below{anchor}
 	interact(cx, {.Block})
 	group := push_choices(cx, .Listbox, &state.value, false)
 	group.popup = state
@@ -259,7 +262,7 @@ select_listbox :: proc(cx: ^Context, state: ^Select_State, style := Style{}, loc
 }
 
 @(private)
-_select_listbox_end :: proc(cx: ^Context, state: ^Select_State, _: Style, _: runtime.Source_Code_Location, opened: bool) {
+_select_listbox_end :: proc(cx: ^Context, state: ^Select_State, _: Style, _: Float, _: runtime.Source_Code_Location, opened: bool) {
 	if !opened {return}
 	group := cx.choice
 	cx.choice = group.parent

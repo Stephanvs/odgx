@@ -37,6 +37,8 @@ paper_selection_summary_and_confirmed_reset :: proc(t: ^testing.T) {
 	testing.expect(t, !closed)
 	if !click(t, &h, &state, {role = .Button, name = "Proof actions"}) {return}
 	if !click(t, &h, &state, {role = .Menu_Item, name = "Reset specimen…"}) {return}
+	_, dialog := uitest.find(&h, {role = .Dialog, name = "Reset specimen?"})
+	testing.expect(t, dialog)
 	if !click(t, &h, &state, {role = .Button, name = "Reset", within = .Dialog}) {return}
 	if !click(t, &h, &state, {role = .Tab, name = "Ink"}) {return}
 	_, ivory := uitest.find(&h, {role = .Combobox, name = "Paper stock", contains = "Ivory"})

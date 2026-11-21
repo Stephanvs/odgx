@@ -55,6 +55,7 @@ proof_actions :: proc(cx: ^ui.Context, state: ^State) {
 	if ui.context_menu(cx, &state.menu, placement, {
 		dir = .Column, w = ui.px(176), bg = PAPER, border_w = 1, border = INK, pad = ui.pad_all(4),
 	}) {
+		ui.set_accessible_name(cx, "Proof actions")
 		if menu_action(cx, "Proof summary") {
 			state.summary_open, state.page = true, .Summary
 		}
@@ -86,6 +87,7 @@ reset_dialog :: proc(cx: ^ui.Context, state: ^State) {
 	if ui.modal(cx, &state.reset_dialog, ui.Float_Window_Top_Center{}, {bg = {27, 55, 44, 126}}, {
 		dir = .Column, w = ui.px(346), pad = ui.pad_all(24), gap = 14, bg = PAPER, border = INK, border_w = 1,
 	}) {
+		ui.set_accessible_name(cx, "Reset specimen?")
 		ui.label(cx, "Reset specimen?", {font = .Ui_Semibold, text_size = 24})
 		ui.label(cx, "Restore the original title, typeface, inks, and glyph settings.", {w = ui.grow(), wrap = true, text_size = 15})
 		if ui.h_flex(cx, {w = ui.grow(), justify = .End, gap = 8}) {

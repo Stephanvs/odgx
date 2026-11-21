@@ -632,6 +632,11 @@ theme :: proc(cx: ^Context) -> ^Theme {
 	return cx.desc.theme
 }
 
+// Names the current semantic scope, including a dialog or menu with custom contents.
+set_accessible_name :: proc(cx: ^Context, name: string) {
+	current_box(cx).name = strings.clone(name, cx.curr.allocator)
+}
+
 // ---------------------------------------------------------------------------
 // Windows. The core describes; the host acts after the frame. A frame never
 // calls into the OS, which is what keeps frames from nesting.

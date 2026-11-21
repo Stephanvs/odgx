@@ -273,6 +273,7 @@ symbol_panel :: proc(cx: ^ui.Context, app: ^Workbench, focus_filter: bool) {
 		// An overlay can be declared anywhere. It paints above everything built
 		// before it, and an outside click or Escape closes it.
 		if ui.context_menu(cx, &app.symbol_menu, ui.Float_At_Point{ui.popup_anchor(app.symbol_menu)}, overlay_panel_style(th)) {
+			ui.set_accessible_name(cx, "Symbol actions")
 			if symbol_menu_item(cx, "Open") {open_symbol(app, app.menu_symbol)}
 			if symbol_menu_item(cx, "Reveal in Graph") {reveal_in_graph(app, app.menu_symbol)}
 			ui.divider(cx, {w = ui.grow(), h = ui.px(1), border = example_style.palette.colors.border_variant, border_w = 1, sides = {.Top}})
@@ -344,6 +345,7 @@ command_palette :: proc(cx: ^ui.Context, app: ^Workbench) {
 	// focuses its first focusable child when it opens, closes on Escape or an
 	// outside click, and gives focus back to its opener when it closes.
 	if ui.modal(cx, &p.popup, ui.Float_Window_Top_Center{}, {bg = th.colors.modal_scrim}, dialog) {
+		ui.set_accessible_name(cx, "Command palette")
 		ui.key_context(cx, ui.CTX_PICKER) // Up, Down, Enter, Escape bindings for pickers
 
 		q := example_style.field(cx, &p.query, placeholder = "Execute a command…", style = {w = ui.grow()})

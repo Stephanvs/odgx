@@ -183,6 +183,7 @@ choice_groups_keep_one_tab_stop_and_select_enabled_values_in_display_order :: pr
 select_previews_with_the_keyboard_and_commits_only_on_activation :: proc(t: ^testing.T) {
 	App :: struct {
 		format: ui.Select_State,
+		panel_at: ui.Float,
 		snap, disabled, svg_disabled: bool,
 	}
 	build :: proc(cx: ^ui.Context, s: ^App) {
@@ -190,7 +191,7 @@ select_previews_with_the_keyboard_and_commits_only_on_activation :: proc(t: ^tes
 		if ui.div(cx, {dir = .Row, pad = ui.pad_all(8), gap = 8}) {
 			if ui.select(cx, "Format", &s.format, &signal, style = {w = ui.px(70), h = ui.px(20)}, disabled = s.disabled) {
 				ui.label(cx, "PNG" if s.format.value == 1 else "SVG")
-				if ui.select_listbox(cx, &s.format, {dir = .Column}) {
+				if ui.select_listbox(cx, &s.format, {dir = .Column}, placement = s.panel_at) {
 					for name, i in ([3]string{"PNG", "JPEG", "SVG"}) {
 						row := ui.Style{w = ui.px(70), h = ui.px(20)}
 						if s.format.value == i + 1 {row.bg = GREEN}
@@ -281,10 +282,13 @@ select_previews_with_the_keyboard_and_commits_only_on_activation :: proc(t: ^tes
 	uitest.run(&h, &s, build)
 	snap, _ = uitest.find(&h, {role = .Checkbox})
 	testing.expect(t, s.format.open == nil && snap.focused)
+	s.panel_at = ui.Float_At_Point{{60, 6}}
 	uitest.key(&h, "shift-tab")
 	uitest.key(&h, "enter")
 	uitest.run(&h, &s, build)
-	testing.expect(t, s.format.open != nil)
+	panel, visible = uitest.find(&h, {role = .Listbox, name = "Format"})
+	testing.expect(t, visible)
+	testing.expect_value(t, panel.rect.min, ui.Logical{60, 6})
 	s.disabled = true
 	uitest.key(&h, "enter")
 	uitest.run(&h, &s, build)
