@@ -90,23 +90,6 @@ Field_Signal :: struct {
 	submitted:    bool, // Std.Confirm (Enter) while focused
 }
 
-// A single-line text field (role Text_Field). Its accessible name is `name`,
-// or the placeholder when `name` is empty; a field with neither is an
-// Unnamed_Control finding.
-// While focused it declares the TextInput context, receives coalesced text and
-// IME composition, and handles the editing actions, clipboard included:
-// Copy and Cut emit Clipboard_Write; Paste emits Clipboard_Read and inserts
-// when the Clipboard_Event arrives. It publishes its caret rect for the IME.
-// take_focus = true moves focus here this frame, outranking a modal's autofocus
-// and an overlay's focus restore.
-//
-// The pointer: a press places the caret (Shift extends the selection), a drag
-// selects, and a double click selects the word under it. The field scrolls
-// sideways to keep the caret in view. The caret blinks on frame deadlines
-// (Next_Frame.deadline_ns) while the field has focus, restarting at every
-// change, and stays on after theme.metrics.caret_blink_timeout_ms without
-// one. The frame that takes focus already draws as focused.
-//
 // Paint for the editable text. Widths are logical pixels. A zero width
 // hides that mark without changing selection or IME behavior.
 Field_Paint :: struct {
@@ -114,8 +97,10 @@ Field_Paint :: struct {
 	caret_width, underline_width: f32,
 }
 
-// Edits the application's UTF-8 buffer and returns the input consumed this frame.
-// The caller sets the field's geometry, typography, and edit decorations.
+// Edits a single-line UTF-8 buffer with pointer selection, keyboard commands,
+// clipboard, and IME. The accessible name defaults to the placeholder.
+// take_focus requests focus this frame. A disabled field releases focus and
+// pointer capture, cancels composition, and displays its current text.
 text_field :: proc(
 	cx: ^Context,
 	f: ^Text_Field,
@@ -126,41 +111,21 @@ text_field :: proc(
 	paint := Field_Paint{},
 	id: Id_Source = nil,
 	loc := #caller_location,
+	disabled := false,
 ) -> Field_Signal {
 	st := style
-	b := open_box(cx, st, .Text_Field, {}, id, loc)
+	s: Field_Signal
+	b := open_control(cx, .Text_Field, name if name != "" else placeholder, &s.signal, st,
+	                  disabled, take_focus, id, loc, {.Hover, .Click, .Drag, .Focus, .Text_Input}, activate = false)
 	if b == nil {return {}}
 	defer close_box(cx)
-	key_context(cx, CTX_TEXT_INPUT)
-	s := Field_Signal {
-		signal = interact(cx, {.Hover, .Click, .Drag, .Focus, .Text_Input}),
-	}
-	hint := strings.clone(placeholder, cx.curr.allocator)
-	b.name = strings.clone(name, cx.curr.allocator) if name != "" else hint
-	if take_focus || s.pressed {request_focus(cx, s.id, .Explicit)}
 	focused := s.focused
 	// A field that lost focus drops its composition: the input method stops
 	// composing once Ime_State is no longer active.
 	if !focused {f.compose_len, f.compose_caret = 0, 0}
 	before := field_look(f)
 
-	r := &cx.routed
-	if r.text_target == s.id && (r.text != "" || r.ime != nil) {
-		cx.curr.consumed_input = true
-		if text_field_insert(f, r.text) {s.changed = true}
-		if e, composing := r.ime.?; composing && field_compose(f, e) {s.changed = true}
-	}
-	if answer, answered := r.clipboard.?; answered && answer.target == s.id {
-		cx.curr.consumed_input = true
-		if text_field_insert(f, answer.text) {s.changed = true}
-	}
-	for a in EDIT_ACTIONS {
-		if declare_action(cx, action_of(a)) && text_field_edit(f, a) {s.changed = true}
-	}
-	if declare_action(cx, action_of(Std.Copy)) {field_copy(cx, f)}
-	if declare_action(cx, action_of(Std.Cut)) && field_copy(cx, f) && text_field_edit(f, .Delete_Back) {s.changed = true}
-	if declare_action(cx, action_of(Std.Paste)) {append(&cx.actions_out, Clipboard_Read{s.id})}
-	s.submitted = declare_action(cx, action_of(Std.Confirm))
+	if !disabled {field_input(cx, f, &s)}
 
 	ts := cx.desc.text_system
 	size := st.text_size if st.text_size > 0 else cx.desc.theme.metrics.text_base
@@ -191,7 +156,7 @@ text_field :: proc(
 		edit.anchor = edit.caret
 	}
 	if shown == "" {
-		shown = hint
+		shown = strings.clone(placeholder, cx.curr.allocator)
 		edit = {placeholder = true}
 	}
 	run := text.shape_cached(ts, shown, st.font) if shown != "" else nil
@@ -234,6 +199,28 @@ text_field :: proc(
 		close_box(cx)
 	}
 	return s
+}
+
+@(private = "file")
+field_input :: proc(cx: ^Context, f: ^Text_Field, s: ^Field_Signal) {
+	key_context(cx, CTX_TEXT_INPUT)
+	r := &cx.routed
+	if r.text_target == s.id && (r.text != "" || r.ime != nil) {
+		cx.curr.consumed_input = true
+		if text_field_insert(f, r.text) {s.changed = true}
+		if e, composing := r.ime.?; composing && field_compose(f, e) {s.changed = true}
+	}
+	if answer, answered := r.clipboard.?; answered && answer.target == s.id {
+		cx.curr.consumed_input = true
+		if text_field_insert(f, answer.text) {s.changed = true}
+	}
+	for a in EDIT_ACTIONS {
+		if declare_action(cx, action_of(a)) && text_field_edit(f, a) {s.changed = true}
+	}
+	if declare_action(cx, action_of(Std.Copy)) {field_copy(cx, f)}
+	if declare_action(cx, action_of(Std.Cut)) && field_copy(cx, f) && text_field_edit(f, .Delete_Back) {s.changed = true}
+	if declare_action(cx, action_of(Std.Paste)) {append(&cx.actions_out, Clipboard_Read{s.id})}
+	s.submitted = declare_action(cx, action_of(Std.Confirm))
 }
 
 @(private = "file", rodata)
