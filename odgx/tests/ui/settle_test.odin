@@ -4,6 +4,7 @@ import "core:fmt"
 import "core:testing"
 import "odgx:ui"
 import "odgx:uitest"
+import fixtures "odgx:tests"
 
 Counter :: struct {
 	count: int,
@@ -20,7 +21,7 @@ counter_build :: proc(cx: ^ui.Context, s: ^Counter) {
 @(test)
 a_click_shows_its_effect_on_a_label_built_before_the_button_in_the_same_frame :: proc(t: ^testing.T) {
 	h: uitest.Harness
-	uitest.init(&h, {size = {200, 100}})
+	fixtures.init(&h, {size = {200, 100}})
 	defer uitest.destroy(&h)
 	s: Counter
 	uitest.run(&h, &s, counter_build)

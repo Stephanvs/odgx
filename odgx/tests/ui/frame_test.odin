@@ -6,6 +6,7 @@ import "core:mem"
 import "core:testing"
 import "odgx:ui"
 import "odgx:uitest"
+import fixtures "odgx:tests"
 
 Caption :: struct {
 	text:     string,
@@ -24,7 +25,7 @@ caption_build :: proc(cx: ^ui.Context, s: ^Caption) {
 @(test)
 an_unchanged_frame_is_not_presented_and_a_changed_label_is :: proc(t: ^testing.T) {
 	h: uitest.Harness
-	uitest.init(&h, {size = {200, 100}})
+	fixtures.init(&h, {size = {200, 100}})
 	defer uitest.destroy(&h)
 	s := Caption{text = "Hello"}
 
@@ -45,7 +46,7 @@ an_unchanged_frame_is_not_presented_and_a_changed_label_is :: proc(t: ^testing.T
 @(test)
 an_idle_frame_asks_for_nothing_and_a_request_asks_for_its_time :: proc(t: ^testing.T) {
 	h: uitest.Harness
-	uitest.init(&h, {size = {200, 100}, frame_ms = 10})
+	fixtures.init(&h, {size = {200, 100}, frame_ms = 10})
 	defer uitest.destroy(&h)
 	s := Caption{text = "Idle"}
 
@@ -89,7 +90,7 @@ refilter_build :: proc(cx: ^ui.Context, s: ^Refilter_App) {
 @(test)
 a_frame_requested_150_ms_ahead_runs_at_that_time_and_none_runs_before_it :: proc(t: ^testing.T) {
 	h: uitest.Harness
-	uitest.init(&h, {size = {200, 100}, frame_ms = 10})
+	fixtures.init(&h, {size = {200, 100}, frame_ms = 10})
 	defer uitest.destroy(&h)
 	s: Refilter_App
 	uitest.run(&h, &s, refilter_build)
@@ -119,7 +120,7 @@ a_warm_frame_allocates_nothing_outside_the_frame_arena_and_the_fixed_pools :: pr
 	context.allocator = mem.tracking_allocator(&track)
 
 	h: uitest.Harness
-	uitest.init(&h, {size = {352, 300}})
+	fixtures.init(&h, {size = {352, 300}})
 	defer uitest.destroy(&h)
 	nothing: Nothing
 	for _ in 0 ..< 3 {uitest.run(&h, &nothing, panel_build)}
@@ -144,7 +145,7 @@ a_warm_frame_with_input_allocates_nothing_outside_the_frame_arena_and_the_fixed_
 	context.allocator = mem.tracking_allocator(&track)
 
 	h: uitest.Harness
-	uitest.init(&h, {size = {200, 100}})
+	fixtures.init(&h, {size = {200, 100}})
 	defer uitest.destroy(&h)
 	s: Counter
 	uitest.run(&h, &s, clicky_build)
@@ -167,7 +168,7 @@ a_warm_frame_with_input_allocates_nothing_outside_the_frame_arena_and_the_fixed_
 // heap, and not what the harness does for the test.
 tracked_init :: proc(h: ^uitest.Harness, track: ^mem.Tracking_Allocator, desc: uitest.Desc) {
 	context.allocator = mem.tracking_allocator(track)
-	uitest.init(h, desc)
+	fixtures.init(h, desc)
 }
 
 Cold_App :: struct {
@@ -247,7 +248,7 @@ clip_build :: proc(cx: ^ui.Context, s: ^Clip_App) {
 @(test)
 a_clip_that_nothing_is_drawn_in_leaves_the_frame_unchanged :: proc(t: ^testing.T) {
 	h: uitest.Harness
-	uitest.init(&h, {size = {200, 100}})
+	fixtures.init(&h, {size = {200, 100}})
 	defer uitest.destroy(&h)
 	s := Clip_App{width = 20}
 	first := uitest.run(&h, &s, clip_build)
@@ -274,7 +275,7 @@ the_same_build_at_150_percent_has_equal_logical_rects_and_snapped_pixels :: proc
 	outlines: [2]string
 	for scale, i in ([2]f32{1, 1.5}) {
 		h: uitest.Harness
-		uitest.init(&h, {size = {200, 100}, scale = scale})
+		fixtures.init(&h, {size = {200, 100}, scale = scale})
 		defer uitest.destroy(&h)
 		nothing: Nothing
 		r := uitest.run(&h, &nothing, scale_build)

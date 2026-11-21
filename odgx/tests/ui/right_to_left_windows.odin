@@ -13,6 +13,7 @@ import "odgx:text"
 import "odgx:ui"
 import example_style "odgx:examples"
 import "odgx:uitest"
+import fixtures "odgx:tests"
 
 // A harness whose fonts fall back to the system's, for the Hebrew that the
 // embedded fonts do not cover: Segoe UI supplies the letters and Plex the
@@ -32,7 +33,7 @@ hebrew_init :: proc(t: ^testing.T, x: ^Hebrew, size: ui.Logical) -> bool {
 			return false
 		}
 	}
-	uitest.init(&x.h, {size = size, fonts = &x.fonts})
+	fixtures.init(&x.h, {size = size, fonts = &x.fonts})
 	return true
 }
 

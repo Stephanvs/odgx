@@ -24,7 +24,7 @@ Desc :: struct {
 	scale:  f32, // zero = 1
 	os:     ui.OS, // chrome and key-label conventions; zero = Windows
 	keymap: ^ui.Keymap, // nil = the framework defaults
-	theme:  ^ui.Theme, // nil = One Dark
+	theme:  ^ui.Theme, // nil = zero-initialized presentation settings
 	fonts:  ^text.Font_Set, // nil = the embedded fonts only: no system fallback, so results never depend on the machine
 	icon_font: []u8, // the application's icon font, added to the harness's own font set; empty = none; ignored when `fonts` is given
 	store:  ^draw.Retained_Store, // nil = an internal store
@@ -74,7 +74,6 @@ init :: proc(h: ^Harness, desc := Desc{}) {
 	ensure(text.system_init(&h.text_system, fonts) == .None, "uitest: the text system cannot allocate")
 	theme := d.theme
 	if theme == nil {
-		h.theme = ui.theme_one_dark()
 		theme = &h.theme
 	}
 	store := d.store

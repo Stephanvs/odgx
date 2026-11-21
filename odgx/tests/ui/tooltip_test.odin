@@ -2,7 +2,9 @@ package ui_test
 
 import "core:testing"
 import "odgx:ui"
+import example_style "odgx:examples"
 import "odgx:uitest"
+import fixtures "odgx:tests"
 
 Tip_App :: struct {
 	saves: int,
@@ -21,10 +23,10 @@ tip_build :: proc(cx: ^ui.Context, s: ^Tip_App) {
 // tooltip is due at 510 ms.
 @(test)
 a_tooltip_shows_after_its_delay_on_a_deadline_and_a_press_hides_it :: proc(t: ^testing.T) {
-	theme := ui.theme_one_dark()
+	theme := example_style.one_dark()
 	theme.metrics.hover_fade_ms = 0
 	h: uitest.Harness
-	uitest.init(&h, {size = {300, 200}, frame_ms = 10, theme = &theme})
+	fixtures.init(&h, {size = {300, 200}, frame_ms = 10, theme = &theme})
 	defer uitest.destroy(&h)
 	s: Tip_App
 	uitest.run(&h, &s, tip_build)

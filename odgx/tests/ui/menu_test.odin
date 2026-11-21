@@ -4,6 +4,7 @@ import "core:strings"
 import "core:testing"
 import "odgx:ui"
 import "odgx:uitest"
+import fixtures "odgx:tests"
 
 Menu_Keys_App :: struct {
 	menu:    ui.Popup,
@@ -49,7 +50,7 @@ open_menu :: proc(h: ^uitest.Harness, s: ^Menu_Keys_App) {
 @(test)
 arrows_move_the_highlight_past_disabled_items_and_enter_chooses :: proc(t: ^testing.T) {
 	h: uitest.Harness
-	uitest.init(&h, {size = {300, 260}})
+	fixtures.init(&h, {size = {300, 260}})
 	defer uitest.destroy(&h)
 	s: Menu_Keys_App
 	open_menu(&h, &s)
@@ -80,7 +81,7 @@ arrows_move_the_highlight_past_disabled_items_and_enter_chooses :: proc(t: ^test
 @(test)
 escape_closes_the_menu_and_gives_focus_back :: proc(t: ^testing.T) {
 	h: uitest.Harness
-	uitest.init(&h, {size = {300, 260}})
+	fixtures.init(&h, {size = {300, 260}})
 	defer uitest.destroy(&h)
 	s: Menu_Keys_App
 	open_menu(&h, &s)
@@ -105,7 +106,7 @@ escape_closes_the_menu_and_gives_focus_back :: proc(t: ^testing.T) {
 @(test)
 a_click_on_a_menu_item_chooses_it_and_a_disabled_one_does_nothing :: proc(t: ^testing.T) {
 	h: uitest.Harness
-	uitest.init(&h, {size = {300, 260}})
+	fixtures.init(&h, {size = {300, 260}})
 	defer uitest.destroy(&h)
 	s: Menu_Keys_App
 	open_menu(&h, &s)
@@ -129,7 +130,7 @@ a_click_on_a_menu_item_chooses_it_and_a_disabled_one_does_nothing :: proc(t: ^te
 @(test)
 the_pointer_moving_onto_a_menu_item_moves_the_highlight_there :: proc(t: ^testing.T) {
 	h: uitest.Harness
-	uitest.init(&h, {size = {300, 260}})
+	fixtures.init(&h, {size = {300, 260}})
 	defer uitest.destroy(&h)
 	s: Menu_Keys_App
 	open_menu(&h, &s)
@@ -179,7 +180,7 @@ two_menus_build :: proc(cx: ^ui.Context, s: ^Two_Menus_App) {
 @(test)
 menus_built_at_one_call_site_under_different_parents_are_different_menus :: proc(t: ^testing.T) {
 	h: uitest.Harness
-	uitest.init(&h, {size = {300, 200}})
+	fixtures.init(&h, {size = {300, 200}})
 	defer uitest.destroy(&h)
 	s: Two_Menus_App
 	s.menus[0] = ui.Popup_Open{anchor = {20, 60}}

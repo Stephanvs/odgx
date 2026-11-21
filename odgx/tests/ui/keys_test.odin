@@ -4,6 +4,7 @@ import "core:testing"
 import "odgx:ui"
 import example_style "odgx:examples"
 import "odgx:uitest"
+import fixtures "odgx:tests"
 
 // The framework defaults plus the test's own bindings, for Windows.
 Keys :: struct {
@@ -22,7 +23,7 @@ keys_init :: proc(k: ^Keys, size: ui.Logical, bindings: []struct {
 		err := ui.keymap_bind(&k.km, b.chord, b.cmd, b.key_context)
 		assert(err == .None)
 	}
-	uitest.init(&k.h, {size = size, keymap = &k.km, frame_ms = 10})
+	fixtures.init(&k.h, {size = size, keymap = &k.km, frame_ms = 10})
 }
 
 keys_destroy :: proc(k: ^Keys) {

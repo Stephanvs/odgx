@@ -4,6 +4,7 @@ import "core:fmt"
 import "core:testing"
 import "odgx:ui"
 import "odgx:uitest"
+import fixtures "odgx:tests"
 
 List_App :: struct {
 	list:   ui.List_State,
@@ -37,7 +38,7 @@ row_texts :: proc(h: ^uitest.Harness) -> (first, last: string, count: int) {
 @(test)
 a_list_of_100_000_rows_builds_only_the_rows_in_view :: proc(t: ^testing.T) {
 	h: uitest.Harness
-	uitest.init(&h, {size = {300, 300}})
+	fixtures.init(&h, {size = {300, 300}})
 	defer uitest.destroy(&h)
 	s := List_App{count = 100_000}
 	uitest.run(&h, &s, list_build)
@@ -55,7 +56,7 @@ a_list_of_100_000_rows_builds_only_the_rows_in_view :: proc(t: ^testing.T) {
 @(test)
 the_keys_move_the_selection_and_scroll_it_into_view :: proc(t: ^testing.T) {
 	h: uitest.Harness
-	uitest.init(&h, {size = {300, 300}})
+	fixtures.init(&h, {size = {300, 300}})
 	defer uitest.destroy(&h)
 	s := List_App{count = 100_000}
 	uitest.run(&h, &s, list_build)
@@ -96,7 +97,7 @@ the_keys_move_the_selection_and_scroll_it_into_view :: proc(t: ^testing.T) {
 @(test)
 the_wheel_scrolls_by_pixels_and_a_click_on_a_row_focuses_the_list :: proc(t: ^testing.T) {
 	h: uitest.Harness
-	uitest.init(&h, {size = {300, 300}})
+	fixtures.init(&h, {size = {300, 300}})
 	defer uitest.destroy(&h)
 	s := List_App{count = 100}
 	uitest.run(&h, &s, list_build)
@@ -150,7 +151,7 @@ nested_list_build :: proc(cx: ^ui.Context, s: ^Nested_App) {
 @(test)
 a_nested_list_keeps_a_run_of_scrolls_and_hands_the_next_run_outward_at_its_end :: proc(t: ^testing.T) {
 	h: uitest.Harness
-	uitest.init(&h, {size = {300, 300}})
+	fixtures.init(&h, {size = {300, 300}})
 	defer uitest.destroy(&h)
 	s: Nested_App
 	uitest.run(&h, &s, nested_list_build)
@@ -192,7 +193,7 @@ nested_click_build :: proc(cx: ^ui.Context, s: ^Nested_App) {
 @(test)
 a_click_on_a_row_of_an_inner_list_focuses_the_inner_list :: proc(t: ^testing.T) {
 	h: uitest.Harness
-	uitest.init(&h, {size = {300, 300}})
+	fixtures.init(&h, {size = {300, 300}})
 	defer uitest.destroy(&h)
 	s: Nested_App
 	uitest.run(&h, &s, nested_click_build)
@@ -224,7 +225,7 @@ growing_list_build :: proc(cx: ^ui.Context, s: ^Growing_List_App) {
 @(test)
 a_key_that_arrives_with_a_resize_reveals_the_selection_in_the_new_height :: proc(t: ^testing.T) {
 	h: uitest.Harness
-	uitest.init(&h, {size = {300, 240}})
+	fixtures.init(&h, {size = {300, 240}})
 	defer uitest.destroy(&h)
 	s: Growing_List_App
 	uitest.run(&h, &s, growing_list_build)
@@ -257,7 +258,7 @@ sized_list_build :: proc(cx: ^ui.Context, s: ^Sized_List_App) {
 @(test)
 a_fixed_height_list_counts_its_rows_in_the_height_its_limits_give_it :: proc(t: ^testing.T) {
 	h: uitest.Harness
-	uitest.init(&h, {size = {300, 300}})
+	fixtures.init(&h, {size = {300, 300}})
 	defer uitest.destroy(&h)
 	s := Sized_List_App{h = {kind = .Fixed, value = 96, min = 240}}
 	uitest.run(&h, &s, sized_list_build)
@@ -273,7 +274,7 @@ a_fixed_height_list_counts_its_rows_in_the_height_its_limits_give_it :: proc(t: 
 @(test)
 a_list_of_zero_height_builds_no_row :: proc(t: ^testing.T) {
 	h: uitest.Harness
-	uitest.init(&h, {size = {300, 300}})
+	fixtures.init(&h, {size = {300, 300}})
 	defer uitest.destroy(&h)
 	s := Sized_List_App{h = ui.px(0)}
 	uitest.run(&h, &s, sized_list_build)
@@ -293,7 +294,7 @@ drag :: proc(h: ^uitest.Harness, from, to: ui.Logical) {
 @(test)
 the_thumb_of_a_list_one_row_tall_can_be_dragged :: proc(t: ^testing.T) {
 	h: uitest.Harness
-	uitest.init(&h, {size = {300, 300}})
+	fixtures.init(&h, {size = {300, 300}})
 	defer uitest.destroy(&h)
 	s := Sized_List_App{h = ui.px(24)}
 	uitest.run(&h, &s, sized_list_build)
@@ -322,7 +323,7 @@ clipped_list_build :: proc(cx: ^ui.Context, s: ^Clipped_List_App) {
 @(test)
 a_thumb_outside_its_containers_clip_is_neither_drawn_nor_dragged :: proc(t: ^testing.T) {
 	h: uitest.Harness
-	uitest.init(&h, {size = {300, 300}})
+	fixtures.init(&h, {size = {300, 300}})
 	defer uitest.destroy(&h)
 	s: Clipped_List_App
 	uitest.run(&h, &s, clipped_list_build)

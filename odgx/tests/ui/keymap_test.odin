@@ -4,6 +4,7 @@ import "core:testing"
 import "odgx:ui"
 import example_style "odgx:examples"
 import "odgx:uitest"
+import fixtures "odgx:tests"
 
 Cmd :: enum {
 	Save,
@@ -154,7 +155,7 @@ a_binding_label_and_its_key_caps_follow_the_os :: proc(t: ^testing.T) {
 		ui.keymap_bind(&km, "mod-shift-p", Cmd.Toggle)
 		ui.keymap_bind(&km, "mod-k mod-o", Cmd.Open)
 		h: uitest.Harness
-		uitest.init(&h, {size = {300, 100}, os = c.os, keymap = &km})
+		fixtures.init(&h, {size = {300, 100}, os = c.os, keymap = &km})
 		defer uitest.destroy(&h)
 		s: Label_App
 		uitest.run(&h, &s, label_build)

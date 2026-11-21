@@ -4,6 +4,7 @@ import "core:strings"
 import "core:testing"
 import "odgx:ui"
 import "odgx:uitest"
+import fixtures "odgx:tests"
 
 Focus_App :: struct {
 	preset_clicks, composed_clicks: int,
@@ -37,7 +38,7 @@ focused_button :: proc(h: ^uitest.Harness) -> string {
 @(test)
 tab_and_shift_tab_walk_the_buttons_in_order_wrap_and_skip_a_disabled_one :: proc(t: ^testing.T) {
 	h: uitest.Harness
-	uitest.init(&h, {size = {200, 200}})
+	fixtures.init(&h, {size = {200, 200}})
 	defer uitest.destroy(&h)
 	s: Focus_App
 	uitest.run(&h, &s, focus_build)
@@ -56,7 +57,7 @@ tab_and_shift_tab_walk_the_buttons_in_order_wrap_and_skip_a_disabled_one :: proc
 @(test)
 space_or_enter_on_a_focused_button_clicks_it_once :: proc(t: ^testing.T) {
 	h: uitest.Harness
-	uitest.init(&h, {size = {200, 200}})
+	fixtures.init(&h, {size = {200, 200}})
 	defer uitest.destroy(&h)
 	s: Focus_App
 	uitest.run(&h, &s, focus_build)

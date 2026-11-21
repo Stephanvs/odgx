@@ -2,7 +2,9 @@ package ui_test
 
 import "core:testing"
 import "odgx:ui"
+import example_style "odgx:examples"
 import "odgx:uitest"
+import fixtures "odgx:tests"
 
 // A harness whose looks change at once (hover_fade_ms = 0), so a look can be
 // read from the frame that changed it.
@@ -12,9 +14,9 @@ Instant :: struct {
 }
 
 instant_init :: proc(f: ^Instant, size: ui.Logical) {
-	f.theme = ui.theme_one_dark()
+	f.theme = example_style.one_dark()
 	f.theme.metrics.hover_fade_ms = 0
-	uitest.init(&f.h, {size = size, theme = &f.theme})
+	fixtures.init(&f.h, {size = size, theme = &f.theme})
 }
 
 center :: proc(n: uitest.Node) -> ui.Logical {
@@ -54,7 +56,7 @@ a_button_inside_a_clickable_row_takes_the_click_while_the_row_shows_its_hover_lo
 	instances := f.h.last.draw.instances
 	testing.expect_value(t, instances[0].rect, [4]f32{0, 0, 200, 40})
 	testing.expect_value(t, instances[0].color, ROW_HOVER)
-	testing.expect_value(t, instances[1].color, ui.theme_one_dark().colors.ghost_element_hover)
+	testing.expect_value(t, instances[1].color, example_style.one_dark().colors.ghost_element_hover)
 
 	uitest.click_at(&f.h, {4, 20}) // the row's padding, beside the button
 	uitest.run(&f.h, &s, row_build)
@@ -76,7 +78,7 @@ pair_build :: proc(cx: ^ui.Context, s: ^Pair_App) {
 @(test)
 a_press_on_one_box_and_a_release_on_another_is_no_click :: proc(t: ^testing.T) {
 	h: uitest.Harness
-	uitest.init(&h, {size = {300, 100}})
+	fixtures.init(&h, {size = {300, 100}})
 	defer uitest.destroy(&h)
 	s: Pair_App
 	uitest.run(&h, &s, pair_build)
@@ -117,7 +119,7 @@ drag_build :: proc(cx: ^ui.Context, s: ^Drag_App) {
 @(test)
 a_press_becomes_a_drag_only_past_the_drag_threshold :: proc(t: ^testing.T) {
 	h: uitest.Harness
-	uitest.init(&h, {size = {200, 200}})
+	fixtures.init(&h, {size = {200, 200}})
 	defer uitest.destroy(&h)
 	s: Drag_App
 	uitest.run(&h, &s, drag_build)
@@ -157,7 +159,7 @@ double_build :: proc(cx: ^ui.Context, s: ^Double_App) {
 @(test)
 a_second_click_within_the_double_click_time_is_a_double_click :: proc(t: ^testing.T) {
 	h: uitest.Harness
-	uitest.init(&h, {size = {200, 100}})
+	fixtures.init(&h, {size = {200, 100}})
 	defer uitest.destroy(&h)
 	s: Double_App
 	uitest.run(&h, &s, double_build)
@@ -196,7 +198,7 @@ nested_scroll_build :: proc(cx: ^ui.Context, s: ^Scroll_App) {
 @(test)
 a_scroll_goes_to_the_first_box_under_the_pointer_that_scrolls :: proc(t: ^testing.T) {
 	h: uitest.Harness
-	uitest.init(&h, {size = {300, 300}})
+	fixtures.init(&h, {size = {300, 300}})
 	defer uitest.destroy(&h)
 	s: Scroll_App
 	uitest.run(&h, &s, nested_scroll_build)
@@ -231,7 +233,7 @@ swap_build :: proc(cx: ^ui.Context, s: ^Scroll_App) {
 @(test)
 a_run_of_scrolls_keeps_its_target_until_the_latch_time_passes :: proc(t: ^testing.T) {
 	h: uitest.Harness
-	uitest.init(&h, {size = {200, 200}})
+	fixtures.init(&h, {size = {200, 200}})
 	defer uitest.destroy(&h)
 	s: Scroll_App
 	uitest.run(&h, &s, swap_build)
@@ -271,7 +273,7 @@ burst_build :: proc(cx: ^ui.Context, s: ^Burst_App) {
 @(test)
 two_clicks_queued_in_one_run_take_a_frame_per_press_and_per_release :: proc(t: ^testing.T) {
 	h: uitest.Harness
-	uitest.init(&h, {size = {200, 100}})
+	fixtures.init(&h, {size = {200, 100}})
 	defer uitest.destroy(&h)
 	s: Burst_App
 	uitest.run(&h, &s, burst_build)
@@ -288,7 +290,7 @@ two_clicks_queued_in_one_run_take_a_frame_per_press_and_per_release :: proc(t: ^
 @(test)
 moves_queued_in_one_run_coalesce_into_one_frame_at_the_last_position :: proc(t: ^testing.T) {
 	h: uitest.Harness
-	uitest.init(&h, {size = {200, 100}})
+	fixtures.init(&h, {size = {200, 100}})
 	defer uitest.destroy(&h)
 	s: Burst_App
 	uitest.run(&h, &s, burst_build)
@@ -325,7 +327,7 @@ deep_build :: proc(cx: ^ui.Context, s: ^Deep_App) {
 @(test)
 a_click_reaches_a_clickable_box_under_more_hover_boxes_than_the_hover_stack_holds :: proc(t: ^testing.T) {
 	h: uitest.Harness
-	uitest.init(&h, {size = {200, 200}})
+	fixtures.init(&h, {size = {200, 200}})
 	defer uitest.destroy(&h)
 	s: Deep_App
 	uitest.run(&h, &s, deep_build)

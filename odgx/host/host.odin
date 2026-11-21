@@ -122,7 +122,7 @@ Desc :: struct {
 	app_name:    string,
 	fonts:       ^text.Font_Set, // nil = text.font_set_load_default
 	icon_font:   []u8, // the application's icon font, added to the Icons stack of the host's own font set; empty = none; ignored when `fonts` is given
-	theme:       ^ui.Theme, // nil = ui.theme_one_dark()
+	theme:       ^ui.Theme, // nil = zero-initialized presentation settings
 	keymap:      ^ui.Keymap, // nil = the framework defaults only
 	store:       ^draw.Retained_Store, // nil = an internal store
 	adapter:     gpu.Adapter,
@@ -182,7 +182,6 @@ init :: proc(h: ^Host, desc: Desc) -> (err: Error) {
 	startup_lap(h, .Text_System)
 	h.theme = desc.theme
 	if h.theme == nil {
-		h.owned.theme = ui.theme_one_dark()
 		h.theme = &h.owned.theme
 	}
 	h.keymap = desc.keymap

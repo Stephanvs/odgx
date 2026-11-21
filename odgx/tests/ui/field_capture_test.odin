@@ -9,6 +9,7 @@ import "odgx:text"
 import "odgx:ui"
 import example_style "odgx:examples"
 import "odgx:uitest"
+import fixtures "odgx:tests"
 
 Capture_App :: struct {
 	field: ui.Text_Field,
@@ -47,7 +48,7 @@ the_text_field_and_the_focus_ring_render :: proc(t: ^testing.T) {
 	testing.expect_value(t, text.font_set_load_default(&fonts), text.Error.None)
 	defer text.font_set_destroy(&fonts)
 	h: uitest.Harness
-	uitest.init(&h, {size = {300, 92}, fonts = &fonts})
+	fixtures.init(&h, {size = {300, 92}, fonts = &fonts})
 	defer uitest.destroy(&h)
 	s: Capture_App
 

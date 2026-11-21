@@ -3,6 +3,7 @@ package ui_test
 import "core:testing"
 import "odgx:ui"
 import "odgx:uitest"
+import fixtures "odgx:tests"
 
 Overlay_List_App :: struct {
 	overlay: ui.Popup,
@@ -31,7 +32,7 @@ overlay_list_build :: proc(cx: ^ui.Context, s: ^Overlay_List_App) {
 a_run_of_scrolls_that_leaves_a_list_in_an_overlay_stays_with_the_list :: proc(t: ^testing.T) {
 	for modal in ([2]bool{false, true}) {
 		h: uitest.Harness
-		uitest.init(&h, {size = {400, 300}})
+		fixtures.init(&h, {size = {400, 300}})
 		defer uitest.destroy(&h)
 		s := Overlay_List_App {
 			overlay = ui.Popup_Open{anchor = {10, 10}},

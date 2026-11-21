@@ -5,6 +5,7 @@ import "core:fmt"
 import "core:testing"
 import "odgx:ui"
 import "odgx:uitest"
+import fixtures "odgx:tests"
 
 // One 40 x 10 interactive row per item, stacked. A row's signal carries its
 // Id and the rect its State_Table slot remembers from the last layout.
@@ -50,7 +51,7 @@ rows_rects :: proc(s: ^Rows) -> []Box {
 @(test)
 one_call_site_with_different_ids_gives_stable_distinct_ids :: proc(t: ^testing.T) {
 	h: uitest.Harness
-	uitest.init(&h, {size = {400, 300}})
+	fixtures.init(&h, {size = {400, 300}})
 	defer uitest.destroy(&h)
 	items := []int{10, 20, 30}
 	s := Rows{items = items, with_ids = true, caption = "first"}
@@ -68,7 +69,7 @@ one_call_site_with_different_ids_gives_stable_distinct_ids :: proc(t: ^testing.T
 @(test)
 rows_built_in_a_loop_keep_their_slot_by_id_and_not_by_position :: proc(t: ^testing.T) {
 	h: uitest.Harness
-	uitest.init(&h, {size = {400, 300}})
+	fixtures.init(&h, {size = {400, 300}})
 	defer uitest.destroy(&h)
 	s := Rows{items = []int{1, 2, 3}, with_ids = true}
 	uitest.run(&h, &s, rows_build)
@@ -91,7 +92,7 @@ rows_built_in_a_loop_keep_their_slot_by_id_and_not_by_position :: proc(t: ^testi
 @(test)
 rows_without_ids_keep_their_slot_by_position :: proc(t: ^testing.T) {
 	h: uitest.Harness
-	uitest.init(&h, {size = {400, 300}})
+	fixtures.init(&h, {size = {400, 300}})
 	defer uitest.destroy(&h)
 	s := Rows{items = []int{1, 2, 3}}
 	when ODIN_DEBUG {testing.expect_assert(t, row_site())}
@@ -113,7 +114,7 @@ rows_without_ids_keep_their_slot_by_position :: proc(t: ^testing.T) {
 @(test)
 a_duplicate_id_is_salted_so_each_box_keeps_its_own_slot :: proc(t: ^testing.T) {
 	h: uitest.Harness
-	uitest.init(&h, {size = {400, 300}})
+	fixtures.init(&h, {size = {400, 300}})
 	defer uitest.destroy(&h)
 	s := Rows{items = []int{1, 2, 3}}
 	when ODIN_DEBUG {testing.expect_assert(t, row_site())}
@@ -127,7 +128,7 @@ a_duplicate_id_is_salted_so_each_box_keeps_its_own_slot :: proc(t: ^testing.T) {
 @(test)
 a_state_entry_is_gone_the_first_frame_its_box_is_not_built :: proc(t: ^testing.T) {
 	h: uitest.Harness
-	uitest.init(&h, {size = {400, 300}})
+	fixtures.init(&h, {size = {400, 300}})
 	defer uitest.destroy(&h)
 	s := Rows{items = []int{7}, with_ids = true}
 	uitest.run(&h, &s, rows_build)

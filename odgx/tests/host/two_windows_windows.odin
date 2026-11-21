@@ -153,7 +153,10 @@ expect_own_fade :: proc(t: ^testing.T, desc: host.Desc, move_frames: int) {
 	defer script_env_clear()
 
 	h: host.Host
-	init_err := host.init(&h, desc)
+	theme := ui.Theme{metrics = {hover_fade_ms = 60}}
+	options := desc
+	options.theme = &theme
+	init_err := host.init(&h, options)
 	if !testing.expectf(t, init_err == nil, "host.init: %v", init_err) {return}
 	defer host.destroy(&h)
 	app: Windows_App

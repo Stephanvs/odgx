@@ -5,6 +5,7 @@ import "odgx:draw"
 import "odgx:gpu"
 import "odgx:ui"
 import "odgx:uitest"
+import fixtures "odgx:tests"
 
 @(test)
 a_button_root_fits_its_children_edge_to_edge_with_square_corners :: proc(t: ^testing.T) {
@@ -18,7 +19,7 @@ a_button_root_fits_its_children_edge_to_edge_with_square_corners :: proc(t: ^tes
 		}
 	}
 	h: uitest.Harness
-	uitest.init(&h, {size = {24, 24}})
+	fixtures.init(&h, {size = {24, 24}})
 	defer uitest.destroy(&h)
 	nothing: Nothing
 	uitest.run(&h, &nothing, build)

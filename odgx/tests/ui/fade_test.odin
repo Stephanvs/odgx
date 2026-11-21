@@ -4,6 +4,7 @@ import "core:testing"
 import "odgx:draw"
 import "odgx:ui"
 import "odgx:uitest"
+import fixtures "odgx:tests"
 
 Fade_App :: struct {
 	shown: bool,
@@ -24,7 +25,7 @@ fill_of :: proc(r: ui.Frame_Result) -> draw.Color {
 @(test)
 a_hover_fades_in_over_real_time_and_stops_asking_for_frames_when_it_ends :: proc(t: ^testing.T) {
 	h: uitest.Harness
-	uitest.init(&h, {size = {200, 100}}) // 60 ms half-life, 60 frames a second
+	fixtures.init(&h, {size = {200, 100}}) // 60 ms half-life, 60 frames a second
 	defer uitest.destroy(&h)
 	s := Fade_App{shown = true}
 	r := uitest.run(&h, &s, fade_build)
@@ -63,7 +64,7 @@ a_hover_fades_in_over_real_time_and_stops_asking_for_frames_when_it_ends :: proc
 @(test)
 a_fade_takes_all_the_time_since_the_last_frame_however_long :: proc(t: ^testing.T) {
 	h: uitest.Harness
-	uitest.init(&h, {size = {200, 100}})
+	fixtures.init(&h, {size = {200, 100}})
 	defer uitest.destroy(&h)
 	s := Fade_App{shown = true}
 	uitest.run(&h, &s, fade_build)
@@ -103,7 +104,7 @@ a_key_press_hides_hover_looks_until_the_pointer_moves_somewhere_else :: proc(t: 
 @(test)
 a_box_that_appears_under_the_pointer_starts_with_its_hover_look :: proc(t: ^testing.T) {
 	h: uitest.Harness
-	uitest.init(&h, {size = {200, 100}})
+	fixtures.init(&h, {size = {200, 100}})
 	defer uitest.destroy(&h)
 	s: Fade_App
 	uitest.run(&h, &s, fade_build)
@@ -128,7 +129,7 @@ press_fade_build :: proc(cx: ^ui.Context, _: ^Nothing) {
 @(test)
 a_press_released_one_frame_later_paints_part_of_the_active_look :: proc(t: ^testing.T) {
 	h: uitest.Harness
-	uitest.init(&h, {size = {200, 100}})
+	fixtures.init(&h, {size = {200, 100}})
 	defer uitest.destroy(&h)
 	n: Nothing
 	uitest.run(&h, &n, press_fade_build)
@@ -152,7 +153,7 @@ a_press_released_one_frame_later_paints_part_of_the_active_look :: proc(t: ^test
 @(test)
 a_hover_that_turns_on_and_off_in_successive_frames_makes_progress :: proc(t: ^testing.T) {
 	h: uitest.Harness
-	uitest.init(&h, {size = {200, 100}})
+	fixtures.init(&h, {size = {200, 100}})
 	defer uitest.destroy(&h)
 	s := Fade_App{shown = true}
 	uitest.run(&h, &s, fade_build)
@@ -175,7 +176,7 @@ a_hover_that_turns_on_and_off_in_successive_frames_makes_progress :: proc(t: ^te
 @(test)
 a_fade_that_starts_after_an_idle_period_starts_at_its_beginning :: proc(t: ^testing.T) {
 	h: uitest.Harness
-	uitest.init(&h, {size = {200, 100}})
+	fixtures.init(&h, {size = {200, 100}})
 	defer uitest.destroy(&h)
 	s := Fade_App{shown = true}
 	uitest.run(&h, &s, fade_build)

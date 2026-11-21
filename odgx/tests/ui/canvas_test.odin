@@ -7,6 +7,7 @@ import "odgx:gpu"
 import "odgx:text"
 import "odgx:ui"
 import "odgx:uitest"
+import fixtures "odgx:tests"
 
 // Every canvas below sits 10 px into the window, inside a padded box, so
 // a canvas origin that paint forgot to add shows in the numbers.
@@ -42,7 +43,7 @@ draws_in_canvas_coordinates :: proc(cx: ^ui.Context, s: ^Draw_App) {
 @(test)
 a_rect_a_line_and_a_text_run_land_at_their_canvas_place_clipped_to_the_canvas :: proc(t: ^testing.T) {
 	h: uitest.Harness
-	uitest.init(&h, {size = {200, 100}, scale = 2})
+	fixtures.init(&h, {size = {200, 100}, scale = 2})
 	defer uitest.destroy(&h)
 	shaper := text.shaper_create(&h.fonts)
 	defer text.shaper_destroy(&shaper)
@@ -91,7 +92,7 @@ draws_world_text :: proc(cx: ^ui.Context, s: ^Draw_App) {
 @(test)
 world_text_draws_distance_field_glyphs_with_a_clear_counter_and_clear_corners :: proc(t: ^testing.T) {
 	h: uitest.Harness
-	uitest.init(&h, {size = {200, 100}})
+	fixtures.init(&h, {size = {200, 100}})
 	defer uitest.destroy(&h)
 	shaper := text.shaper_create(&h.fonts)
 	defer text.shaper_destroy(&shaper)
@@ -151,7 +152,7 @@ a_retained_layer_is_one_command_under_the_camera_composed_with_the_canvas :: pro
 	draw.retained_write(&store, layer, 0, {draw.rect_instance({{0, 0}, {10, 10}}, RED), draw.rect_instance({{50, 0}, {60, 10}}, GREEN)})
 
 	h: uitest.Harness
-	uitest.init(&h, {size = {200, 100}, scale = 2, store = &store})
+	fixtures.init(&h, {size = {200, 100}, scale = 2, store = &store})
 	defer uitest.destroy(&h)
 	s := Layer_App{layer = layer, camera = {offset = {5, 6}, zoom_log2 = 1}}
 	uitest.run(&h, &s, draws_a_layer)
@@ -207,7 +208,7 @@ reads_gestures :: proc(cx: ^ui.Context, s: ^Gesture_App) {
 @(test)
 a_canvas_reports_a_drag_a_scroll_and_a_pinch :: proc(t: ^testing.T) {
 	h: uitest.Harness
-	uitest.init(&h, {size = {200, 100}})
+	fixtures.init(&h, {size = {200, 100}})
 	defer uitest.destroy(&h)
 	s: Gesture_App
 	uitest.run(&h, &s, reads_gestures)
@@ -253,7 +254,7 @@ fills_the_window :: proc(cx: ^ui.Context, s: ^Size_App) {
 @(test)
 a_resized_canvas_is_rebuilt_against_its_new_size_before_it_is_shown :: proc(t: ^testing.T) {
 	h: uitest.Harness
-	uitest.init(&h, {size = {200, 100}})
+	fixtures.init(&h, {size = {200, 100}})
 	defer uitest.destroy(&h)
 	s: Size_App
 	uitest.run(&h, &s, fills_the_window)
@@ -273,7 +274,7 @@ draws_outside_a_canvas :: proc(cx: ^ui.Context, _: ^Nothing) {
 @(test)
 drawing_outside_a_canvas_is_a_programmer_error :: proc(t: ^testing.T) {
 	h: uitest.Harness
-	uitest.init(&h, {size = {200, 100}})
+	fixtures.init(&h, {size = {200, 100}})
 	defer uitest.destroy(&h)
 	nothing: Nothing
 	testing.expect_assert(t, "ui: a canvas drawing procedure was called outside ui.canvas")

@@ -138,8 +138,9 @@ main :: proc() {
 	defer ui.keymap_destroy(&km)
 	keymap_build(&km)
 
+	theme := example_style.one_dark()
 	h: host.Host
-	if err := host.init(&h, {app_name = "workbench", keymap = &km, icon_font = ICON_FONT}); err != nil {
+	if err := host.init(&h, {theme = &theme, app_name = "workbench", keymap = &km, icon_font = ICON_FONT}); err != nil {
 		fmt.eprintln("workbench: cannot start:", err)
 		return
 	}

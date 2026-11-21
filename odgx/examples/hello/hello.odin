@@ -17,14 +17,16 @@ package hello
 import "core:fmt"
 import "odgx:host"
 import "odgx:ui"
+import example_style "odgx:examples"
 
 Hello :: struct {
 	clicks: int,
 }
 
 main :: proc() {
+	theme := example_style.one_dark()
 	h: host.Host
-	if err := host.init(&h, {app_name = "hello"}); err != nil {
+	if err := host.init(&h, {theme = &theme, app_name = "hello"}); err != nil {
 		fmt.eprintln("hello: cannot start:", err)
 		return
 	}

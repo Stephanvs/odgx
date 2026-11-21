@@ -4,6 +4,7 @@ import "core:strings"
 import "core:testing"
 import "odgx:ui"
 import "odgx:uitest"
+import fixtures "odgx:tests"
 
 Menu_App :: struct {
 	menu:         ui.Popup,
@@ -24,7 +25,7 @@ menu_build :: proc(cx: ^ui.Context, s: ^Menu_App) {
 @(test)
 a_press_outside_an_open_menu_closes_it_and_reaches_nothing_else :: proc(t: ^testing.T) {
 	h: uitest.Harness
-	uitest.init(&h, {size = {300, 200}})
+	fixtures.init(&h, {size = {300, 200}})
 	defer uitest.destroy(&h)
 	s: Menu_App
 	uitest.run(&h, &s, menu_build)
@@ -62,7 +63,7 @@ a_press_outside_an_open_menu_closes_it_and_reaches_nothing_else :: proc(t: ^test
 @(test)
 a_menu_fades_in_from_the_frame_it_opens :: proc(t: ^testing.T) {
 	h: uitest.Harness
-	uitest.init(&h, {size = {300, 200}})
+	fixtures.init(&h, {size = {300, 200}})
 	defer uitest.destroy(&h)
 	s: Menu_App
 	uitest.run(&h, &s, menu_build)

@@ -6,6 +6,7 @@ import "core:testing"
 import "odgx:ui"
 import example_style "odgx:examples"
 import "odgx:uitest"
+import fixtures "odgx:tests"
 
 Field_App :: struct {
 	field:              ui.Text_Field,
@@ -75,7 +76,7 @@ a_key_that_types_goes_to_the_focused_field_and_fires_no_binding :: proc(t: ^test
 @(test)
 typing_editing_keys_and_enter_reach_the_field :: proc(t: ^testing.T) {
 	h: uitest.Harness
-	uitest.init(&h, {size = {300, 100}})
+	fixtures.init(&h, {size = {300, 100}})
 	defer uitest.destroy(&h)
 	s: Field_App
 	uitest.run(&h, &s, field_build)
@@ -102,7 +103,7 @@ typing_editing_keys_and_enter_reach_the_field :: proc(t: ^testing.T) {
 @(test)
 a_click_places_the_caret_a_drag_selects_and_a_double_click_selects_a_word :: proc(t: ^testing.T) {
 	h: uitest.Harness
-	uitest.init(&h, {size = {300, 100}})
+	fixtures.init(&h, {size = {300, 100}})
 	defer uitest.destroy(&h)
 	s: Field_App
 	ui.text_field_set(&s.field, "hello world")
@@ -136,7 +137,7 @@ a_click_places_the_caret_a_drag_selects_and_a_double_click_selects_a_word :: pro
 @(test)
 the_field_scrolls_to_keep_the_caret_in_view_and_shows_its_placeholder_when_empty :: proc(t: ^testing.T) {
 	h: uitest.Harness
-	uitest.init(&h, {size = {300, 100}})
+	fixtures.init(&h, {size = {300, 100}})
 	defer uitest.destroy(&h)
 	s: Field_App
 	uitest.run(&h, &s, field_build)
@@ -183,7 +184,7 @@ name_names_a_field_with_or_without_a_placeholder :: proc(t: ^testing.T) {
 		}
 	}
 	h: uitest.Harness
-	uitest.init(&h, {size = {300, 100}})
+	fixtures.init(&h, {size = {300, 100}})
 	defer uitest.destroy(&h)
 	s: Two_Fields_App
 	uitest.run(&h, &s, build)
@@ -198,7 +199,7 @@ name_names_a_field_with_or_without_a_placeholder :: proc(t: ^testing.T) {
 @(test)
 cut_copy_and_paste_go_through_the_clipboard :: proc(t: ^testing.T) {
 	h: uitest.Harness
-	uitest.init(&h, {size = {300, 100}})
+	fixtures.init(&h, {size = {300, 100}})
 	defer uitest.destroy(&h)
 	s: Field_App
 	ui.text_field_set(&s.field, "hello world")
@@ -231,7 +232,7 @@ cut_copy_and_paste_go_through_the_clipboard :: proc(t: ^testing.T) {
 @(test)
 a_full_field_refuses_typing :: proc(t: ^testing.T) {
 	h: uitest.Harness
-	uitest.init(&h, {size = {300, 100}})
+	fixtures.init(&h, {size = {300, 100}})
 	defer uitest.destroy(&h)
 	s: Field_App
 	ui.text_field_set(&s.field, strings.repeat("x", ui.TEXT_FIELD_CAPACITY, context.temp_allocator))
@@ -252,9 +253,9 @@ carets :: proc(h: ^uitest.Harness) -> int {
 @(test)
 the_caret_blinks_on_frame_deadlines_only_while_the_field_has_focus :: proc(t: ^testing.T) {
 	f: Instant
-	f.theme = ui.theme_one_dark()
+	f.theme = example_style.one_dark()
 	f.theme.metrics.hover_fade_ms = 0
-	uitest.init(&f.h, {size = {300, 100}, theme = &f.theme, frame_ms = 10})
+	fixtures.init(&f.h, {size = {300, 100}, theme = &f.theme, frame_ms = 10})
 	defer uitest.destroy(&f.h)
 	s: Field_App
 	r := uitest.run(&f.h, &s, field_build)
@@ -315,7 +316,7 @@ take_focus_or_a_press_draws_the_field_focused_in_that_same_frame :: proc(t: ^tes
 @(test)
 an_input_method_composes_at_the_caret_and_commits :: proc(t: ^testing.T) {
 	h: uitest.Harness
-	uitest.init(&h, {size = {300, 100}})
+	fixtures.init(&h, {size = {300, 100}})
 	defer uitest.destroy(&h)
 	s: Field_App
 	uitest.run(&h, &s, field_build)
@@ -359,7 +360,7 @@ an_input_method_composes_at_the_caret_and_commits :: proc(t: ^testing.T) {
 @(test)
 a_composition_over_a_selection_replaces_it_only_when_it_commits :: proc(t: ^testing.T) {
 	h: uitest.Harness
-	uitest.init(&h, {size = {300, 100}})
+	fixtures.init(&h, {size = {300, 100}})
 	defer uitest.destroy(&h)
 	s: Field_App
 	ui.text_field_set(&s.field, "old")
@@ -392,7 +393,7 @@ a_warm_frame_with_key_input_allocates_nothing_outside_the_frame_arena_and_the_fi
 	context.allocator = mem.tracking_allocator(&track)
 
 	h: uitest.Harness
-	uitest.init(&h, {size = {300, 100}})
+	fixtures.init(&h, {size = {300, 100}})
 	defer uitest.destroy(&h)
 	s: Field_App
 	uitest.run(&h, &s, field_build)
@@ -427,7 +428,7 @@ two_fields_build :: proc(cx: ^ui.Context, s: ^Two_Fields_App) {
 @(test)
 a_press_on_another_field_draws_one_caret_in_the_field_that_takes_focus :: proc(t: ^testing.T) {
 	h: uitest.Harness
-	uitest.init(&h, {size = {300, 100}})
+	fixtures.init(&h, {size = {300, 100}})
 	defer uitest.destroy(&h)
 	s: Two_Fields_App
 	uitest.run(&h, &s, two_fields_build)

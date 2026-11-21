@@ -5,6 +5,7 @@ import "core:testing"
 import "odgx:ui"
 import example_style "odgx:examples"
 import "odgx:uitest"
+import fixtures "odgx:tests"
 
 Modal_App :: struct {
 	dialog:     ui.Popup,
@@ -78,7 +79,7 @@ a_modal_focuses_its_first_field_traps_tab_and_gives_focus_back_on_escape :: proc
 @(test)
 a_press_on_the_scrim_closes_the_modal_and_reaches_nothing_below :: proc(t: ^testing.T) {
 	h: uitest.Harness
-	uitest.init(&h, {size = {400, 300}})
+	fixtures.init(&h, {size = {400, 300}})
 	defer uitest.destroy(&h)
 	s: Modal_App
 	uitest.run(&h, &s, modal_build)
@@ -108,7 +109,7 @@ a_press_on_the_scrim_closes_the_modal_and_reaches_nothing_below :: proc(t: ^test
 @(test)
 a_click_inside_the_modal_reaches_its_button :: proc(t: ^testing.T) {
 	h: uitest.Harness
-	uitest.init(&h, {size = {400, 300}})
+	fixtures.init(&h, {size = {400, 300}})
 	defer uitest.destroy(&h)
 	s: Modal_App
 	s.dialog = ui.Popup_Open{}
@@ -135,7 +136,7 @@ notice_build :: proc(cx: ^ui.Context, s: ^Notice_App) {
 @(test)
 a_modal_with_nothing_to_focus_takes_the_keys_from_the_field_below :: proc(t: ^testing.T) {
 	h: uitest.Harness
-	uitest.init(&h, {size = {400, 300}})
+	fixtures.init(&h, {size = {400, 300}})
 	defer uitest.destroy(&h)
 	s: Notice_App
 	uitest.run(&h, &s, notice_build)
@@ -174,7 +175,7 @@ stacked_build :: proc(cx: ^ui.Context, s: ^Stacked_App) {
 @(test)
 closing_the_upper_of_two_modals_gives_focus_to_the_lower_one :: proc(t: ^testing.T) {
 	h: uitest.Harness
-	uitest.init(&h, {size = {400, 300}})
+	fixtures.init(&h, {size = {400, 300}})
 	defer uitest.destroy(&h)
 	s: Stacked_App
 	uitest.run(&h, &s, stacked_build)
@@ -213,7 +214,7 @@ vanishing_build :: proc(cx: ^ui.Context, s: ^Vanishing_App) {
 @(test)
 closing_a_modal_whose_opener_is_gone_leaves_nothing_focused :: proc(t: ^testing.T) {
 	h: uitest.Harness
-	uitest.init(&h, {size = {400, 300}})
+	fixtures.init(&h, {size = {400, 300}})
 	defer uitest.destroy(&h)
 	s: Vanishing_App
 	uitest.run(&h, &s, vanishing_build)
@@ -233,7 +234,7 @@ closing_a_modal_whose_opener_is_gone_leaves_nothing_focused :: proc(t: ^testing.
 @(test)
 closing_a_modal_opened_with_nothing_focused_leaves_nothing_focused :: proc(t: ^testing.T) {
 	h: uitest.Harness
-	uitest.init(&h, {size = {400, 300}})
+	fixtures.init(&h, {size = {400, 300}})
 	defer uitest.destroy(&h)
 	s: Modal_App
 	s.dialog = ui.Popup_Open{}
@@ -271,7 +272,7 @@ scrolled_modal_build :: proc(cx: ^ui.Context, s: ^Scrolled_Modal_App) {
 @(test)
 a_run_of_scrolls_ends_at_a_modal_that_opens_over_it :: proc(t: ^testing.T) {
 	h: uitest.Harness
-	uitest.init(&h, {size = {400, 300}})
+	fixtures.init(&h, {size = {400, 300}})
 	defer uitest.destroy(&h)
 	s: Scrolled_Modal_App
 	uitest.run(&h, &s, scrolled_modal_build)
@@ -293,7 +294,7 @@ a_run_of_scrolls_ends_at_a_modal_that_opens_over_it :: proc(t: ^testing.T) {
 @(test)
 tab_from_below_an_open_modal_goes_into_it :: proc(t: ^testing.T) {
 	h: uitest.Harness
-	uitest.init(&h, {size = {400, 300}})
+	fixtures.init(&h, {size = {400, 300}})
 	defer uitest.destroy(&h)
 	s: Modal_App
 	uitest.run(&h, &s, modal_build)

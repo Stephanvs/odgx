@@ -14,6 +14,7 @@ import "core:testing"
 import "odgx:gpu"
 import "odgx:ui"
 import "odgx:uitest"
+import fixtures "odgx:tests"
 import hello "../hello"
 
 // The size hello opens its window at.
@@ -45,7 +46,7 @@ pixel_at :: proc(img: image.Image, x, y: int) -> [4]u8 {
 @(test)
 the_hello_outline_matches_the_checked_in_one :: proc(t: ^testing.T) {
 	h: uitest.Harness
-	uitest.init(&h, {size = SIZE})
+	fixtures.init(&h, {size = SIZE})
 	defer uitest.destroy(&h)
 	state: hello.Hello
 	step(&h, &state)
@@ -62,7 +63,7 @@ the_hello_outline_matches_the_checked_in_one :: proc(t: ^testing.T) {
 @(test)
 a_click_on_the_button_counts_it_and_the_same_frame_shows_the_count :: proc(t: ^testing.T) {
 	h: uitest.Harness
-	uitest.init(&h, {size = SIZE})
+	fixtures.init(&h, {size = SIZE})
 	defer uitest.destroy(&h)
 	state: hello.Hello
 	step(&h, &state)
@@ -84,7 +85,7 @@ a_click_on_the_button_counts_it_and_the_same_frame_shows_the_count :: proc(t: ^t
 hello_renders_idle_hovered_and_pressed :: proc(t: ^testing.T) {
 	os.make_directory_all(CAPTURE_DIR)
 	h: uitest.Harness
-	uitest.init(&h, {size = SIZE})
+	fixtures.init(&h, {size = SIZE})
 	defer uitest.destroy(&h)
 	state: hello.Hello
 

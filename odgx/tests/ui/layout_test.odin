@@ -4,6 +4,7 @@ import "core:testing"
 import "odgx:draw"
 import "odgx:ui"
 import "odgx:uitest"
+import fixtures "odgx:tests"
 
 // Lilex at 10 px advances every glyph by 6 px and has a 13 px line, so text
 // widths below are exact.
@@ -143,7 +144,7 @@ a_label_too_wide_for_its_box_ends_in_an_ellipsis :: proc(t: ^testing.T) {
 		ui.label(cx, "abcdefghijklmnop", MONO_10)
 	}
 	h: uitest.Harness
-	uitest.init(&h, {size = {400, 300}})
+	fixtures.init(&h, {size = {400, 300}})
 	defer uitest.destroy(&h)
 	nothing: Nothing
 	r := uitest.run(&h, &nothing, build)
@@ -174,7 +175,7 @@ a_label_narrower_than_its_ellipsis_draws_nothing_outside_its_box :: proc(t: ^tes
 		ui.label(cx, "abc", {font = .Mono, text_size = 10, w = ui.px(2)})
 	}
 	h: uitest.Harness
-	uitest.init(&h, {size = {400, 300}})
+	fixtures.init(&h, {size = {400, 300}})
 	defer uitest.destroy(&h)
 	nothing: Nothing
 	r := uitest.run(&h, &nothing, build)
@@ -219,7 +220,7 @@ clip_keeps_children_inside_and_skips_what_is_outside :: proc(t: ^testing.T) {
 		}
 	}
 	h: uitest.Harness
-	uitest.init(&h, {size = {400, 300}})
+	fixtures.init(&h, {size = {400, 300}})
 	defer uitest.destroy(&h)
 	nothing: Nothing
 	r := uitest.run(&h, &nothing, build)

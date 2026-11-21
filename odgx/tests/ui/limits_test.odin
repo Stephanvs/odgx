@@ -4,6 +4,7 @@ import "core:testing"
 import "odgx:draw"
 import "odgx:text"
 import "odgx:ui"
+import example_style "odgx:examples"
 
 // A Context driven by hand, without uitest: the tests here need Context_Desc
 // fields that the harness does not expose.
@@ -17,7 +18,7 @@ Direct :: struct {
 direct_init :: proc(t: ^testing.T, d: ^Direct, limits: ui.Limits) {
 	testing.expect_value(t, text.font_set_load_default(&d.fonts, system_fallbacks = false), text.Error.None)
 	testing.expect_value(t, text.system_init(&d.ts, &d.fonts), text.Error.None)
-	d.theme = ui.theme_one_dark()
+	d.theme = example_style.one_dark()
 	testing.expect_value(t, ui.context_init(&d.cx, {text_system = &d.ts, theme = &d.theme, limits = limits, checks = true}), ui.Error.None)
 }
 

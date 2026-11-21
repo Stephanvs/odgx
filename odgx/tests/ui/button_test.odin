@@ -2,7 +2,9 @@ package ui_test
 
 import "core:testing"
 import "odgx:ui"
+import example_style "odgx:examples"
 import "odgx:uitest"
+import fixtures "odgx:tests"
 
 Button_View :: enum {Scoped, Labeled}
 
@@ -38,7 +40,7 @@ a_press_on_a_disabled_button_clicks_nothing_under_it :: proc(t: ^testing.T) {
 
 check_disabled_button :: proc(t: ^testing.T, view: Button_View) {
 	h: uitest.Harness
-	uitest.init(&h, {size = {300, 100}})
+	fixtures.init(&h, {size = {300, 100}})
 	defer uitest.destroy(&h)
 	s := Disabled_Row_App{disabled = true, view = view}
 	uitest.run(&h, &s, disabled_in_row_build)
@@ -106,7 +108,7 @@ disabled_item_build :: proc(cx: ^ui.Context, s: ^Disabled_Item_App) {
 @(test)
 a_press_on_a_disabled_control_that_senses_nothing_clicks_nothing_under_it :: proc(t: ^testing.T) {
 	h: uitest.Harness
-	uitest.init(&h, {size = {300, 100}})
+	fixtures.init(&h, {size = {300, 100}})
 	defer uitest.destroy(&h)
 	s: Disabled_Item_App
 	uitest.run(&h, &s, disabled_item_build)
@@ -138,7 +140,7 @@ disabled_rows_build :: proc(cx: ^ui.Context, s: ^Disabled_Rows_App) {
 @(test)
 the_wheel_over_a_disabled_row_scrolls_its_list :: proc(t: ^testing.T) {
 	h: uitest.Harness
-	uitest.init(&h, {size = {300, 300}})
+	fixtures.init(&h, {size = {300, 300}})
 	defer uitest.destroy(&h)
 	s: Disabled_Rows_App
 	uitest.run(&h, &s, disabled_rows_build)
@@ -148,9 +150,9 @@ the_wheel_over_a_disabled_row_scrolls_its_list :: proc(t: ^testing.T) {
 }
 
 buttons_init :: proc(f: ^Instant) {
-	f.theme = ui.theme_one_dark()
+	f.theme = example_style.one_dark()
 	f.theme.metrics.hover_fade_ms = 0
-	uitest.init(&f.h, {size = {200, 240}, theme = &f.theme, icon_font = ICON_FONT})
+	fixtures.init(&f.h, {size = {200, 240}, theme = &f.theme, icon_font = ICON_FONT})
 }
 
 

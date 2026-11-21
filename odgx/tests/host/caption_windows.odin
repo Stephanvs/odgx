@@ -8,6 +8,7 @@ import win32 "core:sys/windows"
 import "core:testing"
 import "core:thread"
 import "core:time"
+import example_style "odgx:examples"
 import "odgx:host"
 import "odgx:ui"
 
@@ -125,7 +126,8 @@ a_hidden_window_clicked_on_its_caption_buttons_maximizes_restores_and_minimizes_
 	defer script_env_clear()
 
 	h: host.Host
-	init_err := host.init(&h, {app_name = "host test"})
+	theme := example_style.one_dark()
+	init_err := host.init(&h, {app_name = "host test", theme = &theme})
 	if !testing.expectf(t, init_err == nil, "host.init: %v", init_err) {return}
 	defer host.destroy(&h)
 	app: Caption_App

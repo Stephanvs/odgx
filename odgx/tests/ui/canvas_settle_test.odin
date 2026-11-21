@@ -8,6 +8,7 @@ import "odgx:draw"
 import "odgx:text"
 import "odgx:ui"
 import "odgx:uitest"
+import fixtures "odgx:tests"
 
 Recording_App :: struct {
 	at:   runtime.Source_Code_Location, // where the build opens its canvas
@@ -32,7 +33,7 @@ recolors_in_the_check :: proc(cx: ^ui.Context, s: ^Recording_App) {
 @(test)
 a_canvas_that_records_red_and_then_green_in_the_check_is_an_unsettled_finding :: proc(t: ^testing.T) {
 	h: uitest.Harness
-	uitest.init(&h, {size = {200, 100}})
+	fixtures.init(&h, {size = {200, 100}})
 	defer uitest.destroy(&h)
 	s: Recording_App
 	uitest.run(&h, &s, recolors_in_the_check)
@@ -54,7 +55,7 @@ moves_its_camera_in_the_check :: proc(cx: ^ui.Context, s: ^Recording_App) {
 @(test)
 a_canvas_whose_transform_moves_in_the_check_is_an_unsettled_finding :: proc(t: ^testing.T) {
 	h: uitest.Harness
-	uitest.init(&h, {size = {200, 100}})
+	fixtures.init(&h, {size = {200, 100}})
 	defer uitest.destroy(&h)
 	s: Recording_App
 	uitest.run(&h, &s, moves_its_camera_in_the_check)
@@ -128,7 +129,7 @@ a_canvas_that_records_the_same_in_both_passes_has_no_finding :: proc(t: ^testing
 	draw.retained_write(&store, layer, 0, {draw.rect_instance({{30, 0}, {40, 10}}, GREEN)})
 
 	h: uitest.Harness
-	uitest.init(&h, {size = {200, 100}, store = &store})
+	fixtures.init(&h, {size = {200, 100}, store = &store})
 	defer uitest.destroy(&h)
 	shaper := text.shaper_create(&h.fonts)
 	defer text.shaper_destroy(&shaper)

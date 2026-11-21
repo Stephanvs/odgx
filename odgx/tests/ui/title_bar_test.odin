@@ -4,6 +4,7 @@ import "core:testing"
 import "odgx:draw"
 import "odgx:ui"
 import "odgx:uitest"
+import fixtures "odgx:tests"
 
 Title_App :: struct {
 	runs: int,
@@ -22,7 +23,7 @@ title_build :: proc(cx: ^ui.Context, s: ^Title_App) {
 @(test)
 the_title_bar_publishes_its_hit_regions_topmost_first :: proc(t: ^testing.T) {
 	h: uitest.Harness
-	uitest.init(&h, {size = {400, 300}, os = .Windows})
+	fixtures.init(&h, {size = {400, 300}, os = .Windows})
 	defer uitest.destroy(&h)
 	s: Title_App
 	r := uitest.run(&h, &s, title_build)
@@ -45,7 +46,7 @@ the_title_bar_publishes_its_hit_regions_topmost_first :: proc(t: ^testing.T) {
 @(test)
 a_window_without_a_title_bar_publishes_no_regions :: proc(t: ^testing.T) {
 	h: uitest.Harness
-	uitest.init(&h, {size = {400, 300}})
+	fixtures.init(&h, {size = {400, 300}})
 	defer uitest.destroy(&h)
 	s: Title_App
 	r := uitest.run(&h, &s, proc(cx: ^ui.Context, s: ^Title_App) {test_button(cx, "Run")})
@@ -58,7 +59,7 @@ a_window_without_a_title_bar_publishes_no_regions :: proc(t: ^testing.T) {
 a_caption_button_click_is_a_window_action_on_linux_and_none_on_windows :: proc(t: ^testing.T) {
 	for os in ([2]ui.OS{.Windows, .Linux}) {
 		h: uitest.Harness
-		uitest.init(&h, {size = {400, 300}, os = os})
+		fixtures.init(&h, {size = {400, 300}, os = os})
 		defer uitest.destroy(&h)
 		s: Title_App
 		uitest.run(&h, &s, title_build)
@@ -90,7 +91,7 @@ zone_at_column :: proc(out: ^ui.Window_Out, x: f32, scale: f32) -> ui.Hit_Zone {
 @(test)
 a_caption_button_answers_for_every_pixel_it_paints_at_a_fractional_scale :: proc(t: ^testing.T) {
 	h: uitest.Harness
-	uitest.init(&h, {size = {399, 300}, scale = 1.25, os = .Windows})
+	fixtures.init(&h, {size = {399, 300}, scale = 1.25, os = .Windows})
 	defer uitest.destroy(&h)
 	s: Title_App
 	r := uitest.run(&h, &s, title_build)

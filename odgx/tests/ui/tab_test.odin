@@ -4,6 +4,7 @@ import "core:strings"
 import "core:testing"
 import "odgx:ui"
 import "odgx:uitest"
+import fixtures "odgx:tests"
 
 Tab_Doc :: struct {
 	id:    int,
@@ -41,7 +42,7 @@ tab_names :: proc(h: ^uitest.Harness) -> string {
 @(test)
 a_tab_closes_from_its_button_and_the_others_keep_their_identity :: proc(t: ^testing.T) {
 	h: uitest.Harness
-	uitest.init(&h, {size = {600, 100}})
+	fixtures.init(&h, {size = {600, 100}})
 	defer uitest.destroy(&h)
 	s := Tabs_App{docs = {{1, "alpha"}, {2, "beta"}, {3, "gamma"}, {}}, count = 3, active = 2}
 	uitest.run(&h, &s, tabs_build)

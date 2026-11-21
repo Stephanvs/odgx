@@ -3,6 +3,7 @@ package ui_test
 import "core:testing"
 import "odgx:ui"
 import "odgx:uitest"
+import fixtures "odgx:tests"
 
 Nothing :: struct {}
 
@@ -13,7 +14,7 @@ Box :: [4]f32
 // with `role`, in paint order.
 layout_of :: proc(build: proc(cx: ^ui.Context, _: ^Nothing), role: ui.Role, scale: f32 = 1) -> []Box {
 	h: uitest.Harness
-	uitest.init(&h, {size = {400, 300}, scale = scale})
+	fixtures.init(&h, {size = {400, 300}, scale = scale})
 	defer uitest.destroy(&h)
 	nothing: Nothing
 	uitest.run(&h, &nothing, build)

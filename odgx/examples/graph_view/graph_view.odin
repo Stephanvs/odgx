@@ -21,6 +21,7 @@ import "odgx:draw"
 import "odgx:host"
 import "odgx:text"
 import "odgx:ui"
+import example_style "odgx:examples"
 
 NODE_COUNT :: 50_000
 EDGES_PER_NODE :: 3 // 150,000 edges
@@ -94,7 +95,7 @@ main :: proc() {
 	draw.retained_store_init(&store)
 	defer draw.retained_store_destroy(&store)
 
-	theme := ui.theme_one_dark()
+	theme := example_style.one_dark()
 
 	h: host.Host
 	if err := host.init(&h, {app_name = "graph", fonts = &fonts, store = &store, theme = &theme}); err != nil {

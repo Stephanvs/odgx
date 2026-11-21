@@ -4,6 +4,7 @@ import "core:fmt"
 import "core:testing"
 import "odgx:ui"
 import "odgx:uitest"
+import fixtures "odgx:tests"
 
 // A list that fills the window: 24 px rows.
 filling_list_build :: proc(cx: ^ui.Context, s: ^List_App) {
@@ -17,7 +18,7 @@ filling_list_build :: proc(cx: ^ui.Context, s: ^List_App) {
 @(test)
 a_resize_shows_the_new_rows_of_a_list_in_the_same_frame :: proc(t: ^testing.T) {
 	h: uitest.Harness
-	uitest.init(&h, {size = {300, 240}})
+	fixtures.init(&h, {size = {300, 240}})
 	defer uitest.destroy(&h)
 	s := List_App{count = 1000}
 	uitest.run(&h, &s, filling_list_build)

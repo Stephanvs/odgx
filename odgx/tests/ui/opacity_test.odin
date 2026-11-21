@@ -6,6 +6,7 @@ import "odgx:draw"
 import "odgx:gpu"
 import "odgx:ui"
 import "odgx:uitest"
+import fixtures "odgx:tests"
 
 Faded_Canvas_App :: struct {
 	menu:  ui.Popup,
@@ -76,7 +77,7 @@ a_retained_layer_fades_in_with_the_menu_it_is_in :: proc(t: ^testing.T) {
 	draw.retained_write(&store, layer, 0, {draw.rect_instance({{35, 5}, {55, 25}}, RED)})
 
 	h: uitest.Harness
-	uitest.init(&h, {size = {300, 200}, store = &store})
+	fixtures.init(&h, {size = {300, 200}, store = &store})
 	defer uitest.destroy(&h)
 	s := Faded_Canvas_App{layer = layer}
 	uitest.run(&h, &s, faded_canvas_build)

@@ -4,6 +4,7 @@ import "core:mem"
 import "core:testing"
 import "odgx:ui"
 import "odgx:uitest"
+import fixtures "odgx:tests"
 
 @(test)
 dump_draw_lists_the_clips_and_one_instance_per_line :: proc(t: ^testing.T) {
@@ -12,7 +13,7 @@ dump_draw_lists_the_clips_and_one_instance_per_line :: proc(t: ^testing.T) {
 		if ui.div(cx, {w = ui.px(10), h = ui.px(10), border = {0, 0, 255, 255}, border_w = 1, sides = {.Bottom}}) {}
 	}
 	h: uitest.Harness
-	uitest.init(&h, {size = {100, 50}, scale = 1.5})
+	fixtures.init(&h, {size = {100, 50}, scale = 1.5})
 	defer uitest.destroy(&h)
 	nothing: Nothing
 	uitest.run(&h, &nothing, build)
@@ -38,7 +39,7 @@ find_matches_by_role_name_text_and_ancestor :: proc(t: ^testing.T) {
 		}
 	}
 	h: uitest.Harness
-	uitest.init(&h, {size = {100, 50}})
+	fixtures.init(&h, {size = {100, 50}})
 	defer uitest.destroy(&h)
 	nothing: Nothing
 	uitest.run(&h, &nothing, build)
@@ -62,7 +63,7 @@ find_matches_by_role_name_text_and_ancestor :: proc(t: ^testing.T) {
 @(test)
 advance_moves_the_clock_the_next_frame_sees :: proc(t: ^testing.T) {
 	h: uitest.Harness
-	uitest.init(&h, {size = {200, 100}, frame_ms = 10})
+	fixtures.init(&h, {size = {200, 100}, frame_ms = 10})
 	defer uitest.destroy(&h)
 	s := Caption{text = "Later", wake_ms = 150}
 	uitest.run(&h, &s, caption_build)
@@ -86,7 +87,7 @@ a_clipboard_read_answers_with_the_text_it_read_though_a_write_follows :: proc(t:
 	backing := context.allocator
 	context.allocator = {scribble_on_free, &backing}
 	h: uitest.Harness
-	uitest.init(&h, {size = {300, 100}})
+	fixtures.init(&h, {size = {300, 100}})
 	defer uitest.destroy(&h)
 	s: Field_App
 	ui.text_field_set(&s.field, "after!")

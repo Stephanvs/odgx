@@ -14,6 +14,7 @@ import "core:time"
 import "odgx:draw"
 import "odgx:ui"
 import "odgx:uitest"
+import fixtures "odgx:tests"
 import graph "../graph_view"
 
 SIZE :: ui.Logical{800, 500}
@@ -33,7 +34,7 @@ Fixture :: struct {
 
 start :: proc(t: ^testing.T, f: ^Fixture) {
 	draw.retained_store_init(&f.store)
-	uitest.init(&f.h, {size = SIZE, store = &f.store})
+	fixtures.init(&f.h, {size = SIZE, store = &f.store})
 	ensure(graph.view_init(&f.view, &f.store), "graph_view_test: the graph layers do not allocate")
 	// No window to wake: the test runs frames until the graph is in.
 	f.loader = graph.loader_for(&f.view, &f.h.fonts, &f.h.theme, {})

@@ -11,6 +11,7 @@ import "core:strings"
 import "core:testing"
 import "odgx:ui"
 import "odgx:uitest"
+import fixtures "odgx:tests"
 import wb "../workbench"
 
 Fixture :: struct {
@@ -22,7 +23,7 @@ Fixture :: struct {
 fixture_init :: proc(f: ^Fixture, symbols := 2_000) {
 	ui.keymap_init(&f.km)
 	wb.keymap_build(&f.km)
-	uitest.init(&f.h, {size = {1280, 800}, keymap = &f.km, icon_font = wb.ICON_FONT})
+	fixtures.init(&f.h, {size = {1280, 800}, keymap = &f.km, icon_font = wb.ICON_FONT})
 	wb.workbench_init(&f.app, symbol_count = symbols)
 }
 

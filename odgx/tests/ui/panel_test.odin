@@ -9,6 +9,7 @@ import "core:testing"
 import "odgx:gpu"
 import "odgx:ui"
 import "odgx:uitest"
+import fixtures "odgx:tests"
 
 ICON_FONT :: #load("../../examples/workbench/icons.ttf")
 ICON_TREE :: ui.Icon(0xE2F3) // Lucide tree-deciduous
@@ -47,7 +48,7 @@ panel_build :: proc(cx: ^ui.Context, _: ^Nothing) {
 @(test)
 the_panel_outline_matches_the_checked_in_one :: proc(t: ^testing.T) {
 	h: uitest.Harness
-	uitest.init(&h, {size = {352, 300}, icon_font = ICON_FONT})
+	fixtures.init(&h, {size = {352, 300}, icon_font = ICON_FONT})
 	defer uitest.destroy(&h)
 	nothing: Nothing
 	uitest.run(&h, &nothing, panel_build)
@@ -68,7 +69,7 @@ the_panel_renders_at_100_and_150_percent :: proc(t: ^testing.T) {
 	os.make_directory_all(CAPTURE_DIR)
 	for scale in ([2]f32{1, 1.5}) {
 		h: uitest.Harness
-		uitest.init(&h, {size = {352, 300}, scale = scale, icon_font = ICON_FONT})
+		fixtures.init(&h, {size = {352, 300}, scale = scale, icon_font = ICON_FONT})
 		defer uitest.destroy(&h)
 		nothing: Nothing
 		r := uitest.run(&h, &nothing, panel_build)
