@@ -1,6 +1,9 @@
 package ui_test
 
+import "core:image/png"
+import "core:os"
 import "core:testing"
+import "odgx:gpu"
 import "odgx:ui"
 import "odgx:uitest"
 
@@ -174,4 +177,106 @@ choice_groups_keep_one_tab_stop_and_select_enabled_values_in_display_order :: pr
 	large, _ = uitest.find(&h, {role = .Radio, name = "Large"})
 	testing.expect(t, large.disabled && large.checked && !large.focused)
 	testing.expect_value(t, s.density, 10)
+}
+
+@(test)
+select_previews_with_the_keyboard_and_commits_only_on_activation :: proc(t: ^testing.T) {
+	App :: struct {
+		format: ui.Select_State,
+		snap, disabled: bool,
+	}
+	build :: proc(cx: ^ui.Context, s: ^App) {
+		signal: ui.Signal
+		if ui.div(cx, {dir = .Row, pad = ui.pad_all(8), gap = 8}) {
+			if ui.select(cx, "Format", &s.format, &signal, style = {w = ui.px(70), h = ui.px(20)}, disabled = s.disabled) {
+				ui.label(cx, "PNG" if s.format.value == 1 else "SVG")
+				if ui.select_listbox(cx, &s.format, {dir = .Column}) {
+					for name, i in ([3]string{"PNG", "JPEG", "SVG"}) {
+						row := ui.Style{w = ui.px(70), h = ui.px(20)}
+						if s.format.value == i + 1 {row.bg = GREEN}
+						if open, ok := s.format.open.?; ok && open.highlighted == i + 1 {row.bg = BLUE}
+						if ui.option(cx, name, i + 1, &signal, row, disabled = i == 1) {
+							ui.label(cx, name)
+						}
+					}
+				}
+			}
+			if ui.checkbox(cx, "Snap", &s.snap, &signal) {ui.label(cx, "Snap")}
+		}
+	}
+	h: uitest.Harness
+	uitest.init(&h, {size = {180, 100}})
+	defer uitest.destroy(&h)
+	s := App{format = {value = 1}}
+	uitest.run(&h, &s, build)
+	trigger, found := uitest.find(&h, {role = .Combobox, name = "Format"})
+	testing.expect(t, found && !trigger.expanded)
+	uitest.key(&h, "tab")
+	uitest.key(&h, "down")
+	uitest.run(&h, &s, build)
+	trigger, _ = uitest.find(&h, {role = .Combobox})
+	panel, visible := uitest.find(&h, {role = .Listbox, name = "Format"})
+	testing.expect(t, visible && trigger.expanded && trigger.focused)
+	testing.expect_value(t, panel.rect.min, ui.Logical{trigger.rect.min.x, trigger.rect.max.y})
+	uitest.key(&h, "down")
+	frame := uitest.run(&h, &s, build)
+	for i := 0; frame.next.asap && i < 100; i += 1 {frame = uitest.run(&h, &s, build)}
+	testing.expect(t, !frame.next.asap)
+	png_option, _ := uitest.find(&h, {role = .Option, name = "PNG"})
+	svg, _ := uitest.find(&h, {role = .Option, name = "SVG"})
+	testing.expect(t, png_option.selected && !png_option.highlighted && svg.highlighted && !svg.selected)
+	testing.expect_value(t, s.format.value, 1)
+	{
+		img, err := gpu.reference_render(uitest.last_draw(&h), nil)
+		if !testing.expect_value(t, err, gpu.Error.None) {return}
+		defer delete(img.pixels)
+		testing.expect_value(t, canvas_pixel(img, 70, 38), GREEN)
+		testing.expect_value(t, canvas_pixel(img, 70, 78), BLUE)
+		os.make_directory_all(CAPTURE_DIR)
+		testing.expect_value(t, png.save_to_file(CAPTURE_DIR + "/select-listbox.png", &img), nil)
+	}
+	uitest.key(&h, "escape")
+	uitest.run(&h, &s, build)
+	_, visible = uitest.find(&h, {role = .Listbox})
+	testing.expect(t, !visible && s.format.value == 1)
+	uitest.key(&h, "space")
+	uitest.key(&h, "end")
+	uitest.key(&h, "enter")
+	uitest.run(&h, &s, build)
+	trigger, _ = uitest.find(&h, {role = .Combobox})
+	testing.expect(t, trigger.focused && !trigger.expanded)
+	testing.expect_value(t, s.format.value, 3)
+	testing.expect_value(t, trigger.text, "SVG")
+
+	uitest.click(&h, trigger)
+	uitest.run(&h, &s, build)
+	jpeg, found_jpeg := uitest.find(&h, {role = .Option, name = "JPEG"})
+	testing.expect(t, found_jpeg && jpeg.disabled)
+	uitest.click(&h, jpeg)
+	uitest.run(&h, &s, build)
+	testing.expect(t, s.format.open != nil && s.format.value == 3)
+	uitest.click(&h, png_option)
+	uitest.run(&h, &s, build)
+	trigger, _ = uitest.find(&h, {role = .Combobox})
+	testing.expect(t, trigger.focused && !trigger.expanded && s.format.value == 1)
+	uitest.click(&h, trigger)
+	uitest.run(&h, &s, build)
+	snap, _ := uitest.find(&h, {role = .Checkbox})
+	uitest.click(&h, snap)
+	uitest.run(&h, &s, build)
+	testing.expect(t, s.format.open == nil && !s.snap)
+	uitest.key(&h, "enter")
+	uitest.key(&h, "tab")
+	uitest.run(&h, &s, build)
+	snap, _ = uitest.find(&h, {role = .Checkbox})
+	testing.expect(t, s.format.open == nil && snap.focused)
+	uitest.key(&h, "shift-tab")
+	uitest.key(&h, "enter")
+	uitest.run(&h, &s, build)
+	testing.expect(t, s.format.open != nil)
+	s.disabled = true
+	uitest.key(&h, "enter")
+	uitest.run(&h, &s, build)
+	trigger, _ = uitest.find(&h, {role = .Combobox})
+	testing.expect(t, trigger.disabled && !trigger.focused && !trigger.expanded && s.format.open == nil)
 }

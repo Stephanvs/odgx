@@ -169,14 +169,14 @@ highlight_step :: proc(enabled: []bool, from: Maybe(int), step: int) -> Maybe(in
 
 // The root of overlay layer `layer`: one full-window box per layer and frame,
 // outside the window's tree, which every overlay of that layer is built under.
-@(private = "file")
+@(private)
 layer_id :: proc(cx: ^Context, layer: u8) -> Id {
 	return id_derive(cx.curr.boxes[1].id, int(layer), {})
 }
 
 // Opens the root of `layer`, creating it on the first call of the frame, and
 // adds `flags` to it. False at max_boxes.
-@(private = "file")
+@(private)
 open_layer :: proc(cx: ^Context, layer: u8, flags: Box_Flags, loc: runtime.Source_Code_Location) -> bool {
 	f := cx.curr
 	root := f.layer_roots[layer]

@@ -29,7 +29,7 @@ open_control :: proc(
 		signal.focused = false
 	} else {
 		if activate && action(cx, Std.Activate) {signal.clicked = true}
-		if take_focus || signal.pressed {request_focus(cx, signal.id, .Explicit)}
+		if .Focus in senses && (take_focus || signal.pressed) {request_focus(cx, signal.id, .Explicit)}
 	}
 	return b
 }

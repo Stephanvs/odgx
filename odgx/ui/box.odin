@@ -162,6 +162,7 @@ Role :: enum u8 {
 	Radio,
 	Listbox,
 	Option,
+	Combobox,
 }
 
 // What a box responds to. Recorded into the frame's hit boxes, which route the
@@ -189,9 +190,11 @@ Box_Flag :: enum u8 {
 	Dismiss_Outside, // a press outside this overlay's subtree closes it
 	Disabled,
 	Selected,
-	Checked,
 	Scroll_X,
 	Scroll_Y,
+	Checked,
+	Expanded,
+	Highlighted,
 }
 Box_Flags :: distinct bit_set[Box_Flag; u16]
 
@@ -435,7 +438,7 @@ add_box :: proc(cx: ^Context, style: Style, role: Role, id: Id, loc: runtime.Sou
 	f.boxes[parent].last = index
 	#partial switch role {
 	case .Group, .Label, .Icon, .None, .Canvas:
-		CONTROL_ROLES :: bit_set[Role]{.Button, .Checkbox, .Switch, .Slider, .Radio, .Option}
+		CONTROL_ROLES :: bit_set[Role]{.Button, .Checkbox, .Switch, .Slider, .Radio, .Option, .Combobox}
 		if f.boxes[parent].role in CONTROL_ROLES || f.boxes[parent].fade_from != 0 {
 			f.boxes[index].fade_from = parent
 		}

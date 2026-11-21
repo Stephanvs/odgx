@@ -161,6 +161,7 @@ DEFAULT_BINDINGS := [?]Default_Binding {
 	{"down", "", .Select_Next, CTX_CHOICE},
 	{"home", "", .Select_First, CTX_CHOICE},
 	{"end", "", .Select_Last, CTX_CHOICE},
+	{"enter", "", .Activate, CTX_CHOICE},
 	{"left", "", .Select_Prev, CTX_SLIDER},
 	{"down", "", .Select_Prev, CTX_SLIDER},
 	{"right", "", .Select_Next, CTX_SLIDER},
