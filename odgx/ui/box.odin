@@ -83,7 +83,7 @@ Style_Properties :: struct {
 	clip:       bool, // clip descendants to this box
 	// Paint.
 	bg:         Color, // zero = no background
-	border:     Color, // zero with border_w > 0 = theme border
+	border:     Maybe(Color), // nil uses the window border color
 	border_w:   f32,
 	sides:      Sides,
 	radius:     f32,
@@ -91,7 +91,7 @@ Style_Properties :: struct {
 	// Text, for labels and icons. Not inherited: zero means the theme default.
 	font:       text.Font,
 	text_size:  f32,
-	text_color: Color,
+	text_color: Maybe(Color), // nil uses the window text or icon color
 	wrap:       bool, // wrap at the box width instead of truncating with an ellipsis
 	// Interaction looks. A container with a hover or active look senses Hover.
 	// Inside a button, decorative children use the button's interaction state.

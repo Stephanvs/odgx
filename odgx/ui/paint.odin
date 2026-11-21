@@ -122,14 +122,12 @@ opens_overlay :: proc(f: ^Frame, b: ^Box) -> bool {
 // `t` (hot, active, focus): what paint_box draws with.
 @(private = "file")
 painted_colors :: proc(th: ^Theme, b: ^Box, t: [3]f32) -> (c: [3]Color) {
-	c = {b.style.bg, b.style.border, b.style.text_color}
-	if b.style.border_w > 0 && c[1] == {} {c[1] = th.colors.border}
-	if c[2] == {} {
-		#partial switch b.role {
-		case .Label: c[2] = th.colors.text
-		case .Icon:  c[2] = th.colors.icon
-		}
+	default_text: Color
+	#partial switch b.role {
+	case .Label: default_text = th.colors.text
+	case .Icon:  default_text = th.colors.icon
 	}
+	c = {b.style.bg, b.style.border.? or_else th.colors.border, b.style.text_color.? or_else default_text}
 	for look, k in ([3]Paint_Delta{b.style.hover, b.style.active, b.style.focused}) {
 		c[0] = mix(c[0], look.bg, t[k])
 		c[1] = mix(c[1], look.border, t[k])
