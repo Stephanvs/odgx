@@ -20,6 +20,7 @@ host ──► platform ──► ui ──► text ──► draw
 
 - A package may import any package below it in the diagram, not only the next one. `platform` imports `draw` for the conversions between logical and target pixels.
 - `ui` imports neither `platform` nor `gpu`, and it never calls an OS or a GPU API.
+- Put control semantics, input routing, and focus behavior in `ui/`. Keep application palettes, icons, sizes, and sample control faces in `examples/`. The gallery and workbench compose their own content from the same controls.
 - OS types stay inside `platform`. GPU API types stay inside `gpu`.
 - Use only Odin's `base:` and `core:` packages and the `vendor:` packages that the plan names. Add no other dependency.
 - Put OS-specific code in a file named `*_windows.odin`, `*_darwin.odin`, or `*_linux.odin`. Odin compiles such a file only for that OS.
@@ -43,6 +44,7 @@ Run every command from this folder. Each task prints one line per item and write
 odin run tools/task -collection:odgx=. -- check
 odin run tools/task -collection:odgx=. -- test draw
 odin run tools/task -collection:odgx=. -- test -debug draw
+odin run tools/task -collection:odgx=. -- test -debug ui gallery_test
 odin run tools/task -collection:odgx=. -- examples
 odin run tools/task -collection:odgx=. -- compare a.png b.png
 ```
@@ -63,6 +65,7 @@ odin test tests/gpu -collection:odgx=. -define:ODGX_SIMULATE_DEVICE_LOSS=true -o
 ## Test behavior
 
 - Put the tests of a package in `tests/<package>/`. A test calls the package the way an application does and compares the result with a literal expected value.
+- Drive controls through `uitest` to check public signals, application state, and keyboard focus. The gallery tests drive the application's build procedure and check its proof using the same input API. [Control tests](tests/ui) · [Gallery tests](examples/gallery_test/headless_test.odin)
 - Add no procedure to a package only so that a test can call it.
 - A change to rendering needs a picture as evidence: a golden PNG under `tests/gpu/golden/<backend>/` or `tests/text_render/golden/<backend>/`, or a capture under `build/captures/`.
 - A build that compiles proves nothing about behavior. Run the program or the test, and report what it printed or drew.

@@ -1,6 +1,6 @@
 # Plan: Odgx, a GPU UI framework in Odin
 
-Odgx is an immediate-mode core with the RAD Debugger's mechanism, GPUI's vocabulary, and Zed's look. One deliberate change sits at the center: input is routed before the build, against the previous frame's layout in paint order, and every frame that consumed input is rebuilt once before it is shown.
+Odgx is an immediate-mode core influenced by the RAD Debugger and GPUI. It routes input against the previous frame's layout in paint order before building the next frame. A frame that consumes input gets another build pass before presentation. The workbench implements the original Zed-inspired appearance. The gallery uses the same controls in a print specimen editor. [Component gallery](../examples/gallery)
 
 **Status.** Milestones M0 to M9 are built for Windows. The block "Where the work stands" in section 3 says which of their checks pass, which failed, and which wait for a person. The macOS and Linux files of `platform` and `gpu` are stubs that stop the program with `not yet implemented` and the file and line of the stub.
 
@@ -154,14 +154,14 @@ canopy/                         repository root
 │  ├─ docs/                     this plan and the rationale
 │  ├─ text/                     fonts, shaping, glyph cache, atlas, rasterizers
 │  │  └─ fonts/                 IBM Plex Sans, Lilex, and their licenses
-│  ├─ ui/                       the immediate-mode core, theme, widgets
+│  ├─ ui/                       immediate-mode layout, interaction, controls, and paint
 │  ├─ platform/                 Win32, AppKit, SDL3 (one file set per OS, by build tag)
 │  ├─ gpu/                      D3D11, Metal, GL backends
 │  │  └─ shaders/               ui.hlsl (+ ui_vs.dxbc, ui_ps.dxbc, ui.hash); ui.metal and ui.glsl with M10 and M11
 │  ├─ host/                     the loop and the wiring
 │  ├─ uitest/                   the headless harness
-│  ├─ examples/                 rects, text, hello, workbench (with its icon font), graph_view, and the
-│  │                            headless tests hello_test, workbench_test, graph_view_test
+│  ├─ examples/                 rects, text, hello, workbench, graph_view, gallery, and their application styles
+│  │                            headless tests hello_test, workbench_test, graph_view_test, gallery_test
 │  ├─ tests/                    draw, text, text_render, ui, gpu, platform, host
 │  │                            (goldens under tests/gpu/golden/<backend>/ and tests/text_render/golden/<backend>/)
 │  └─ tools/task/               task.odin: check | test | examples | shaders | goldens | compare
@@ -328,7 +328,7 @@ Canopy's own work (tree-sitter parsing, graph layout) can run alongside from M8.
 - A frame where nothing changed is normally never run. If one runs (a spurious wake), its hash equals the last presented hash, and the host neither submits nor presents.
 
 **3. Callbacks without closures.**
-- *Reacting to a click:* the widget returns a `Signal`; `if ui.button(cx, "Run").clicked { ... }`.
+- A scoped button fills the caller's `ui.Signal`. Its children go inside `if ui.button(cx, "Run", &signal, style) { ... }`. The application handles activation with `if signal.clicked { ... }`.
 - *Hover and pressed looks:* data on the style, `hover = {bg = ...}` and `active = {...}`. The framework resolves and fades them after layout, and the type allows color changes only.
 - *A virtualized list:* `uniform_list` writes `state.visible`, and the caller loops over those rows. There is no row callback.
 - *Custom drawing:* `ui.canvas` records `Canvas_Item` data (rects, lines, shaped runs, retained layers) in canvas or world coordinates, and paint splices it in once the canvas's final rect is known.
@@ -340,7 +340,7 @@ Canopy's own work (tree-sitter parsing, graph layout) can run alongside from M8.
 - *A box not built for one frame* loses its slot at the end of that frame. That is harmless by construction: slots hold only fades, timers, and the last rect, and everything that matters lives in application state.
 
 **5. State that outlives a frame.**
-- Scroll offsets: `List_State`, owned by the application.
+- `List_State` stores the virtual list's scroll position and selection. The tab bar keeps its own scroll offset so it can reveal a newly selected tab.
 - Text cursor, selection, IME composition, and undo: `Text_Field`, owned by the application, fixed capacity.
 - Open or closed: `Popup`, and application booleans.
 - The graph camera: `draw.Camera`, owned by the application.
@@ -348,7 +348,7 @@ Canopy's own work (tree-sitter parsing, graph layout) can run alongside from M8.
 
 Widgets borrow application state by pointer for one call. The core never keeps a pointer to application memory across frames. Frame memory comes from two arenas that alternate, each freed whole two frames later.
 
-**6. Layout.** Clay-style sizing per axis: `Fit` (the default), `Fixed`, `Grow` (weighted), and `Percent`, each with min and max. Containers have direction, gap, padding, align, justify, and clip. The passes:
+**6. Layout.** Each axis supports `Fit` (the default), `Fixed`, weighted `Grow`, and `Percent`, with minimum and maximum sizes. Containers set direction, gap, padding, alignment, justification, and clipping. In-flow children can reserve a margin on each edge outside their painted and interactive rectangles. Layout runs these passes.
 1. Widths bottom-up (Fit).
 2. Widths top-down (Percent, Grow, and shrinking on overflow).
 3. Text wrap at the final widths.
@@ -362,7 +362,7 @@ Each pass is a loop over a pre-order index list, with no recursion.
 - *Scrolling content* is a clipped box whose children are offset by the scroll position, which is application state for lists.
 - *Anchored and floating boxes* (menus, tooltips, modals) are laid out after the base layer, so they anchor to this frame's rects, then flip or clamp to stay inside the window.
 
-**7. Keyboard.** Focus is an `Id` in the context, and tab order is the previous frame's focusable boxes in paint order, cycling inside the nearest focus scope (a modal traps Tab). Focus requests are collected during the build and resolved after every pass by priority: explicit `take_focus` and clicks first, then modal autofocus, then restore on close. A pass that moved focus is built again, so the frame shown draws one focused box. While a modal is open, focus on a box under it counts as focus on the modal, so no key reaches what is under it. Focus on a box that the shown frame did not build is dropped, so a text field in a virtualized list loses focus when its row leaves the built range. A key context is a name on a box. A keymap binding is a chord, an action (any enum value), and an optional context; the keymap is application data, and later bindings win. A keystroke matches along the previous frame's focus path, innermost context first, with multi-key chords pending until a timeout. A press that types goes to a focused text field before any binding.
+**7. Keyboard.** Focus is an `Id` in the context. Tab follows the previous frame's focus stops in paint order and cycles inside the nearest focus scope. Radio groups, listboxes, and tab strips each contribute one stop. Their navigation keys move between options or tabs. After each build pass the core resolves explicit focus or press requests first, followed by keyboard navigation, modal autofocus, and restoration on close. The next pass draws the new focus. A modal traps Tab and takes keys that would otherwise reach a box beneath it. A virtualized field loses focus when its row leaves the built range. The application keymap binds chords to actions, optionally within a named box context. Later bindings win in the same context. The router searches the focused box's contexts from innermost outward and waits for partial chords until a timeout. A press that types goes to a focused text field before any binding.
 - *Typing or a shortcut:* the platform attaches the answer to the key event (`Key_Event.text`, the text that press types), and the router does not infer it from the modifiers. On Windows AltGr arrives as Ctrl+Alt, and only the OS knows that AltGr+Q types `@` on a German layout while Ctrl+Alt+Q types nothing on a US one. So `@` is typed, and a `ctrl-alt-q` binding still works where the layout types nothing with it.
 - *Which key a binding means:* the key that types that character on the active layout, so `ctrl-z` follows the Z legend on QWERTZ and AZERTY. A layout without Latin letters (Russian, Greek) falls back to the US legend at each position, so shortcuts keep working without switching layouts.
 - *Who gets the action:* the innermost box on the focus path that declared a handler (by calling `ui.action` for it) in the previous frame, else the root. That is GPUI's bubbling, decided before the build.
@@ -398,7 +398,7 @@ Each pass is a loop over a pre-order index list, with no recursion.
 
 **13. Icons and images.** An icon is a glyph: a `ui.Icon` is one codepoint in the `Icons` font stack, shaped, rasterized, cached, and tinted exactly like text, crisp at every DPI, with no SVG rasterizer.
 - *The framework ships no icon set.* Which icons an application uses is part of its look, so the application supplies an icon font (`host.Desc.icon_font`) and names its own codepoints. That also keeps application icons (a function, a git branch) out of the library.
-- *The framework's own widgets* need seven glyphs (window controls, a tab's close button, chevrons, a check mark). Paint draws those from lines and rectangles (`ui.Chrome_Glyph`), so they exist with no font at all.
+- Window controls, tab-close buttons, chevrons, and check marks use caller-supplied content. The workbench draws its caption glyphs with `ui.canvas`. [Workbench window chrome](../examples/workbench/window_chrome.odin)
 - *Images are not in the first version.* The renderer has the pieces (an RGBA atlas and the `Image` instance kind), but there is no call yet to register a picture or place one in a layout. That call is designed when a caller needs it; decoding would go through `core:image/png`.
 
 **14. Errors.**
@@ -434,7 +434,7 @@ These are the owner's to make. Each has a default the plan proceeds on until tol
 3. **The library's name.** Decided on 2026-11-19: `odgx`.
 4. **Icons.** Decided: Lucide, under the ISC license. The workbench example embeds the font from the `lucide-static` package and names the codepoints it uses. The framework still ships no icons.
 5. **The code font.** The library embeds Lilex, as Zed does. The website sets code in JetBrains Mono. *Default: Lilex in the library; the application can put its own face first.*
-6. **Hover fades.** Zed's hover is instant; the RAD Debugger fades. *Default: a 60 ms fade, set by `hover_fade_ms` in the theme; 0 turns it off.*
+6. **Hover fades.** The application sets `ui.Theme.metrics.hover_fade_ms`. Zero makes hover changes immediate. The workbench's One Dark palette chooses 60 ms.
 7. **Linux.** Is SDL3 acceptable as a system dependency of the published library, or must native Wayland come before the library is extracted? *Default: SDL3.*
 8. **The second build pass.** It keeps every shown frame consistent and keeps resizing free of blank strips, and it asks build procedures to be repeatable. Debug builds and tests check that they are. `ODGX_MAX_BUILD_PASSES=1` trades that for one frame of lag after input. *Default: two passes.*
 9. **Startup time.** M7 asks for a first present under 150 ms. On the development machine the driver alone takes about 200 ms to create a hardware Direct3D 11 device, so the first present comes at about 220 ms. Decided on 2026-11-18: the first frame does not wait for the hardware device. Creating that device is one call into the driver that takes 181 to 200 ms, and the same call in an otherwise empty process takes as long with any creation flags, so the library cannot shorten it. The library's own startup work is about 47 ms. So a program draws and presents its first frame on the software device, which is ready in about 20 ms, shows its window, and moves every window to the hardware device when that is ready. What a window shows is always a whole frame of one device or the other. `host.Desc.wait_for_hardware` makes a program wait for the hardware device as before, and `adapter = .Software` keeps it on the software device. The options not taken were to accept about 220 ms, and to check first whether an overlay or a driver setting causes the 200 ms.

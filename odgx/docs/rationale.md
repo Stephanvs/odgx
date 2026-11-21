@@ -12,31 +12,11 @@ Three things make the shape non-obvious.
 
 ## Usage (caller's view)
 
-The spec is in `examples/`. The shape every program has:
+The host calls a typed build procedure when its window needs a frame. The procedure receives the window's `^ui.Context` and a pointer to the application's state. Hello updates its counter from a button's signal. The gallery uses the same build procedure for its native window and headless tests. [Hello](../examples/hello/hello.odin) · [Gallery](../examples/gallery/gallery.odin) · [Scoped control example](../README.md#build-a-control)
 
-```odin
-main :: proc() {
-	h: host.Host
-	if err := host.init(&h, {app_name = "hello"}); err != nil { return }
-	defer host.destroy(&h)
-	state: Hello
-	host.open_window(&h, {title = "Hello", size = {420, 260}}, &state, build)
-	host.run(&h) // owns the loop; calls `build` only when this window needs a frame
-}
-
-build :: proc(cx: ^ui.Context, state: ^Hello) {
-	th := ui.theme(cx)
-	if ui.v_flex(cx, {w = ui.grow(), h = ui.grow(), align = .Center, justify = .Center, bg = th.colors.background}) {
-		if ui.button(cx, fmt.tprintf("Clicked %d times", state.clicks), kind = .Filled).clicked {
-			state.clicks += 1
-		}
-	}
-}
-```
-
-- Containers are `if` scopes that close themselves (`@(deferred_in_out)`).
-- A widget returns what happened to it. An interactive container reads its signal with `ui.interact(cx)` right after opening.
-- Hover and pressed looks are data: `hover = {bg = th.colors.ghost_element_hover}`.
+- Containers open as `if` scopes and close at the end of the block (`@(deferred_in_out)`).
+- A scoped control writes the signal the application passes by pointer. A checkbox writes its checked value before the application builds the check mark and label. An ordinary container can read a signal with `ui.interact(cx)`.
+- The application supplies control sizes, paint, and optional child content. A button's root owns its hit rectangle even when the caption or icon changes. The window's `ui.Theme` provides the clear color, paint fallbacks, and timing settings.
 - Identity comes from the call site. Loops pass `id`.
 - Any enum value is an action: `ui.action(cx, Cmd.Toggle_Palette)`.
 - A list builds only the rows in `state.visible`.
@@ -66,9 +46,9 @@ build :: proc(cx: ^ui.Context, state: ^Hello) {
 
 **Boundaries.** `ui` defines its own ports: `ui.Event` in, `ui.Window_Out` and `ui.Window_Action` out. `platform` writes them, and `gpu` reads `draw.List`. No OS or GPU type reaches the application, and `ui` imports neither `platform` nor `gpu` (per boundary-discipline).
 
-**Interface depth.** An application learns about 50 procedures, most of them widgets. Behind them sit layout, routing, keymap matching, focus scopes, IME, text shaping and fallback, atlas eviction, device-loss recovery, DPI, the resize loop, vsync pacing, and present-skipping. An application calls six procedures of `host`. `gpu` and `platform` each expose whole-frame or whole-window operations, not buffers and pipelines, so each per-OS backend hides its API completely.
+**Interface depth.** A control can handle keyboard input and expose its semantic state independently of its paint. For example, changing the gallery's radio marks leaves its arrow-key navigation and checked values intact. Applications inspect the result with `uitest.find`, including names, roles, focus, and selection. A native accessibility adapter remains a separate implementation task.
 
-**Deliberately not done.** No retained widget objects. No text-style inheritance. No rotation in `Xform`. No subpixel (ClearType) text. No compute-tile painter. No bundled icon set. No image widget yet. No accessibility adapter yet, though the role, name, focus, and action data it needs is already there each frame.
+**Deliberately not done.** No retained widget objects. No text-style inheritance. No rotation in `Xform`. No subpixel (ClearType) text. No compute-tile painter. No bundled icon set. No image widget yet.
 
 ## Synthesis decision
 
@@ -109,7 +89,7 @@ Three candidate designs were produced independently, from three starting points:
 
 **Added during synthesis.**
 
-- The framework ships no icon set: the application supplies its icon font, and the few glyphs the framework's own widgets need are drawn from lines. A's sketch embedded an icon font and named application icons (a function, a git branch) in the library.
+- The application supplies its icon font and draws any custom glyphs. The workbench uses canvas strokes for window controls and tab-close marks. A's sketch embedded an icon font and named application icons (a function, a git branch) in the library.
 - Signals carry modifier keys and a pinch delta, because a touchpad pinch is Ctrl+scroll on Windows and a separate gesture on macOS.
 - A style with a hover or pressed look makes its box sense hover, so a look cannot silently fail.
 - The contract for the second build pass is written down, and `ui.settling` exists to honor it.
