@@ -348,7 +348,8 @@ Node :: struct {
 	selected: bool,
 	checked:  bool,
 	expanded, highlighted: bool,
-	range_value: ui.Slider_Value, // numeric state when role is Slider
+	indeterminate: bool, // a progress bar has no current value
+	range_value: ui.Slider_Value, // bounds for sliders and progress bars; value when determinate
 	disabled: bool,
 }
 
@@ -422,6 +423,7 @@ node_of :: proc(h: ^Harness, f: ^ui.Frame, i: ui.Box_Index, allocator := context
 		checked = .Checked in b.flags,
 		expanded = .Expanded in b.flags,
 		highlighted = .Highlighted in b.flags,
+		indeterminate = .Indeterminate in b.flags,
 		range_value = b.range_value,
 		disabled = .Disabled in b.flags,
 	}
@@ -498,7 +500,14 @@ dump_tree :: proc(h: ^Harness, allocator := context.allocator) -> string {
 			if .Checked in b.flags {strings.write_string(&sb, " checked")}
 			if .Expanded in b.flags {strings.write_string(&sb, " expanded")}
 			if .Highlighted in b.flags {strings.write_string(&sb, " highlighted")}
-			if b.role == .Slider {fmt.sbprintf(&sb, " value %v [%v, %v]", b.range_value.value, b.range_value.min, b.range_value.max)}
+			if b.role == .Slider || b.role == .Progress_Bar {
+				if .Indeterminate in b.flags {
+					strings.write_string(&sb, " indeterminate")
+				} else {
+					fmt.sbprintf(&sb, " value %v", b.range_value.value)
+				}
+				fmt.sbprintf(&sb, " [%v, %v]", b.range_value.min, b.range_value.max)
+			}
 			if .Disabled in b.flags {strings.write_string(&sb, " disabled")}
 			strings.write_byte(&sb, '\n')
 

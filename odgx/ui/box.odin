@@ -163,6 +163,8 @@ Role :: enum u8 {
 	Listbox,
 	Option,
 	Combobox,
+	Disclosure,
+	Progress_Bar,
 }
 
 // What a box responds to. Recorded into the frame's hit boxes, which route the
@@ -195,6 +197,7 @@ Box_Flag :: enum u8 {
 	Checked,
 	Expanded,
 	Highlighted,
+	Indeterminate, // a progress bar with no current value
 }
 Box_Flags :: distinct bit_set[Box_Flag; u16]
 
@@ -243,7 +246,7 @@ Box :: struct {
 	style:       Style,
 	label:       string, // display text, copied into the frame arena
 	name:        string, // accessible name; defaults to label
-	range_value: Slider_Value, // numeric state of a Slider
+	range_value: Slider_Value, // slider or progress bounds; step is for sliders, value is absent when Indeterminate
 	key_context: u64, // hashed context name; 0 = none
 	float:       Float,
 	canvas:      Canvas_Index,
@@ -438,7 +441,7 @@ add_box :: proc(cx: ^Context, style: Style, role: Role, id: Id, loc: runtime.Sou
 	f.boxes[parent].last = index
 	#partial switch role {
 	case .Group, .Label, .Icon, .None, .Canvas:
-		CONTROL_ROLES :: bit_set[Role]{.Button, .Checkbox, .Switch, .Slider, .Radio, .Option, .Combobox}
+		CONTROL_ROLES :: bit_set[Role]{.Button, .Checkbox, .Switch, .Slider, .Radio, .Option, .Combobox, .Disclosure}
 		if f.boxes[parent].role in CONTROL_ROLES || f.boxes[parent].fade_from != 0 {
 			f.boxes[index].fade_from = parent
 		}
