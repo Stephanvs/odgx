@@ -110,7 +110,13 @@ open_choice_option :: proc(
 	}
 	if group.selected^ == value {b.flags += {.Checked} if role == .Radio else {.Selected}}
 	if group.popup != nil {
-		if open, ok := group.popup.open.?; ok && open.highlighted == value {b.flags += {.Highlighted}}
+		if open, ok := &group.popup.open.?; ok {
+			if .Disabled not_in b.flags && signal.hovered && cx.ix.modality == .Pointer && open.highlighted != value {
+				open.highlighted = value
+				cx.curr.consumed_input = true
+			}
+			if open.highlighted == value {b.flags += {.Highlighted}}
+		}
 	}
 	return true
 }
@@ -191,9 +197,9 @@ Select_Open :: struct {
 }
 
 // Opens a named combobox trigger. Build its content and a select_listbox inside
-// this scope. Click, Space, Enter or an arrow opens the list. Arrows and Home/End
-// move the highlight; Space, Enter or an option click commits it. Escape, Tab
-// away or an outside press closes the list and preserves the committed value.
+// this scope. Click, Space, Enter or an arrow opens the list. Arrows, Home/End
+// and pointer hover move the highlight. Space, Enter or an option click commits
+// it. Escape, Tab away or an outside press closes the list and preserves value.
 @(deferred_in_out = _select_end)
 select :: proc(
 	cx: ^Context, name: string, state: ^Select_State, signal: ^Signal,
@@ -275,7 +281,9 @@ _select_listbox_end :: proc(cx: ^Context, state: ^Select_State, _: Style, _: run
 		}
 		next = options[choice_index(at, len(options), group.move, false)].value
 	}
-	if group.confirm && next != nil {
+	// Enter targeted the option that was highlighted when the key arrived.
+	// A replacement for a removed or disabled option needs its own activation.
+	if group.confirm && next != nil && next == open.highlighted {
 		state.value = next.?
 		state.open = nil
 	} else if next != open.highlighted {

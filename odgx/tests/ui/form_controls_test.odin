@@ -183,7 +183,7 @@ choice_groups_keep_one_tab_stop_and_select_enabled_values_in_display_order :: pr
 select_previews_with_the_keyboard_and_commits_only_on_activation :: proc(t: ^testing.T) {
 	App :: struct {
 		format: ui.Select_State,
-		snap, disabled: bool,
+		snap, disabled, svg_disabled: bool,
 	}
 	build :: proc(cx: ^ui.Context, s: ^App) {
 		signal: ui.Signal
@@ -195,7 +195,7 @@ select_previews_with_the_keyboard_and_commits_only_on_activation :: proc(t: ^tes
 						row := ui.Style{w = ui.px(70), h = ui.px(20)}
 						if s.format.value == i + 1 {row.bg = GREEN}
 						if open, ok := s.format.open.?; ok && open.highlighted == i + 1 {row.bg = BLUE}
-						if ui.option(cx, name, i + 1, &signal, row, disabled = i == 1) {
+						if ui.option(cx, name, i + 1, &signal, row, disabled = i == 1 || (i == 2 && s.svg_disabled)) {
 							ui.label(cx, name)
 						}
 					}
@@ -240,6 +240,17 @@ select_previews_with_the_keyboard_and_commits_only_on_activation :: proc(t: ^tes
 	_, visible = uitest.find(&h, {role = .Listbox})
 	testing.expect(t, !visible && s.format.value == 1)
 	uitest.key(&h, "space")
+	uitest.run(&h, &s, build)
+	uitest.pointer_move(&h, center(svg))
+	uitest.run(&h, &s, build)
+	svg, _ = uitest.find(&h, {role = .Option, name = "SVG"})
+	testing.expect(t, svg.highlighted && !svg.selected)
+	s.svg_disabled = true
+	uitest.key(&h, "enter")
+	uitest.run(&h, &s, build)
+	testing.expect(t, s.format.open != nil && s.format.value == 1)
+	s.svg_disabled = false
+	uitest.run(&h, &s, build)
 	uitest.key(&h, "end")
 	uitest.key(&h, "enter")
 	uitest.run(&h, &s, build)
