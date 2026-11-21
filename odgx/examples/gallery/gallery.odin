@@ -25,6 +25,10 @@ State :: struct {
 	typeface: int,
 	title_size: f32,
 	show_alphabet: bool,
+	page: Page,
+	ink: int,
+	reverse: bool,
+	glyphs: ui.List_State,
 }
 
 // init starts a specimen with its editable title already on the proof.
@@ -50,7 +54,7 @@ theme :: proc() -> ui.Theme {
 main :: proc() {
 	settings := theme()
 	app: host.Host
-	if err := host.init(&app, {app_name = "Type room", theme = &settings}); err != nil {
+	if err := host.init(&app, {app_name = "Type room", theme = &settings, icon_font = ICON_FONT}); err != nil {
 		fmt.eprintln("Cannot start Type room:", err)
 		return
 	}
@@ -59,7 +63,7 @@ main :: proc() {
 	init(&state)
 	if _, err := host.open_window(&app, {
 		title = "Type room | ODGX component gallery", size = {920, 620},
-		min_size = {680, 550}, chrome = .System,
+		min_size = {720, 600}, chrome = .Custom,
 	}, &state, build); err != nil {
 		fmt.eprintln("Cannot open Type room:", err)
 		return
@@ -70,22 +74,19 @@ main :: proc() {
 // build draws the controls and the print proof from the same state on every frame.
 build :: proc(cx: ^ui.Context, state: ^State) {
 	if ui.v_flex(cx, {w = ui.grow(), h = ui.grow(), bg = SURFACE}) {
-		if ui.h_flex(cx, {
-			w = ui.grow(), h = ui.px(64), pad = ui.pad_xy(28, 0),
-			bg = INK, gap = 14, align = .Center,
-		}) {
-			ui.label(cx, "Aa", {font = .Ui_Semibold, text_size = 24, text_color = LIME})
-			ui.divider(cx, {w = ui.px(1), h = ui.px(24), bg = MUTED})
-			ui.label(cx, "Type room", {font = .Ui_Semibold, text_size = 24, text_color = PAPER})
-			ui.spacer(cx)
-			ui.label(cx, "ODGX component gallery", {font = .Mono, text_size = 13, text_color = PAPER})
-		}
+		title_bar(cx)
+		page_tabs(cx, state)
 		if ui.h_flex(cx, {w = ui.grow(), h = ui.grow(), gap = 20, pad = ui.pad_all(24)}) {
 			if ui.v_flex(cx, {w = ui.px(206), h = ui.grow(), pad = {4, 8, 0, 0}, gap = 14}) {
-				ui.label(cx, "Typesetting", {text_size = 24, font = .Ui_Semibold})
+				ui.label(cx, PAGE_NAMES[state.page], {text_size = 24, font = .Ui_Semibold})
 				ui.divider(cx, {w = ui.grow(), h = ui.px(1), bg = RULE})
-				title_controls(cx, state)
-				type_controls(cx, state)
+				switch state.page {
+				case .Type:
+					title_controls(cx, state)
+					type_controls(cx, state)
+				case .Ink: ink_controls(cx, state)
+				case .Glyphs: glyph_list(cx, state)
+				}
 			}
 			proof(cx, state)
 		}
@@ -121,26 +122,28 @@ title_controls :: proc(cx: ^ui.Context, state: ^State) {
 @(private)
 proof :: proc(cx: ^ui.Context, state: ^State) {
 	font := text.Font.Ui_Semibold if state.typeface == 0 else text.Font.Mono
+	paper, ink := PAPER, INKS[state.ink].color
+	if state.reverse {paper, ink = ink, paper}
 	if ui.v_flex(cx, {
 		w = ui.grow(), h = ui.grow(), pad = ui.pad_all(28), gap = 14, clip = true,
-		bg = PAPER, border_w = 1, border = RULE,
+		bg = paper, border_w = 1, border = RULE,
 	}) {
 		if ui.h_flex(cx, {w = ui.grow(), align = .Center}) {
-			ui.label(cx, "TYPE SPECIMEN", {font = .Mono, text_size = 13, text_color = FERN})
+			ui.label(cx, "TYPE SPECIMEN", {font = .Mono, text_size = 13, text_color = ink})
 			ui.spacer(cx)
-			ui.label(cx, "IBM Plex Sans" if state.typeface == 0 else "Lilex", {text_size = 14, text_color = MUTED})
+			ui.label(cx, "IBM Plex Sans" if state.typeface == 0 else "Lilex", {text_size = 14, text_color = ink})
 		}
-		ui.divider(cx, {w = ui.grow(), h = ui.px(3), bg = FERN})
+		ui.divider(cx, {w = ui.grow(), h = ui.px(3), bg = ink})
 		ui.spacer(cx)
-		ui.label(cx, "Ag", {text_size = 108, font = font, text_color = FERN})
+		ui.label(cx, glyph_pair(state.glyphs.selected), {text_size = 108, font = font, text_color = ink})
 		ui.label(cx, string(state.title[:state.title_len]), {
-			w = ui.grow(), text_size = state.title_size, font = font, text_color = INK,
+			w = ui.grow(), text_size = state.title_size, font = font, text_color = ink,
 		})
 		ui.spacer(cx)
 		if state.show_alphabet {
 			ui.divider(cx, {w = ui.grow(), h = ui.px(1), bg = RULE})
-			ui.label(cx, "ABCDEFGHIJKLMNOPQRSTUVWXYZ", {w = ui.grow(), font = font, text_size = 20})
-			ui.label(cx, "abcdefghijklmnopqrstuvwxyz  0123456789", {w = ui.grow(), font = font, text_size = 17, text_color = MUTED})
+			ui.label(cx, "ABCDEFGHIJKLMNOPQRSTUVWXYZ", {w = ui.grow(), font = font, text_size = 20, text_color = ink})
+			ui.label(cx, "abcdefghijklmnopqrstuvwxyz  0123456789", {w = ui.grow(), font = font, text_size = 17, text_color = ink})
 		}
 	}
 }

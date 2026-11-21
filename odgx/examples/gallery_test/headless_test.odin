@@ -2,8 +2,36 @@
 package gallery_test
 
 import "core:testing"
+import "odgx:gpu"
 import "odgx:uitest"
 import gallery "../gallery"
+
+@(test)
+ink_and_glyph_inspectors_update_the_same_print :: proc(t: ^testing.T) {
+	settings := gallery.theme()
+	h: uitest.Harness
+	uitest.init(&h, {size = {920, 620}, theme = &settings, icon_font = gallery.ICON_FONT})
+	defer uitest.destroy(&h)
+	state: gallery.State
+	gallery.init(&state)
+	uitest.run(&h, &state, gallery.build)
+	if !click(t, &h, &state, {role = .Tab, name = "Ink"}) {return}
+	if !click(t, &h, &state, {role = .Option, name = "Burnt sienna"}) {return}
+	if !click(t, &h, &state, {role = .Switch, name = "Reverse print"}) {return}
+	if !click(t, &h, &state, {role = .Tab, name = "Glyphs"}) {return}
+	if !click(t, &h, &state, {role = .List_Item, contains = "Aa"}) {return}
+	uitest.key(&h, "end")
+	uitest.run(&h, &state, gallery.build)
+	if !click(t, &h, &state, {role = .Tab, name = "Type"}) {return}
+	glyph, found := uitest.find(&h, {role = .Label, name = "Zz"})
+	if !testing.expect(t, found) {return}
+	print, err := gpu.reference_render(uitest.last_draw(&h), nil)
+	if !testing.expect_value(t, err, gpu.Error.None) {return}
+	defer delete(print.pixels)
+	// The paper margin to the left of the display glyph carries the reversed ink.
+	pixel := 4 * (int(glyph.rect.min.y) * print.width + int(glyph.rect.min.x) - 4)
+	testing.expect_value(t, [3]u8{print.pixels[pixel], print.pixels[pixel+1], print.pixels[pixel+2]}, [3]u8{168, 69, 45})
+}
 
 @(private)
 click :: proc(t: ^testing.T, h: ^uitest.Harness, state: ^gallery.State, query: uitest.Query) -> bool {
