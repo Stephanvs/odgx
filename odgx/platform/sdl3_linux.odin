@@ -424,8 +424,11 @@ _pump_impl :: proc(p: ^Platform, timeout_ms: i64, waitables: []rawptr, out: ^[dy
 	} else {
 		got = sdl.WaitEventTimeout(&event, i32(clamp(timeout, -1, i64(max(i32)))))
 	}
-	for count := 0; got && count < MAX_EVENTS_PER_PUMP; count += 1 {
+	// The limit is looked at before the next event is taken, so the event past
+	// it stays in SDL's queue for the next pump.
+	for count := 1; got; count += 1 {
 		translate(p, b, &event, out, event_allocator)
+		if count == MAX_EVENTS_PER_PUMP {break}
 		got = sdl.PollEvent(&event)
 	}
 	// A caption button clicked in this pump acted on its window just now.
