@@ -190,7 +190,6 @@ _window_open_impl :: proc(p: ^Platform, index: int, desc: ui.Window_Desc) -> Err
 
 	read_size(win)
 	if desc.maximized {set_show_state(p, state, .Maximize)}
-	start_text_input(win, true)
 	return .None
 }
 
@@ -357,9 +356,11 @@ _window_publish_impl :: proc(p: ^Platform, state: ^Window_State, out: ui.Window_
 		b.cursor = out.cursor
 	}
 	if out.ime == state.published.ime {return}
+	win := &b.windows[window_index(p, state)]
+	if out.ime.active != state.published.ime.active {start_text_input(win, out.ime.active)}
 	if out.ime.active {
 		r := draw.rect_to_target(out.ime.caret, state.info.scale)
-		density := b.windows[window_index(p, state)].density
+		density := win.density
 		area := sdl.Rect{i32(r.min.x / density), i32(r.min.y / density), i32((r.max.x - r.min.x) / density + 0.5), i32((r.max.y - r.min.y) / density + 0.5)}
 		_ = sdl.SetTextInputArea(window, &area, 0)
 	}

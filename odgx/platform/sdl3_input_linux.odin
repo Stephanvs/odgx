@@ -158,8 +158,11 @@ window_event :: proc(p: ^Platform, b: ^Sdl, w: Window, type: sdl.EventType, out:
 	}
 }
 
-// Text input stays on for every window, so a key press carries what it types
-// whether or not a text field has focus, as WM_CHAR does on Windows.
+// Text input is on while a text field has focus, as the published IME state
+// says. Then a key press carries what it types and an input method composes;
+// otherwise every key reaches the UI as a key, as on Windows, where the input
+// method is off while no field has focus. Only a focused field reads the text
+// a press carries.
 start_text_input :: proc(win: ^Sdl_Window, on: bool) {
 	window := (^sdl.Window)(win.state.native)
 	if on && !win.text_input {

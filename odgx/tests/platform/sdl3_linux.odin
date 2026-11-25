@@ -5,6 +5,9 @@ package platform_test
 // feeds it events through SDL's own queue, so nothing reaches the session.
 
 import "core:image"
+import "core:log"
+import "core:os"
+import "core:slice"
 import "core:sync"
 import "core:testing"
 import "core:thread"
@@ -167,13 +170,13 @@ a_key_press_carries_the_text_it_types :: proc(t: ^testing.T) {
 	defer fixture_close(&f)
 	id := sdl.GetWindowID(f.window)
 	e: sdl.Event
-	e.key = {type = .KEY_DOWN, windowID = id, scancode = .Z, key = 'z', down = true}
+	e.key = {type = .KEY_DOWN, windowID = id, scancode = .X, key = 'x', down = true}
 	push(e)
 	e = {}
-	e.text = {type = .TEXT_INPUT, windowID = id, text = "z"}
+	e.text = {type = .TEXT_INPUT, windowID = id, text = "x"}
 	push(e)
 	e = {}
-	e.key = {type = .KEY_UP, windowID = id, scancode = .Z, key = 'z'}
+	e.key = {type = .KEY_UP, windowID = id, scancode = .X, key = 'x'}
 	push(e)
 	e = {}
 	e.text = {type = .TEXT_INPUT, windowID = id, text = "é"}
@@ -190,9 +193,9 @@ a_key_press_carries_the_text_it_types :: proc(t: ^testing.T) {
 	}
 	if !testing.expect_value(t, len(events), 3) {return}
 	press := events[0].(ui.Key_Event)
-	testing.expect_value(t, press.key, ui.Key.Z)
+	testing.expect_value(t, press.key, ui.Key.X)
 	testing.expect_value(t, press.down, true)
-	testing.expect_value(t, press.text, "z")
+	testing.expect_value(t, press.text, "x")
 	release := events[1].(ui.Key_Event)
 	testing.expect_value(t, release.down, false)
 	testing.expect_value(t, release.text, "")
@@ -251,4 +254,94 @@ a_window_surface_draws_and_captures_a_frame :: proc(t: ^testing.T) {
 	}
 	testing.expect_value(t, at(&img, 3, 3), [4]u8{0xFF, 0x80, 0x00, 0xFF})
 	testing.expect_value(t, at(&img, img.width - 1, img.height - 1), [4]u8{0x20, 0x40, 0x60, 0xFF})
+}
+
+// Text input is on only while the published state says a text field has focus.
+@(test)
+text_input_follows_the_published_ime_state :: proc(t: ^testing.T) {
+	f: Fixture
+	if !fixture_open(&f, t) {return}
+	defer fixture_close(&f)
+	testing.expect_value(t, sdl.TextInputActive(f.window), false)
+	out: ui.Window_Out
+	out.ime = {active = true, caret = {{40, 8}, {41, 26}}}
+	platform.window_publish(&f.p, f.w, &out)
+	testing.expect_value(t, sdl.TextInputActive(f.window), true)
+	out.ime = {}
+	platform.window_publish(&f.p, f.w, &out)
+	testing.expect_value(t, sdl.TextInputActive(f.window), false)
+}
+
+// An input method's editing text is a composition with its caret as a byte
+// offset, the text it then sends is the commit, and an empty editing text
+// while composing cancels.
+@(test)
+a_composition_its_commit_and_a_cancel_become_ime_events :: proc(t: ^testing.T) {
+	f: Fixture
+	if !fixture_open(&f, t) {return}
+	defer fixture_close(&f)
+	id := sdl.GetWindowID(f.window)
+	edit :: proc(id: sdl.WindowID, text: cstring, start: i32) {
+		e: sdl.Event
+		e.edit = {type = .TEXT_EDITING, windowID = id, text = text, start = start, length = 0}
+		push(e)
+	}
+	edit(id, "にほ", 1)
+	e: sdl.Event
+	e.text = {type = .TEXT_INPUT, windowID = id, text = "日本"}
+	push(e)
+	edit(id, "か", 1)
+	edit(id, "", 0)
+	drain(&f)
+
+	got: [dynamic]ui.Ime_Event
+	defer delete(got)
+	for out in f.out {
+		if ime, ok := out.event.(ui.Ime_Event); ok {append(&got, ime)}
+	}
+	want := []ui.Ime_Event{{kind = .Compose, text = "にほ", caret = 3}, {kind = .Commit, text = "日本"}, {kind = .Compose, text = "か", caret = 3}, {kind = .Cancel}}
+	if !testing.expect_value(t, len(got), len(want)) {return}
+	for w, i in want {
+		testing.expect_value(t, got[i].kind, w.kind)
+		testing.expect_value(t, got[i].text, w.text)
+		testing.expect_value(t, got[i].caret, w.caret)
+	}
+}
+
+// The rule written on ui.Key, on the layout tools/linux/headless.sh gave the
+// X11 server through ODGX_XKB_LAYOUT: a key is named by what it types, and a
+// key that types no Latin letter by its US legend.
+@(test)
+keys_are_named_by_the_active_layout :: proc(t: ^testing.T) {
+	f: Fixture
+	if !fixture_open(&f, t) {return}
+	defer fixture_close(&f)
+	layout, _ := os.lookup_env("ODGX_XKB_LAYOUT", context.temp_allocator)
+	if sdl.GetCurrentVideoDriver() != "x11" {layout = ""}
+	positions := [3]sdl.Scancode{.Q, .Y, .Z}
+	want: [3]ui.Key
+	switch layout {
+	case "", "us", "ru":
+		want = {.Q, .Y, .Z}
+	case "de":
+		want = {.Q, .Z, .Y}
+	case "fr":
+		want = {.A, .Y, .W}
+	case:
+		log.infof("skipped: no expectation for the layout %q", layout)
+		return
+	}
+	id := sdl.GetWindowID(f.window)
+	for scancode in positions {
+		e: sdl.Event
+		e.key = {type = .KEY_DOWN, windowID = id, scancode = scancode, down = true}
+		push(e)
+	}
+	drain(&f)
+	got: [dynamic]ui.Key
+	defer delete(got)
+	for out in f.out {
+		if key, ok := out.event.(ui.Key_Event); ok {append(&got, key.key)}
+	}
+	testing.expectf(t, slice.equal(got[:], want[:]), "layout %q: the keys at Q, Y, Z are %v, want %v", layout, got[:], want)
 }

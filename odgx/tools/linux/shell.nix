@@ -25,6 +25,8 @@ in
     pkgs.gnumake
     pkgs.which
     pkgs.xvfb
+    pkgs.setxkbmap
+    pkgs.xkbcomp
     pkgs.weston
     pkgs.xdpyinfo
   ] ++ runtime;

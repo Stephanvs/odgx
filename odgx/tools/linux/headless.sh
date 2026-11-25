@@ -7,7 +7,9 @@
 #   bash tools/linux/headless.sh wayland <command...>   a headless Wayland compositor (weston)
 #
 # The server listens only on a local socket, gets a screen of 1920 by 1200, and
-# stops when the command ends. The command's exit code is the script's.
+# stops when the command ends. The command's exit code is the script's. With
+# ODGX_XKB_LAYOUT set (de, ru, ...), the X11 server's keyboard has that layout;
+# the headless compositor has no keyboard, so the variable does nothing there.
 set -euo pipefail
 
 kind="$1"
@@ -31,6 +33,7 @@ x11)
 	server=$!
 	for _ in $(seq 100); do [ -e "/tmp/.X11-unix/X$n" ] && break; sleep 0.05; done
 	export DISPLAY=":$n" SDL_VIDEO_DRIVER=x11
+	if [ -n "${ODGX_XKB_LAYOUT:-}" ]; then setxkbmap -layout "$ODGX_XKB_LAYOUT"; fi
 	unset WAYLAND_DISPLAY
 	;;
 wayland)
