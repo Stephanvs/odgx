@@ -48,6 +48,14 @@ composing :: proc "contextless" (input: ^Text_Input) -> bool {
 	return input.marked != ""
 }
 
+// Frees what the record owns. The typing builder keeps the allocator it first
+// grew with, so builder_destroy frees it there.
+text_input_destroy :: proc(b: ^AppKit, input: ^Text_Input) {
+	delete(input.marked, b.allocator)
+	strings.builder_destroy(&input.typed)
+	input^ = {}
+}
+
 // Each OdgxView method that turns AppKit input into ui events, by selector.
 add_input_methods :: proc(cls: ObjC.Class) {
 	method :: proc(cls: ObjC.Class, selector: ObjC.SEL, imp: rawptr, types: cstring) {

@@ -564,6 +564,8 @@ _window_act_impl :: proc(p: ^Platform, w: Window, action: ui.Window_Action) {
 	}
 }
 
+// Frees everything the window's slot owns. destroy reaches it too, because it
+// closes every window still open.
 _window_close_impl :: proc(p: ^Platform, closed: Window) {
 	NS.scoped_autoreleasepool()
 	b := (^AppKit)(p.backend)
@@ -585,6 +587,7 @@ _window_close_impl :: proc(p: ^Platform, closed: Window) {
 		}
 	}
 	b.pending_input_len = kept
+	text_input_destroy(b, &w.input)
 	b.windows[index] = {}
 }
 
