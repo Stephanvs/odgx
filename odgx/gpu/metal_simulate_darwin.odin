@@ -9,6 +9,8 @@ when SIMULATE_DEVICE_LOSS {
 		simulated_command_failures = max(times, 0)
 	}
 
-	@(private)
+	// Per thread, so a test on another thread never waits for the failure
+	// meant for this one.
+	@(private, thread_local)
 	simulated_command_failures: int
 }
