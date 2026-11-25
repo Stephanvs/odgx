@@ -484,7 +484,7 @@ publish_cursor :: proc(cx: ^Context) {
 // to UTF-16 here, the one place that does.
 @(private = "file")
 publish_ime :: proc(cx: ^Context) {
-	cx.out.ime = {}
+	cx.out.ime = {handled_serial = cx.ix.text_serial}
 	f := cx.curr
 	if cx.ix.focused == 0 {return}
 	for &field in f.boxes[1:] {
@@ -502,6 +502,8 @@ publish_ime :: proc(cx: ^Context) {
 			caret           = {{x, label.rect.min.y}, {x + max(0, edit.paint.caret_width), label.rect.max.y}},
 			selection_utf16 = {utf16_offset(shown, lo), utf16_offset(shown, hi)},
 			marked_utf16    = {utf16_offset(shown, edit.compose[0]), utf16_offset(shown, edit.compose[1])},
+			field           = field.id,
+			handled_serial  = cx.ix.text_serial,
 		}
 		return
 	}
@@ -697,6 +699,11 @@ Ime_State :: struct {
 	caret:           Rect, // window space: where the candidate window goes
 	selection_utf16: [2]int, // selection within the field
 	marked_utf16:    [2]int, // composition range within the field; empty = none
+	field:           Id, // the focused field, equal across frames for the same field; 0 = none
+	// The largest Key_Event, Text_Event, or Ime_Event serial this frame and the
+	// frames before it routed. A platform that numbers those events knows a
+	// frame older than its last one by a smaller number here.
+	handled_serial:  u64,
 }
 
 // Plain data with no pointers, so a copy is a copy: the platform keeps its own

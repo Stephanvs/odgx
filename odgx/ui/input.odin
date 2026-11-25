@@ -98,13 +98,15 @@ Key_Event :: struct {
 	repeat:  bool,
 	text:    string,
 	time_ns: i64,
+	serial:  u64, // rises with each text or composition event a platform counts; 0 = not counted (Ime_State.handled_serial)
 }
 
 // Committed text that no key press carried: an emoji picker, dictation,
 // handwriting, an Alt+numpad code. UTF-8. Text typed on the keyboard arrives in
 // Key_Event.text, and an input method's commit arrives as an Ime_Event.
 Text_Event :: struct {
-	text: string,
+	text:   string,
+	serial: u64, // as Key_Event.serial
 }
 
 Ime_Kind :: enum u8 {
@@ -116,7 +118,8 @@ Ime_Kind :: enum u8 {
 Ime_Event :: struct {
 	kind:  Ime_Kind,
 	text:  string,
-	caret: int, // byte offset of the caret inside `text`
+	caret:  int, // byte offset of the caret inside `text`
+	serial: u64, // as Key_Event.serial
 }
 
 // The answer to a Clipboard_Read action.
@@ -305,6 +308,7 @@ Interaction :: struct {
 	pending_deadline_ns: i64,
 	modality:            Modality,
 	text:                [MAX_ROUTED_TEXT]u8, // backs Routed.text: valid until the next route
+	text_serial:         u64, // the largest serial of the text and composition events routed so far
 }
 
 // ---------------------------------------------------------------------------
@@ -552,6 +556,13 @@ route :: proc(prev: ^Routing_Snapshot, ix: ^Interaction, km: ^Keymap, input: Fra
 		}
 	}
 	if r.text != "" || r.ime != nil {r.text_target = text_target}
+	for event in input.events[:taken] {
+		#partial switch e in event {
+		case Key_Event: ix.text_serial = max(ix.text_serial, e.serial)
+		case Text_Event: ix.text_serial = max(ix.text_serial, e.serial)
+		case Ime_Event: ix.text_serial = max(ix.text_serial, e.serial)
+		}
+	}
 	hover := route_hover(prev, ix)
 	r.hover, r.hover_len, r.hot = hover.hover, hover.hover_len, hover.hot
 	return

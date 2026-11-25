@@ -323,25 +323,26 @@ an_input_method_composes_at_the_caret_and_commits :: proc(t: ^testing.T) {
 	uitest.key(&h, "tab")
 	uitest.type_text(&h, "é")
 	r := uitest.run(&h, &s, field_build)
-	testing.expect_value(t, r.out.ime, ui.Ime_State{active = true, caret = {{char_x(1), 15.5}, {char_x(1) + 2, 28.5}}, selection_utf16 = {1, 1}})
+	focused, _ := uitest.find(&h, {role = .Text_Field})
+	testing.expect_value(t, r.out.ime, ui.Ime_State{active = true, caret = {{char_x(1), 15.5}, {char_x(1) + 2, 28.5}}, selection_utf16 = {1, 1}, field = focused.id})
 
 	uitest.send(&h, ui.Ime_Event{kind = .Compose, text = "にほ", caret = 6})
 	r = uitest.run(&h, &s, field_build)
 	testing.expect_value(t, ui.text_field_string(&s.field), "é")
 	field, _ := uitest.find(&h, {role = .Text_Field})
 	testing.expect_value(t, field.text, "éにほ")
-	testing.expect_value(t, r.out.ime, ui.Ime_State{active = true, caret = {{char_x(3), 15.5}, {char_x(3) + 2, 28.5}}, selection_utf16 = {3, 3}, marked_utf16 = {1, 3}})
+	testing.expect_value(t, r.out.ime, ui.Ime_State{active = true, caret = {{char_x(3), 15.5}, {char_x(3) + 2, 28.5}}, selection_utf16 = {3, 3}, marked_utf16 = {1, 3}, field = focused.id})
 
 	// A caret inside the composition, and a character outside the BMP: two UTF-16 units.
 	uitest.send(&h, ui.Ime_Event{kind = .Compose, text = "𝄞日本", caret = 4})
 	r = uitest.run(&h, &s, field_build)
-	testing.expect_value(t, r.out.ime, ui.Ime_State{active = true, caret = {{char_x(2), 15.5}, {char_x(2) + 2, 28.5}}, selection_utf16 = {3, 3}, marked_utf16 = {1, 5}})
+	testing.expect_value(t, r.out.ime, ui.Ime_State{active = true, caret = {{char_x(2), 15.5}, {char_x(2) + 2, 28.5}}, selection_utf16 = {3, 3}, marked_utf16 = {1, 5}, field = focused.id})
 
 	uitest.send(&h, ui.Ime_Event{kind = .Commit, text = "𝄞日本"})
 	r = uitest.run(&h, &s, field_build)
 	testing.expect_value(t, marked_of(&s.field), "é𝄞日本|")
 	testing.expect_value(t, s.changed, 2)
-	testing.expect_value(t, r.out.ime, ui.Ime_State{active = true, caret = {{char_x(4), 15.5}, {char_x(4) + 2, 28.5}}, selection_utf16 = {5, 5}})
+	testing.expect_value(t, r.out.ime, ui.Ime_State{active = true, caret = {{char_x(4), 15.5}, {char_x(4) + 2, 28.5}}, selection_utf16 = {5, 5}, field = focused.id})
 
 	// Focus leaves during a composition: the composition goes, the text stays,
 	// and the input method has nothing to talk to.

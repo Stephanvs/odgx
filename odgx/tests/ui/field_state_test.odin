@@ -86,12 +86,13 @@ caret_width_controls_the_painted_caret_and_the_active_ime_rect :: proc(t: ^testi
 	editor := Editor{width = 5}
 	ui.text_field_set(&editor.field, "ab")
 	uitest.run(&h, &editor, build)
+	field, _ := uitest.find(&h, {role = .Text_Field})
 	uitest.send(&h, ui.Ime_Event{kind = .Compose, text = "x", caret = 1})
 	for width in ([2]f32{5, 0}) {
 		editor.width = width
 		r := uitest.run(&h, &editor, build)
 		testing.expect_value(t, r.out.ime, ui.Ime_State{
-			active = true, caret = {{18, 0}, {18 + width, 13}}, selection_utf16 = {3, 3}, marked_utf16 = {2, 3},
+			active = true, caret = {{18, 0}, {18 + width, 13}}, selection_utf16 = {3, 3}, marked_utf16 = {2, 3}, field = field.id,
 		})
 		carets := 0
 		for inst in r.draw.instances {
