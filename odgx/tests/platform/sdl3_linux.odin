@@ -23,10 +23,10 @@ import "odgx:ui"
 @(private = "file")
 one_platform_at_a_time: sync.Mutex
 
-@(private = "file")
+@(private)
 TEST_SIZE :: ui.Logical{256, 64}
 
-@(private = "file")
+@(private)
 Fixture :: struct {
 	p:      platform.Platform,
 	w:      platform.Window,
@@ -34,7 +34,7 @@ Fixture :: struct {
 	out:    [dynamic]platform.Event_Out,
 }
 
-@(private = "file")
+@(private)
 fixture_open :: proc(f: ^Fixture, t: ^testing.T, chrome := ui.Chrome.System) -> bool {
 	sync.mutex_lock(&one_platform_at_a_time)
 	if err := platform.init(&f.p, {app_name = "platform_test", hidden = true}); err != .None {
@@ -55,20 +55,20 @@ fixture_open :: proc(f: ^Fixture, t: ^testing.T, chrome := ui.Chrome.System) -> 
 	return true
 }
 
-@(private = "file")
+@(private)
 fixture_close :: proc(f: ^Fixture) {
 	platform.destroy(&f.p)
 	delete(f.out)
 	sync.mutex_unlock(&one_platform_at_a_time)
 }
 
-@(private = "file")
+@(private)
 drain :: proc(f: ^Fixture) {
 	clear(&f.out)
 	platform.pump(&f.p, 0, nil, &f.out)
 }
 
-@(private = "file")
+@(private)
 push :: proc(event: sdl.Event) {
 	event := event
 	_ = sdl.PushEvent(&event)
