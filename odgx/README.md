@@ -2,14 +2,16 @@
 
 A GPU-rendered UI framework written in Odin. Applications own control values, styles, and child content. The UI core handles input, layout, focus, and semantic roles. It can run the same application build procedure in a native window or in a headless test.
 
-## Run the component gallery on Windows
+## Run the component gallery
 
-From `odgx/`, with Odin dev-2026-11 or later and the MSVC C++ build tools installed, run these commands in PowerShell.
+On Windows, from `odgx/`, with Odin dev-2026-11 or later and the MSVC C++ build tools installed, run these commands in PowerShell.
 
 ```powershell
 New-Item -ItemType Directory -Force build | Out-Null
 odin run examples/gallery -collection:odgx=. -out:build/gallery.exe
 ```
+
+On macOS on Apple silicon, build Odin as [CONTRIBUTING.md](CONTRIBUTING.md) describes, then run `odin run examples/gallery -collection:odgx=. -out:build/gallery` from `odgx/` in a terminal.
 
 The Type room gallery is a print specimen editor. Use its Type, Ink, and Glyphs tabs to edit the title, change the ink and paper, and mark glyphs as reviewed. The gallery supplies its own typography, colors, and control faces. The workbench uses the same controls for an editor with a different appearance. [Gallery source](examples/gallery) · [Gallery interaction tests](examples/gallery_test/headless_test.odin) · [Workbench](examples/workbench)
 
@@ -57,9 +59,9 @@ A file or folder dialog never blocks a frame. `ui.dialog_open` asks for one, and
 
 ## Status
 
-Milestones M0 to M9 are built and run on Windows: the Win32 platform layer, the Direct3D 11 backend, text, the UI core and its widgets, the host, the canvas, and recovery from a lost device. File and folder dialogs work on Windows through `IFileOpenDialog`. Section 3 of [docs/plan.md](docs/plan.md) says which of their checks pass and what is left.
+Milestones M0 to M9 are built and run on Windows: the Win32 platform layer, the Direct3D 11 backend, text, the UI core and its widgets, the host, the canvas, and recovery from a lost device. File and folder dialogs work on Windows through `IFileOpenDialog`. M10 is built on macOS: an AppKit platform layer and a Metal backend, whose captures match the Direct3D ones within 2 per channel. Section 3 of [docs/plan.md](docs/plan.md) says which of their checks pass, what is left, and which checks wait for a person at a Mac.
 
-macOS and Linux are not started. Their files in `platform` and `gpu` type-check, and each procedure in them is a stub. A stub stops the program with the message `not yet implemented` and the file and line of the stub.
+Linux is not started. Its files in `platform` and `gpu` type-check, and each procedure in them is a stub. A stub stops the program with the message `not yet implemented` and the file and line of the stub.
 
 ## Where to start
 
@@ -95,7 +97,7 @@ uitest ──► ui, text, draw
 | `text` | Fonts, shaping, the glyph cache, the atlas, rasterizers | Only to shape text off the main thread |
 | `ui` | Boxes, layout, input routing, focus, paint, and controls. `button` provides button behavior for caller-defined content. | Yes |
 | `platform` | OS windows, events, wake, the display's refresh signal, clipboard, file and folder dialogs, IME, DPI, title-bar hit tests | No |
-| `gpu` | Rendering a `draw.List` with Direct3D 11 on Windows and a CPU reference renderer for comparisons | No |
+| `gpu` | Rendering a `draw.List` with Direct3D 11 on Windows and Metal on macOS, and a CPU reference renderer for comparisons | No |
 | `host` | When frames run, wiring, recovery from a lost GPU device | `init`, `open_window`, `run`, `waker`, `window_of`, `destroy` |
 | `uitest` | Driving frames with synthetic input | In tests |
 

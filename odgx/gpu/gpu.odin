@@ -44,9 +44,9 @@
 //            16 KiB per block, which 4,096 clip rectangles alone would overflow.
 //   order    atlas uploads and retained-layer uploads are issued on the same command
 //            stream as the draws, before them. D3D11 and GL order them implicitly; the
-//            Metal backend puts them in a blit pass of the frame's command buffer. So a
-//            draw already issued never sees pixels uploaded after it, and no per-glyph
-//            GPU pin is needed.
+//            Metal backend writes them in place after the command buffer it committed
+//            last has completed. So a draw already issued never sees pixels uploaded
+//            after it, and no per-glyph GPU pin is needed.
 //   atlases  two texture arrays: Mono (R8) and Color (RGBA8); Instance.page is the slice
 //
 // Files that implement this interface:

@@ -53,7 +53,7 @@ odin run tools/task -collection:odgx=. -- compare a.png b.png
 - `test` runs the test packages you name, or all of them when you name none. A test package is a directory under `tests/`, an `examples/*_test` directory, or `tools/task` itself. With `-debug` it builds them with `-debug`, which turns on the asserts that a default build leaves out.
 - `examples` builds every example into `build/` with `-debug`.
 - `compare` prints the largest difference per channel between two PNGs and fails above a tolerance, 2 unless you pass another.
-- `shaders` recompiles `gpu/shaders/ui.hlsl`, and `goldens` regenerates the golden images. Run them only when you mean to change those files.
+- `shaders` recompiles the shader of the backend this OS runs: `gpu/shaders/ui.hlsl` to DXBC on Windows, `gpu/shaders/ui.metal` to `ui.metallib` on macOS. A change to one shader needs a run on its own OS, and the other shader must get the same change. `goldens` regenerates the golden images of this OS's backend. Run them only when you mean to change those files.
 - `odin run` and `odin test` write their executable to the current directory. When you call them yourself, pass `-out:` with a path under `build/`.
 - The device-loss tests need a define. Without it they log that they skipped, and pass. Run them before you commit a change to recovery in `host` or `gpu`:
 
@@ -77,6 +77,8 @@ sh vendor/kb_text_shape/src/build_unix.sh && sh vendor/stb/src/build_stb.sh
 - The repository keeps some prebuilt libraries in Git LFS. Without `git-lfs` a clone stops at its checkout, so the filter is turned off. The library of `kb_text_shape` is then a pointer file, which is why both vendor scripts run.
 - `git clean -fdx` after the checkout matters when a first checkout of another commit failed halfway: files it left behind make `core:os` fail to compile.
 - Put the `Odin` folder on `PATH`, then build the task runner once with `odin build tools/task -collection:odgx=. -out:build/task` and run `build/task check` and `build/task test`.
+- `build/task shaders` needs Xcode's Metal toolchain: `xcrun -f metal` must print a path. A build of the library from the same source gives the same bytes, so its hash stays put.
+- `build/task examples` writes each example to `build/` with no extension. A scripted run that nobody should see is `ODGX_HIDDEN=1 ODGX_SCRIPT=<file> build/hello`, with `ODGX_SCALE=1` for a capture at 100 percent.
 
 ## Test behavior
 
@@ -85,7 +87,8 @@ sh vendor/kb_text_shape/src/build_unix.sh && sh vendor/stb/src/build_stb.sh
 - Add no procedure to a package only so that a test can call it.
 - A change to rendering needs a picture as evidence: a golden PNG under `tests/gpu/golden/<backend>/` or `tests/text_render/golden/<backend>/`, or a capture under `build/captures/`.
 - A build that compiles proves nothing about behavior. Run the program or the test, and report what it printed or drew.
-- A test that opens a window keeps it hidden and sends input only to that window, with `SendMessageW` or `PostMessageW`. No test injects input into the session, activates a window, or reads or writes the system clipboard. A person may be working on the same desktop.
+- A test that opens a window keeps it hidden and sends input only to that window, with `SendMessageW` or `PostMessageW` on Windows, and on macOS with the window's `sendEvent` and an `NSEvent` made for it. No test injects input into the session, activates a window, or reads or writes the system clipboard. A person may be working on the same desktop.
+- AppKit runs only on the main thread, and `core:testing` runs every test on a thread of its own. So a macOS test that opens a window runs its own test program again with a variable set, and an `@(init)` procedure does the work on the main thread there and prints what it saw. [The platform probe](tests/platform/appkit_darwin.odin) · [The host probe](tests/host/two_windows_darwin.odin)
 - The one exception is a test that needs the compositor to draw its window, such as the resize test in `tests/gpu`. It shows the window cloaked, off the taskbar, and without activating it, so nobody at the desk sees it.
 - A pacing test asserts the rule of the state its display is in. A monitor that sleeps sends no refresh, so such a test first asks whether its display refreshes.
 - To drive a whole program, set `ODGX_SCRIPT` to a script file. The host then injects the events itself. `host/script.odin` lists the commands. A scripted run on a desktop that a person may be using also sets `ODGX_HIDDEN=1`. These variables switch on what the host does for a run:
@@ -95,6 +98,7 @@ sh vendor/kb_text_shape/src/build_unix.sh && sh vendor/stb/src/build_stb.sh
   - `ODGX_TRACE=startup`: only where the time from process start to the first presented frame went, which device drew that frame, when the windows moved to the hardware device, and how each window presents.
   - `ODGX_CAPTURE=<dir>`: every presented frame of each window, as `<dir>/<window>-<frame>.png`. Writing them slows every presented frame, so a run that measures time sets no `ODGX_CAPTURE`.
   - `ODGX_RECORD=<file>`: the real input the host receives, in the script format.
+  - `ODGX_SCALE=<scale>`, on macOS only: every window reports and draws at this scale instead of its display's, so a capture can be taken at 1 or 1.5 on a Retina display. On a hidden run on macOS the program is also an accessory application, with no Dock icon and no menu bar.
 
 ## Commit
 

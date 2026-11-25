@@ -49,11 +49,14 @@
 //                            has focus, so shortcuts reach the UI)
 //   appkit_darwin.odin       NSApplication and NSWindow (full-size content view, transparent title
 //                            bar, traffic lights inset to the bar); an NSView subclass backed by a
-//                            CAMetalLayer that implements NSTextInputClient from the published
-//                            Ime_State; CFRunLoopSource for wake; CAMetalDisplayLink; live resize
-//                            calls Desc.on_modal_tick from viewWillDraw and setFrameSize
+//                            CAMetalLayer that is also the window's delegate; CFRunLoopSource for
+//                            wake; live resize calls Desc.on_modal_tick from windowDidResize and
+//                            from the wake source
 //   appkit_input_darwin.odin keyCode to ui.Key by the same rule, modifier flags, and the text a
-//                            keyDown types (what interpretKeyEvents inserts for it)
+//                            keyDown types (what interpretKeyEvents inserts for it); the view's
+//                            NSTextInputClient methods, answered from the published Ime_State
+//   appkit_refresh_darwin.odin  window_refresh: a CVDisplayLink of the window's display, whose
+//                            callback answers the latest request
 //   sdl3_linux.odin          SDL3 (Wayland or X11): windows, events (a key down and the text-input
 //                            event that follows it become one ui.Key_Event), SDL_StartTextInput and
 //                            SDL_SetTextInputArea, clipboard, SDL_SetWindowHitTest answered from the
