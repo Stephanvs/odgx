@@ -143,6 +143,13 @@ _init_impl :: proc(p: ^Platform) -> Error {
 	// never activates it: an accessory application is activated only by a
 	// click on one of its windows, and a hidden program shows none.
 	b.app->setActivationPolicy(.Accessory if p.desc.hidden else .Regular)
+	// A held key opens the menu of accented letters, which replaces a range of
+	// the field's text, and the text input client cannot do that (see
+	// Text_Input). So a held key repeats here, as in other toolkits that draw
+	// their own text fields. The registration domain lives in this process
+	// only: nothing is written to the system's defaults.
+	press_and_hold := NS.String.alloc()->initWithOdinString("ApplePressAndHoldEnabled")->autorelease()
+	NS.UserDefaults.standardUserDefaults()->registerDefaults(NS.Dictionary.dictionaryWithObject(NS.id(NS.Number.numberWithBool(false)), (^NS.Copying)(press_and_hold)))
 	b.app->finishLaunching()
 
 	b.view_class = register_view_class()
