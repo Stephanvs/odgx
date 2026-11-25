@@ -1,6 +1,7 @@
 package platform_test
 
 import "core:log"
+import "core:sync"
 import win32 "core:sys/windows"
 import "core:testing"
 import "odgx:platform"
@@ -25,12 +26,18 @@ Hold :: struct {
 @(private = "file")
 hold: Hold
 
+// One hold at a time, for a whole test: a test lets the platform go before its
+// thread is done, and the next test must not replace the hold meanwhile.
+@(private = "file")
+one_hold_at_a_time: sync.Mutex
+
 // How long a test waits for the thread before it fails instead of hanging.
 @(private = "file")
 HOLD_TIMEOUT_MS :: 10_000
 
 @(private = "file")
 hold_start :: proc(at: platform.Dialog_Point) {
+	sync.mutex_lock(&one_hold_at_a_time)
 	hold = {
 		at      = at,
 		arrived = win32.CreateEventW(nil, true, false, nil),
@@ -46,6 +53,7 @@ hold_end :: proc() {
 	win32.CloseHandle(hold.arrived)
 	win32.CloseHandle(hold.go)
 	win32.CloseHandle(hold.passed)
+	sync.mutex_unlock(&one_hold_at_a_time)
 }
 
 @(private = "file")
@@ -75,10 +83,10 @@ reached :: proc(event: win32.HANDLE) -> bool {
 // must still exist.
 @(test)
 a_dialog_thread_that_wakes_after_its_platform_is_destroyed_sets_a_live_event :: proc(t: ^testing.T) {
-	f: Fixture
-	if !fixture_open(&f, t) {return}
 	hold_start(.Before_Wake)
 	defer hold_end()
+	f: Fixture
+	if !fixture_open(&f, t) {return}
 	opened := platform.dialog_open(&f.p, f.w, {id = 42, pick = .Folder})
 	testing.expect_value(t, opened, nil)
 	if !testing.expect(t, reached(hold.arrived), "the thread reached Before_Wake") {
@@ -105,11 +113,11 @@ a_dialog_thread_that_wakes_after_its_platform_is_destroyed_sets_a_live_event :: 
 // The owner must still exist there, unseen, and go once the thread is done.
 @(test)
 a_closed_window_outlives_the_dialog_thread_that_owns_a_dialog_by_it :: proc(t: ^testing.T) {
+	hold_start(.Before_Show)
+	defer hold_end()
 	f: Fixture
 	if !fixture_open(&f, t) {return}
 	defer fixture_close(&f)
-	hold_start(.Before_Show)
-	defer hold_end()
 	opened := platform.dialog_open(&f.p, f.w, {id = 43, pick = .Folder})
 	testing.expect_value(t, opened, nil)
 	if !testing.expect(t, reached(hold.arrived), "the thread reached Before_Show") {return}
@@ -130,4 +138,35 @@ a_closed_window_outlives_the_dialog_thread_that_owns_a_dialog_by_it :: proc(t: ^
 		_, is_answer := out.event.(ui.Dialog_Event)
 		testing.expect(t, !is_answer, "a closed window's dialog brings no answer")
 	}
+}
+
+// destroy waits a bounded time for a closed window's dialog thread, and then
+// leaves the window to the process, because the thread may still use it. A
+// platform made afterwards still opens windows.
+@(test)
+a_platform_destroyed_while_a_dialog_thread_is_held_leaves_its_owner_window :: proc(t: ^testing.T) {
+	hold_start(.Before_Show)
+	defer hold_end()
+	f: Fixture
+	if !fixture_open(&f, t) {return}
+	opened := platform.dialog_open(&f.p, f.w, {id = 44, pick = .Folder})
+	testing.expect_value(t, opened, nil)
+	if !testing.expect(t, reached(hold.arrived), "the thread reached Before_Show") {
+		fixture_close(&f)
+		return
+	}
+	owner := f.hwnd
+	platform.window_close(&f.p, f.w)
+	start := platform.now_ns()
+	fixture_close(&f)
+	log.infof("destroy took %.1f ms with a closed window's dialog thread held", f64(platform.now_ns() - start) / 1e6)
+	testing.expect(t, bool(win32.IsWindow(owner)), "the process keeps the window the thread may still use")
+
+	again: Fixture
+	if testing.expect(t, fixture_open(&again, t), "a new platform opens a window") {fixture_close(&again)}
+
+	win32.SetEvent(hold.go)
+	testing.expect(t, reached(hold.passed), "the thread went on")
+	testing.expect(t, hold.owner_alive, "the owner window exists where Show takes it")
+	win32.DestroyWindow(owner)
 }

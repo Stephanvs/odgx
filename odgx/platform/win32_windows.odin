@@ -63,6 +63,8 @@ Win32 :: struct {
 	// The window being created, so WM_NCCREATE can record its HWND.
 	creating:          int,
 	windows:           [MAX_WINDOWS]Win32_Window,
+	// Closed windows that a dialog's thread may still use; see dialog_windows.odin.
+	parked:            [MAX_WINDOWS]^Dialog_Job,
 	// Set only while pump dispatches messages.
 	out:               ^[dynamic]Event_Out,
 	event_allocator:   runtime.Allocator,
@@ -134,7 +136,8 @@ _init_impl :: proc(p: ^Platform) -> Error {
 		hCursor       = win32.LoadCursorW(nil, win32.LPCWSTR(win32._IDC_ARROW)),
 		lpszClassName = win32.L(WINDOW_CLASS),
 	}
-	if win32.RegisterClassExW(&class) == 0 {
+	// A window that destroy left to a dialog's thread keeps the class registered.
+	if win32.RegisterClassExW(&class) == 0 && win32.GetLastError() != ERROR_CLASS_ALREADY_EXISTS {
 		win32.CloseHandle(b.wake_event)
 		if b.timer != nil {win32.CloseHandle(b.timer)}
 		free(b)
@@ -148,6 +151,7 @@ _init_impl :: proc(p: ^Platform) -> Error {
 _destroy_impl :: proc(p: ^Platform) {
 	b := (^Win32)(p.backend)
 	discard_pending_input(b)
+	abandon_parked(b)
 	if b.clipboard_owner != nil {win32.DestroyWindow(b.clipboard_owner)}
 	win32.UnregisterClassW(win32.L(WINDOW_CLASS), b.instance)
 	win32.CloseHandle(b.wake_event)
@@ -452,8 +456,8 @@ HIT_CODES := [ui.Hit_Zone]win32.LRESULT {
 _window_close_impl :: proc(p: ^Platform, closed: Window) {
 	b := (^Win32)(p.backend)
 	if clock := b.windows[closed - 1].refresh; clock != nil {stop_refresh_clock(clock)}
-	cancel_dialog(&b.windows[closed - 1])
-	win32.DestroyWindow(win32.HWND(p.windows[closed - 1].native))
+	hwnd := win32.HWND(p.windows[closed - 1].native)
+	if !cancel_dialog(b, &b.windows[closed - 1], hwnd) {win32.DestroyWindow(hwnd)}
 	b.pending[closed - 1] = {}
 	kept := 0
 	for event in b.pending_input[:b.pending_input_len] {
