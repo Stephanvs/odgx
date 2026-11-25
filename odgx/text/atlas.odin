@@ -94,8 +94,22 @@ atlas_page_bytes :: proc(kind: draw.Atlas_Kind, page_size: i32) -> int {
 // Tries pages most recently used first, then adds a page while under the limit.
 // Never evicts: on failure the caller records the shortfall (atlas_short), and
 // the next begin_frame evicts.
+//
+// A glyph made `ahead` of the frames that draw it leaves every page's last use
+// as it was, so it never keeps a page from being evicted. It is packed only
+// where, after it, the atlas still has an untouched page, one that holds no
+// glyph or is not added yet, because a drawn glyph always fits on such a page.
 @(private)
-atlas_alloc :: proc(a: ^Atlas, size: [2]i32, frame: u64) -> (page: draw.Page_Index, origin: [2]i32, ok: bool) {
+atlas_alloc :: proc(a: ^Atlas, size: [2]i32, frame: u64, ahead := false) -> (page: draw.Page_Index, origin: [2]i32, ok: bool) {
+	keep_untouched := false
+	if ahead {
+		untouched := a.pages_max - len(a.pages)
+		for &p in a.pages {
+			if atlas_page_untouched(&p) {untouched += 1}
+		}
+		if untouched == 0 {return}
+		keep_untouched = untouched == 1
+	}
 	order: [MAX_PAGES]draw.Page_Index
 	for i in 0 ..< len(a.pages) {
 		j := i
@@ -106,16 +120,23 @@ atlas_alloc :: proc(a: ^Atlas, size: [2]i32, frame: u64) -> (page: draw.Page_Ind
 		order[j] = draw.Page_Index(i)
 	}
 	for index in order[:len(a.pages)] {
+		if keep_untouched && atlas_page_untouched(&a.pages[index]) {continue}
 		if origin, ok = skyline_fit(&a.pages[index], size, a.page_size); ok {
-			a.pages[index].last_used = frame
+			if !ahead {a.pages[index].last_used = frame}
 			return index, origin, true
 		}
 	}
-	if len(a.pages) == a.pages_max || !atlas_add_page(a) {return}
+	if keep_untouched || len(a.pages) == a.pages_max || !atlas_add_page(a) {return}
 	index := draw.Page_Index(len(a.pages) - 1)
 	origin, ok = skyline_fit(&a.pages[index], size, a.page_size)
-	if ok {a.pages[index].last_used = frame}
+	if ok && !ahead {a.pages[index].last_used = frame}
 	return index, origin, ok
+}
+
+// True when the page holds no glyph: its skyline is the empty page's.
+@(private = "file")
+atlas_page_untouched :: proc(p: ^Page) -> bool {
+	return len(p.skyline) == 1 && p.skyline[0] == {0, 0}
 }
 
 // Takes the next page's memory from the reservation in one piece, so a page is

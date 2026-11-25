@@ -288,6 +288,7 @@ System :: struct {
 	frame:        u64,
 	raster_spent: int,
 	generation:   u64, // bumps when begin_frame resets pages
+	unmakeable:   Unmakeable_Glyphs, // what prepare_sdf_glyphs found it cannot make
 }
 
 // The allocation rule of text: a System takes memory from `allocator` here and

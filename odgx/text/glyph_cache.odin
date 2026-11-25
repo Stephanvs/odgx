@@ -3,6 +3,7 @@ package text
 import "core:hash/xxhash"
 import "core:math"
 import "core:mem"
+import "core:slice"
 import "core:unicode/utf8"
 import "odgx:draw"
 
@@ -151,41 +152,84 @@ glyph :: proc(s: ^System, key: Glyph_Key) -> (Atlas_Slot, Glyph_Status) {
 	return slot, status
 }
 
+// The glyphs prepare_sdf_glyphs tried and could not make since the atlas last
+// reset a page: too large for a page, nothing to draw at the reference size, or
+// a failed rasterization. They are not tried or counted again until then.
+Unmakeable_Glyphs :: struct {
+	keys:       [UNMAKEABLE_GLYPHS_MAX]Glyph_Key,
+	count:      int,
+	generation: u64, // the System generation these keys were found in
+}
+
+// The most glyphs prepare_sdf_glyphs remembers it cannot make. When one more is
+// found, the call makes nothing more and returns 0.
+UNMAKEABLE_GLYPHS_MAX :: 64
+
+// The most distinct missing glyphs one call of prepare_sdf_glyphs tells apart.
+// Past it, the number returned may count a glyph more than once.
+@(private = "file")
+PREPARE_COUNTED_MAX :: 256
+
 // Makes the distance-field glyphs of the characters of `str` in `font` before
 // a frame draws them, so that the frame finds them in the cache. Rasterizes at
-// most `count` of those that are not in the cache yet, in the order of `str`,
-// and returns how many are still not in it. Call it once in each frame that
-// runs anyway, until it returns 0: a glyph costs about 0.45 ms to make, and a
-// frame that draws a name whose glyphs were not made ahead pays that for each
-// of them.
+// most `count` glyphs that are not in the cache yet, in the order of `str`.
+// Call it once in each frame that runs anyway, until it returns 0: a glyph
+// costs about 0.45 ms to make, and a frame that draws a name whose glyphs were
+// not made ahead pays that for each of them.
+//
+// Returns how many distinct glyphs of `str` are not in the cache and a later
+// call could still make. A glyph it tried and could not make (too large for a
+// page, nothing to draw, a failed rasterization) is not counted again until the
+// atlas resets a page. So each call that returns more than 0 makes a glyph or
+// rules one out, and a caller that calls until 0 always ends. 0 means one of:
+// every glyph that can be made is in the cache; the atlas has no room left
+// for glyphs made ahead; its glyph table is full; `count` is 0 or less; the
+// string could not be shaped; or more than UNMAKEABLE_GLYPHS_MAX glyphs could
+// not be made. A call that stops for lack of room keeps what it made before.
+//
+// A glyph made ahead never takes the room a drawn glyph would have had: it is
+// packed only where the atlas keeps a page that holds no glyph, so with one
+// page it makes nothing. It does not mark its page as used by the frame, so it
+// never keeps a page from being evicted.
 //
 // Each character is shaped on its own, so a ligature in `str` makes the glyphs
 // of its characters, not the ligature. A glyph that a name shapes differently
 // in context is made when that name is drawn.
 //
 // It asks for no frame, takes nothing from the frame's raster budget, and
-// leaves the status of every glyph a frame draws as it was. When the atlas or
-// its glyph table has no room for the next glyph, it stops and returns 0, and
-// leaves the atlas as it was: making room is for the frames that draw.
+// leaves the status of every glyph a frame draws as it was.
 prepare_sdf_glyphs :: proc(s: ^System, str: string, font: Font, count: int) -> (missing: int) {
-	made := 0
+	if count <= 0 {return 0}
+	unmakeable := &s.unmakeable
+	if unmakeable.generation != s.generation {unmakeable^ = {generation = s.generation}}
+	counted: [PREPARE_COUNTED_MAX]Glyph_Key
+	counted_len, tried := 0, 0
 	for r, start in str {
 		run := shape_cached(s, str[start:][:utf8.rune_size(r)], font)
 		if run == nil {return 0}
 		for g in run.glyphs {
 			if .Line_Break in g.flags {continue}
 			key, _ := glyph_key_for(g, 0, 0, .Sdf)
-			if _, found := glyph_cache_find(&s.mono.glyphs, key); found {continue}
-			if raster_empty(&s.raster, key) {continue}
-			if made == count {
-				missing += 1
+			entry, found := glyph_cache_find(&s.mono.glyphs, key)
+			if found || raster_empty(&s.raster, key) {continue}
+			if slice.contains(unmakeable.keys[:unmakeable.count], key) {continue}
+			if tried < count {
+				tried += 1
+				if s.mono.glyphs.count >= glyph_cache_limit(&s.mono.glyphs) {return 0}
+				_, status, room := glyph_make(s, &s.mono, entry, key, ahead = true)
+				if !room {return 0}
+				if status == .Ready {continue}
+				if unmakeable.count == len(unmakeable.keys) {return 0}
+				unmakeable.keys[unmakeable.count] = key
+				unmakeable.count += 1
 				continue
 			}
-			if s.mono.glyphs.count >= glyph_cache_limit(&s.mono.glyphs) {return 0}
-			entry, _ := glyph_cache_find(&s.mono.glyphs, key)
-			_, _, room := glyph_make(s, &s.mono, entry, key)
-			if !room {return 0}
-			made += 1
+			if slice.contains(counted[:counted_len], key) {continue}
+			if counted_len < len(counted) {
+				counted[counted_len] = key
+				counted_len += 1
+			}
+			missing += 1
 		}
 	}
 	return missing
@@ -193,12 +237,12 @@ prepare_sdf_glyphs :: proc(s: ^System, str: string, font: Font, count: int) -> (
 
 // Rasterizes `key`, packs it on a page of `atlas`, and puts it in the table at
 // `entry`, the unused entry where it goes. `room` is false when no page has
-// space for it, and then the atlas is as it was.
+// space for it, and then the atlas is as it was. `ahead` as for atlas_alloc.
 @(private = "file")
-glyph_make :: proc(s: ^System, atlas: ^Atlas, entry: int, key: Glyph_Key) -> (Atlas_Slot, Glyph_Status, bool) {
+glyph_make :: proc(s: ^System, atlas: ^Atlas, entry: int, key: Glyph_Key, ahead := false) -> (Atlas_Slot, Glyph_Status, bool) {
 	bitmap, status := rasterize(&s.raster, key, s.desc.sdf_ref_px, atlas.page_size - 2)
 	if status != .Ready {return {}, status, true}
-	page, origin, ok := atlas_alloc(atlas, bitmap.size + 2, s.frame)
+	page, origin, ok := atlas_alloc(atlas, bitmap.size + 2, s.frame, ahead)
 	if !ok {return {}, .Deferred, false}
 	at := origin + 1
 	atlas_write(atlas, page, at, bitmap)

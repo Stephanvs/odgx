@@ -97,13 +97,14 @@ each_character_is_made_on_its_own_and_a_ligature_when_it_is_drawn :: proc(t: ^te
 }
 
 @(test)
-a_call_that_finds_no_room_returns_zero_and_leaves_the_atlas_as_it_was :: proc(t: ^testing.T) {
+a_call_that_finds_no_room_returns_zero_and_a_second_leaves_the_atlas_as_it_was :: proc(t: ^testing.T) {
 	fs: text.Font_Set
 	load_embedded(t, &fs)
 	defer text.font_set_destroy(&fs)
 	s: text.System
-	// One page of 128 texels holds a few glyphs of 48 px and their fields.
-	testing.expect_value(t, text.system_init(&s, &fs, {mono_page_size = 128, mono_pages_max = 1}), text.Error.None)
+	// A page of 128 texels holds a few glyphs of 48 px and their fields. Glyphs
+	// made ahead fill the first and leave the second to the frames that draw.
+	testing.expect_value(t, text.system_init(&s, &fs, {mono_page_size = 128, mono_pages_max = 2}), text.Error.None)
 	defer text.system_destroy(&s)
 
 	ALPHABET :: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
