@@ -144,3 +144,28 @@ work_before_the_first_surface_draws_in_the_window :: proc(t: ^testing.T) {
 	testing.expectf(t, at(img.pixels[:], img.width, 8, 0) == BLUE, "the uploaded texel drew %v", at(img.pixels[:], img.width, 8, 0))
 	testing.expectf(t, at(img.pixels[:], img.width, 12, 0) == RED, "the clear color is %v", at(img.pixels[:], img.width, 12, 0))
 }
+
+// A first surface whose framebuffer fails leaves the device unbound, so a
+// window surface after it binds the device to the platform's context and
+// draws, as it would on a fresh device.
+@(test)
+a_failed_first_framebuffer_leaves_the_device_free_for_a_window :: proc(t: ^testing.T) {
+	f: Fixture
+	if !fixture_open(&f, t) {return}
+	defer fixture_close(&f)
+	device, device_err := gpu.device_create({})
+	if !testing.expect_value(t, device_err, gpu.Error.None) {return}
+	defer gpu.device_destroy(device)
+	_, wide := gpu.surface_create(device, gpu.Offscreen_Target{{100_000, 1}}, {100_000, 1})
+	testing.expect(t, wide != .None, "a framebuffer 100,000 pixels wide was made")
+
+	size_px := window_size_px(&f)
+	surface, surface_err := gpu.surface_create(device, platform.surface_target(&f.p, f.w), size_px)
+	if !testing.expect_value(t, surface_err, gpu.Error.None) {return}
+	list: draw.List
+	draw.list_init(&list, 4)
+	defer draw.list_destroy(&list)
+	draw.list_reset(&list, size_px, draw.Color(GREEN))
+	testing.expect_value(t, gpu.render(device, surface, &list), gpu.Status.Ok)
+	testing.expect_value(t, first_pixel(t, device, surface), GREEN)
+}

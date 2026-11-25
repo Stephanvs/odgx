@@ -3,6 +3,7 @@ package platform_test
 // What a pump delivers and when it returns, told by the events it delivers and
 // never by a clock.
 
+import "base:runtime"
 import "core:testing"
 import sdl "vendor:sdl3"
 import "odgx:platform"
@@ -60,6 +61,56 @@ a_refresh_request_ends_one_pump_and_is_then_gone :: proc(t: ^testing.T) {
 		if !testing.expectf(t, keys == 1, "pump %d after the answer, passing the signal %v: it returned with %d keys, so it did not wait for the timer's key", i + 1, len(waitables) > 0, keys) {return}
 	}
 	testing.expect(t, platform.window_refreshed(&f.p, f.w), "the request stays answered")
+}
+
+@(private = "file")
+Refresh_Ask :: struct {
+	p: ^platform.Platform,
+	w: platform.Window,
+}
+
+@(private = "file")
+ask_refresh :: proc "c" (userdata: rawptr) {
+	context = runtime.default_context()
+	ask := (^Refresh_Ask)(userdata)
+	_ = platform.window_refresh(ask.p, ask.w)
+}
+
+// Asks for a refresh on the main thread, from inside the pump that waits there.
+@(private = "file")
+ask_refresh_on_main_thread :: proc "c" (userdata: rawptr, id: sdl.TimerID, interval: u32) -> u32 {
+	_ = sdl.RunOnMainThread(ask_refresh, userdata, false)
+	return 0
+}
+
+// A pump given a spent signal and no time limit waits. A refresh asked for
+// from a callback the pump runs 30 ms into that wait ends it at the refresh,
+// before a key that a timer pushes 2 s in.
+@(test)
+a_refresh_asked_for_during_a_pump_ends_that_pump :: proc(t: ^testing.T) {
+	f: Fixture
+	if !fixture_open(&f, t) {return}
+	defer fixture_close(&f)
+	id := sdl.GetWindowID(f.window)
+	signal := platform.window_refresh(&f.p, f.w)
+	for _ in 0 ..< 100 {
+		if platform.window_refreshed(&f.p, f.w) {break}
+		platform.pump(&f.p, 10, {signal}, &f.out)
+	}
+	platform.pump(&f.p, 0, {signal}, &f.out)
+	if !testing.expect(t, platform.window_refreshed(&f.p, f.w), "the first request was answered") {return}
+
+	ask := Refresh_Ask{&f.p, f.w}
+	if !testing.expect(t, sdl.AddTimer(30, ask_refresh_on_main_thread, &ask) != 0) {return}
+	if !testing.expect(t, sdl.AddTimer(2000, release_key, rawptr(uintptr(id))) != 0) {return}
+	clear(&f.out)
+	platform.pump(&f.p, -1, {signal}, &f.out)
+	keys := count_keys(f.out[:])
+	answered := platform.window_refreshed(&f.p, f.w)
+	// The timer's key still comes, and no later test may meet it.
+	for count_keys(f.out[:]) == 0 {platform.pump(&f.p, 5000, nil, &f.out)}
+	testing.expectf(t, keys == 0, "the pump returned with %d keys, so it slept until the timer's key", keys)
+	testing.expect(t, answered, "the pump ended with the request answered")
 }
 
 // A pump takes at most a fixed number of events and leaves the rest queued, so
