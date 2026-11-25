@@ -5,6 +5,12 @@ package platform
 // and the text event SDL sends right after a key press joins that press as its
 // Key_Event.text. Text with no press before it is a Text_Event, or an input
 // method's commit when a composition is showing.
+//
+// An event is translated as it was when it happened, not as things are when
+// the pump drains it: it goes to the window its own record names, its
+// modifiers are those of Sdl.mods at its place in the queue, and a pinch,
+// which carries no position, is at the window's pointer as the events before
+// it left it.
 
 import "base:runtime"
 import "core:math"
@@ -34,7 +40,8 @@ translate :: proc(p: ^Platform, b: ^Sdl, event: ^sdl.Event, out: ^[dynamic]Event
 		w := window_of(p, b, event.motion.windowID)
 		if w == 0 {return}
 		pos := to_logical(&b.windows[w - 1], event.motion.x, event.motion.y)
-		append(out, Event_Out{w, ui.Pointer_Event{kind = .Move, pos = pos, mods = current_mods(), time_ns = event_time(event)}})
+		b.windows[w - 1].pointer = pos
+		append(out, Event_Out{w, ui.Pointer_Event{kind = .Move, pos = pos, mods = b.mods, time_ns = event_time(event)}})
 	case .MOUSE_BUTTON_DOWN, .MOUSE_BUTTON_UP:
 		w := window_of(p, b, event.button.windowID)
 		if w == 0 {return}
@@ -42,8 +49,9 @@ translate :: proc(p: ^Platform, b: ^Sdl, event: ^sdl.Event, out: ^[dynamic]Event
 		if !known {return}
 		win := &b.windows[w - 1]
 		pos := to_logical(win, event.button.x, event.button.y)
+		win.pointer = pos
 		down := event.type == .MOUSE_BUTTON_DOWN
-		append(out, Event_Out{w, ui.Pointer_Event{kind = .Down if down else .Up, pos = pos, button = button, mods = current_mods(), time_ns = event_time(event)}})
+		append(out, Event_Out{w, ui.Pointer_Event{kind = .Down if down else .Up, pos = pos, button = button, mods = b.mods, time_ns = event_time(event)}})
 		if button == .Left && win.chrome == .Custom {
 			zone := zone_at(&win.state.published, pos)
 			if down {
@@ -58,22 +66,20 @@ translate :: proc(p: ^Platform, b: ^Sdl, event: ^sdl.Event, out: ^[dynamic]Event
 		w := window_of(p, b, event.wheel.windowID)
 		if w == 0 {return}
 		pos := to_logical(&b.windows[w - 1], event.wheel.mouse_x, event.wheel.mouse_y)
+		b.windows[w - 1].pointer = pos
 		x, y := event.wheel.x, event.wheel.y
-		append(out, Event_Out{w, ui.Scroll_Event{pos = pos, delta = {x * WHEEL_STEP, -y * WHEEL_STEP}, precise = x != math.trunc(x) || y != math.trunc(y), mods = current_mods()}})
+		append(out, Event_Out{w, ui.Scroll_Event{pos = pos, delta = {x * WHEEL_STEP, -y * WHEEL_STEP}, precise = x != math.trunc(x) || y != math.trunc(y), mods = b.mods}})
 	case .PINCH_UPDATE:
-		focus := sdl.GetMouseFocus()
-		if focus == nil {return}
-		w := window_of(p, b, sdl.GetWindowID(focus))
+		w := window_of(p, b, event.pinch.windowID)
 		if w == 0 || event.pinch.scale <= 0 {return}
-		x, y: f32
-		_ = sdl.GetMouseState(&x, &y)
-		append(out, Event_Out{w, ui.Pinch_Event{pos = to_logical(&b.windows[w - 1], x, y), delta_log2 = math.log2(event.pinch.scale)}})
+		append(out, Event_Out{w, ui.Pinch_Event{pos = b.windows[w - 1].pointer, delta_log2 = math.log2(event.pinch.scale)}})
 	case .KEY_DOWN, .KEY_UP:
 		w := window_of(p, b, event.key.windowID)
 		if w == 0 {return}
 		key := key_from_scancode(event.key.scancode)
 		down := event.type == .KEY_DOWN
-		append(out, Event_Out{w, ui.Key_Event{key = key, mods = mods_of(event.key.mod), down = down, repeat = event.key.repeat, time_ns = event_time(event)}})
+		b.mods = mods_of(event.key.mod)
+		append(out, Event_Out{w, ui.Key_Event{key = key, mods = b.mods, down = down, repeat = event.key.repeat, time_ns = event_time(event)}})
 		if down {last_key_event = len(out) - 1}
 	case .TEXT_INPUT:
 		w := window_of(p, b, event.text.windowID)
@@ -142,6 +148,8 @@ window_event :: proc(p: ^Platform, b: ^Sdl, w: Window, type: sdl.EventType, out:
 		state.info.maximized = false
 		win.minimized, state.info.occluded = false, false
 	case .WINDOW_FOCUS_GAINED:
+		// Keys may have changed while another program had the keyboard.
+		b.mods = mods_of(sdl.GetModState())
 		state.info.active = true
 		emit(out, w, .Focus_Gained)
 	case .WINDOW_FOCUS_LOST:
@@ -152,9 +160,7 @@ window_event :: proc(p: ^Platform, b: ^Sdl, w: Window, type: sdl.EventType, out:
 	case .WINDOW_CLOSE_REQUESTED:
 		emit(out, w, .Close_Requested)
 	case .WINDOW_MOUSE_LEAVE:
-		x, y: f32
-		_ = sdl.GetMouseState(&x, &y)
-		append(out, Event_Out{w, ui.Pointer_Event{kind = .Leave, pos = to_logical(win, x, y), mods = current_mods(), time_ns = _now_ns_impl()}})
+		append(out, Event_Out{w, ui.Pointer_Event{kind = .Leave, pos = win.pointer, mods = b.mods, time_ns = _now_ns_impl()}})
 	}
 }
 
@@ -204,10 +210,6 @@ mods_of :: proc(mod: sdl.Keymod) -> ui.Mods {
 	if mod & {.LALT, .RALT} != {} {mods += {.Alt}}
 	if mod & {.LGUI, .RGUI} != {} {mods += {.Super}}
 	return mods
-}
-
-current_mods :: proc() -> ui.Mods {
-	return mods_of(sdl.GetModState())
 }
 
 // The UTF-8 text without control characters, in the event allocator.

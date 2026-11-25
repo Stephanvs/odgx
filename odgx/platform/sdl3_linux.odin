@@ -58,6 +58,7 @@ Sdl :: struct {
 	pending:        [MAX_WINDOWS]bit_set[ui.Window_Event_Kind],
 	cursors:        [ui.Cursor]^sdl.Cursor,
 	cursor:         ui.Cursor, // the one last set
+	mods:           ui.Mods, // as the key events drained so far left them, or as SDL reported them when a window last gained the keyboard
 	allocator:      runtime.Allocator,
 }
 
@@ -70,6 +71,7 @@ Sdl_Window :: struct {
 	minimized:     bool,
 	restore_size:  ui.Logical, // a hidden window's size before its emulated maximize
 	caption_press: ui.Hit_Zone, // the caption button a left press began on; Client while there is none
+	pointer:       ui.Logical, // where the pointer events drained so far last put the pointer in this window
 	text_input:    bool, // SDL_StartTextInput is on
 	text_input_area: sdl.Rect, // the caret area last given to SDL_SetTextInputArea; zero while text input is off
 	composing:     bool, // an input method shows a composition that is neither committed nor cancelled
