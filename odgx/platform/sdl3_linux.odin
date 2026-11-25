@@ -22,7 +22,9 @@ package platform
 // refresh within the clock's drift. This is a clock and not evidence of a
 // refresh: a display that sends none still ticks. The signal behaves as the
 // auto-reset event of the Windows layer: only a pump that is given it waits on
-// it, and the first such pump that ends at or after the tick spends it.
+// it, and the first such pump that ends at or after the tick spends it. A
+// request made while a pump waits, from a callback SDL runs inside the wait,
+// wakes that pump, which then works out when its wait ends again.
 
 import "base:runtime"
 import "core:fmt"
@@ -153,9 +155,18 @@ _destroy_impl :: proc(p: ^Platform) {
 }
 
 _wake_impl :: proc "contextless" (p: ^Platform) {
-	b := (^Sdl)(p.backend)
+	push_wake((^Sdl)(p.backend), WAKE)
+}
+
+// The codes of the event wake pushes. A wake ends the pump that takes it; a
+// refresh request only makes a waiting pump work out its deadline again.
+WAKE :: 0
+WAKE_REFRESH_ASKED :: 1
+
+push_wake :: proc "contextless" (b: ^Sdl, code: i32) {
 	event: sdl.Event
 	event.type = sdl.EventType(b.wake_type)
+	event.user.code = code
 	_ = sdl.PushEvent(&event)
 }
 
@@ -426,20 +437,20 @@ _pump_impl :: proc(p: ^Platform, timeout_ms: i64, waitables: []rawptr, out: ^[dy
 	flush_pending(b, out)
 	last_key_event = -1
 
-	timeout := timeout_ms
-	now := _now_ns_impl()
-	for waitable in waitables {
-		refresh := (^Refresh_Request)(waitable)
-		if !refresh.signal {continue}
-		until := max((refresh.due_ns - now + 999_999) / 1_000_000, 0)
-		timeout = until if timeout < 0 else min(timeout, until)
-	}
+	deadline_ns: i64 = -1
+	if timeout_ms >= 0 {deadline_ns = _now_ns_impl() + min(timeout_ms, i64(max(i32))) * 1_000_000}
 	event: sdl.Event
 	got := false
 	if len(out) > start {
 		got = sdl.PollEvent(&event)
 	} else {
-		got = sdl.WaitEventTimeout(&event, i32(clamp(timeout, -1, i64(max(i32)))))
+		// A refresh asked for during the wait, from a callback SDL runs inside
+		// it, may move the wait's end: the wait goes on to the end worked out
+		// again.
+		for _ in 0 ..< MAX_EVENTS_PER_PUMP {
+			got = sdl.WaitEventTimeout(&event, wait_ms(deadline_ns, waitables))
+			if !got || u32(event.type) != b.wake_type || event.user.code != WAKE_REFRESH_ASKED {break}
+		}
 	}
 	// The limit is looked at before the next event is taken, so the event past
 	// it stays in SDL's queue for the next pump.
@@ -450,11 +461,24 @@ _pump_impl :: proc(p: ^Platform, timeout_ms: i64, waitables: []rawptr, out: ^[dy
 	}
 	// A caption button clicked in this pump acted on its window just now.
 	flush_pending(b, out)
-	now = _now_ns_impl()
+	now := _now_ns_impl()
 	for waitable in waitables {
 		refresh := (^Refresh_Request)(waitable)
 		if refresh.signal && now >= refresh.due_ns {refresh.signal = false}
 	}
+}
+
+// Milliseconds from now to the pump's deadline or the tick of the earliest
+// signal it was given, whichever is first. -1 waits for an event.
+wait_ms :: proc(deadline_ns: i64, waitables: []rawptr) -> i32 {
+	until := deadline_ns
+	for waitable in waitables {
+		refresh := (^Refresh_Request)(waitable)
+		if !refresh.signal {continue}
+		until = refresh.due_ns if until < 0 else min(until, refresh.due_ns)
+	}
+	if until < 0 {return -1}
+	return i32(clamp((until - _now_ns_impl() + 999_999) / 1_000_000, 0, i64(max(i32))))
 }
 
 flush_pending :: proc(b: ^Sdl, out: ^[dynamic]Event_Out) {
@@ -484,6 +508,7 @@ _window_refresh_impl :: proc(p: ^Platform, w: Window) -> rawptr {
 	now := _now_ns_impl()
 	ticks := (now - b.clock_start_ns) / period + 1
 	win.refresh = {due_ns = b.clock_start_ns + ticks * period, signal = true}
+	push_wake(b, WAKE_REFRESH_ASKED)
 	return &win.refresh
 }
 
