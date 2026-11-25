@@ -7,9 +7,13 @@ package platform
 //
 // The context. SDL makes a context only on a window, and the GPU device is
 // created before the first window opens, so the platform keeps a hidden 1 by 1
-// window of its own for the context to be current on between frames. Every
-// window is created with the same GL attributes, so the one context draws into
-// any of them, and the GPU's objects live in it once.
+// window of its own for the context to be current on when the device works
+// with no window. Every window is created with the same GL attributes, so the
+// one context draws into any of them, and the GPU's objects live in it once.
+// The context is current only inside a call that needs it: the GPU backend
+// makes it current and releases it through the target's procedures, and this
+// file releases it after each use of its own. Both go through SDL, so SDL's
+// record of the current context is the truth (gl_linux.odin states the rule).
 //
 // The refresh signal. SDL3 reports no vertical blank, so a request is answered
 // at the next tick of a clock that runs at the display mode's refresh rate,
@@ -121,6 +125,7 @@ _init_impl :: proc(p: ^Platform) -> Error {
 	sdl.GL_SetAttribute(.BLUE_SIZE, 8)
 	gl_shared.helper = sdl.CreateWindow("odgx", 1, 1, {.OPENGL, .HIDDEN})
 	if gl_shared.helper != nil {gl_shared.ctx = sdl.GL_CreateContext(gl_shared.helper)}
+	if gl_shared.ctx != nil {sdl.GL_MakeCurrent(nil, nil)}
 	if gl_shared.ctx == nil {
 		fmt.eprintfln("odgx: platform: no OpenGL 3.3 core context: %s", sdl.GetError())
 		if gl_shared.helper != nil {sdl.DestroyWindow(gl_shared.helper)}
@@ -187,7 +192,7 @@ _window_open_impl :: proc(p: ^Platform, index: int, desc: ui.Window_Desc) -> Err
 			sdl.GL_SetSwapInterval(1)
 		}
 	}
-	sdl.GL_MakeCurrent(gl_shared.helper, gl_shared.ctx)
+	sdl.GL_MakeCurrent(nil, nil)
 
 	read_size(win)
 	if desc.maximized {set_show_state(p, state, .Maximize)}
@@ -368,7 +373,7 @@ _window_publish_impl :: proc(p: ^Platform, state: ^Window_State, out: ui.Window_
 }
 
 _surface_target_impl :: proc(state: ^Window_State) -> gpu.Target {
-	return gpu.Gl_Target{window = state.native, get_proc_address = gl_get_proc_address, make_current = gl_make_current, swap = gl_swap}
+	return gpu.Gl_Target{window = state.native, get_proc_address = gl_get_proc_address, make_current = gl_make_current, release = gl_release, swap = gl_swap}
 }
 
 gl_get_proc_address :: proc "c" (name: cstring) -> rawptr {
@@ -381,8 +386,12 @@ gl_make_current :: proc "c" (window: rawptr) -> bool {
 	return sdl.GL_MakeCurrent(target, gl_shared.ctx)
 }
 
-gl_swap :: proc "c" (window: rawptr) {
-	sdl.GL_SwapWindow((^sdl.Window)(window))
+gl_release :: proc "c" () {
+	sdl.GL_MakeCurrent(nil, nil)
+}
+
+gl_swap :: proc "c" (window: rawptr) -> bool {
+	return sdl.GL_SwapWindow((^sdl.Window)(window))
 }
 
 _os_settings_impl :: proc(p: ^Platform) -> ui.OS_Settings {

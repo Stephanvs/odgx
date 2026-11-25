@@ -12,6 +12,27 @@ package gpu
 //                     of the platform shares, through the procedures the target
 //                     carries
 // A device bound to one kind refuses a surface of the other with Surface_Failed.
+// A first surface that fails leaves the device unbound, as it was before.
+//
+// Work given before the first surface, an atlas upload or a retained layer, is
+// kept on the CPU and applied when the first surface binds the device, because
+// only then is it known which context the objects belong in.
+//
+// Which context is current. Between two calls into this backend, none of its
+// contexts is current on any thread. Every procedure that issues a GL call
+// makes the context it needs current on entry, through the one path that owns
+// that context, and releases it through the same path before it returns. So no
+// procedure depends on what another left current, devices of both kinds take
+// turns on one thread, and a device can move between threads.
+//   The device's own EGL context: this file makes it current and releases it
+//                     with eglMakeCurrent. SDL never sees it, and it is never
+//                     current while SDL's context is, which libglvnd would
+//                     refuse on X11, where SDL's context is GLX.
+//   The platform's context: made current and released only through the
+//                     target's make_current and release, which call
+//                     SDL_GL_MakeCurrent. SDL skips a call that matches what it
+//                     believes is current, so its belief must stay the truth,
+//                     and nothing outside SDL ever changes that context.
 //
 // Every surface draws into a framebuffer object of its own. A window surface
 // then copies it into the window's back buffer and swaps, so capture always
@@ -109,6 +130,15 @@ Gl_Device :: struct {
 	// GL 3.3 has no three-component buffer texture, so each is widened to four
 	// floats here before it is uploaded.
 	xforms:       [][4]f32,
+	// Uploads made before the first surface, per atlas page; nil once bound.
+	pending:      [draw.Atlas_Kind][]Pending_Page,
+}
+
+// The CPU copy of an atlas page that uploads reached before the device had a
+// context, and the part of it they wrote.
+Pending_Page :: struct {
+	pixels:  []u8, // nil until an upload reaches the page
+	written: [2][2]i32, // texels [min, max) that uploads wrote
 }
 
 Gl_Buffer_Texture :: struct {
@@ -124,7 +154,8 @@ Gl_Surface :: struct {
 }
 
 Gl_Layer :: struct {
-	buffer: u32,
+	buffer:  u32, // 0 before the first surface
+	pending: []draw.Instance, // the layer's instances before the first surface; nil once bound
 }
 
 // The GL entry points are process-wide, so they are loaded once, from the
@@ -162,30 +193,22 @@ _device_destroy_impl :: proc(d: ^Device) {
 	b := (^Gl_Device)(d.backend)
 	if b == nil {return}
 	if b.owner != nil && make_current(b) {
-		for &atlas in b.atlases {if atlas != 0 {gl.DeleteTextures(1, &atlas)}}
-		for &table in b.tables {
-			if table.texture != 0 {gl.DeleteTextures(1, &table.texture)}
-			if table.buffer != 0 {gl.DeleteBuffers(1, &table.buffer)}
-		}
-		if b.instances != 0 {gl.DeleteBuffers(1, &b.instances)}
-		if b.vertex_array != 0 {gl.DeleteVertexArrays(1, &b.vertex_array)}
-		if b.program != 0 {gl.DeleteProgram(b.program)}
+		delete_device_objects(b)
+		release_current(b)
 	}
-	if owner, ok := b.owner.(Egl_Context); ok {
-		egl.MakeCurrent(owner.display, egl.NO_SURFACE, egl.NO_SURFACE, egl.NO_CONTEXT)
-		egl.DestroyContext(owner.display, owner.ctx)
-	}
+	drop_owner(b)
+	free_pending_pages(b)
 	delete(b.xforms)
 	free(b)
 	d.backend = nil
 }
 
 // Makes the device's context current on this thread. With the platform's
-// context, the drawable is the window last drawn, or the platform's own.
+// context, the drawable is the window last drawn, or the platform's own. The
+// caller releases it with release_current before it returns.
 make_current :: proc(b: ^Gl_Device) -> bool {
 	switch owner in b.owner {
 	case Egl_Context:
-		if egl.GetCurrentContext() == owner.ctx {return true}
 		return bool(egl.MakeCurrent(owner.display, egl.NO_SURFACE, egl.NO_SURFACE, owner.ctx))
 	case Gl_Target:
 		return owner.make_current(b.window)
@@ -193,9 +216,43 @@ make_current :: proc(b: ^Gl_Device) -> bool {
 	return false
 }
 
+// Leaves no context of the device current on this thread.
+release_current :: proc(b: ^Gl_Device) {
+	switch owner in b.owner {
+	case Egl_Context:
+		egl.MakeCurrent(owner.display, egl.NO_SURFACE, egl.NO_SURFACE, egl.NO_CONTEXT)
+	case Gl_Target:
+		owner.release()
+	}
+}
+
+// Deletes every GL object of the device itself, in its current context.
+delete_device_objects :: proc(b: ^Gl_Device) {
+	for &atlas in b.atlases {if atlas != 0 {gl.DeleteTextures(1, &atlas)}}
+	for &table in b.tables {
+		if table.texture != 0 {gl.DeleteTextures(1, &table.texture)}
+		if table.buffer != 0 {gl.DeleteBuffers(1, &table.buffer)}
+		table = {}
+	}
+	if b.instances != 0 {gl.DeleteBuffers(1, &b.instances)}
+	if b.vertex_array != 0 {gl.DeleteVertexArrays(1, &b.vertex_array)}
+	if b.program != 0 {gl.DeleteProgram(b.program)}
+	b.atlases, b.instances, b.vertex_array, b.program = {}, 0, 0, 0
+}
+
+// Unbinds the device, with no context current: its own EGL context is
+// destroyed, the platform's is left to the platform.
+drop_owner :: proc(b: ^Gl_Device) {
+	if owner, ok := b.owner.(Egl_Context); ok {destroy_egl_context(owner)}
+	b.owner = nil
+	b.window = nil
+}
+
 // Binds the device to the context `target` calls for, on the first surface,
-// and creates every GL object of the device in it. A later surface must call
-// for the same kind of context.
+// and creates every GL object of the device in it, then applies the work kept
+// for it. A later surface must call for the same kind of context. When any
+// step fails, the device is left unbound with nothing of the attempt, so the
+// next surface starts over.
 bind :: proc(d: ^Device, target: Target) -> Error {
 	b := (^Gl_Device)(d.backend)
 	_, offscreen := target.(Offscreen_Target)
@@ -208,16 +265,19 @@ bind :: proc(d: ^Device, target: Target) -> Error {
 		owner, err := create_egl_context(d.desc.adapter, &d.adapter)
 		if err != .None {return err}
 		b.owner = owner
-		load_gl(egl_get_proc_address)
 	} else {
 		owner := target.(Gl_Target)
 		owner.window = nil
 		b.owner = owner
-		if !owner.make_current(nil) {
-			b.owner = nil
-			return .Device_Failed
-		}
-		load_gl(owner.get_proc_address)
+	}
+	if !make_current(b) {
+		drop_owner(b)
+		return .Device_Failed
+	}
+	if offscreen {
+		load_gl(egl_get_proc_address)
+	} else {
+		load_gl(b.owner.(Gl_Target).get_proc_address)
 		d.adapter = .Software if is_software_renderer() else .Hardware
 	}
 	d.created_in[.Device] = time.tick_lap_time(&lap)
@@ -230,7 +290,90 @@ bind :: proc(d: ^Device, target: Target) -> Error {
 	}
 	d.created_in[.Atlases] = time.tick_lap_time(&lap)
 	if err == .None {err = gl_error(.Device_Failed)}
-	return err
+	if err == .None {err = apply_pending(d)}
+	if err != .None {
+		for &state in d.layers {
+			layer := (^Gl_Layer)(state.backend)
+			if layer != nil && layer.buffer != 0 {
+				gl.DeleteBuffers(1, &layer.buffer)
+				layer.buffer = 0
+			}
+		}
+		delete_device_objects(b)
+		gl_error(.None)
+		release_current(b)
+		drop_owner(b)
+		d.created_in = {}
+		return err
+	}
+	release_current(b)
+	free_pending_pages(b)
+	for &state in d.layers {
+		if layer := (^Gl_Layer)(state.backend); layer != nil {
+			delete(layer.pending)
+			layer.pending = nil
+		}
+	}
+	return .None
+}
+
+// Copies the work kept on the CPU into the objects bind just made: the atlas
+// pages that uploads wrote, and every retained layer synced so far.
+apply_pending :: proc(d: ^Device) -> Error {
+	b := (^Gl_Device)(d.backend)
+	for pages, kind in b.pending {
+		page_size, _ := atlas_shape(d.desc, kind)
+		texel := ATLAS_TEXEL_BYTES[kind]
+		for page, index in pages {
+			if page.pixels == nil {continue}
+			lo, hi := page.written[0], page.written[1]
+			write_atlas(b, {atlas = kind, page = draw.Page_Index(index), rect = {lo.x, lo.y, hi.x - lo.x, hi.y - lo.y}, pixels = page.pixels[(int(lo.y) * int(page_size) + int(lo.x)) * texel:], stride = int(page_size) * texel})
+		}
+	}
+	for &state in d.layers {
+		layer := (^Gl_Layer)(state.backend)
+		if layer == nil {continue}
+		gl.GenBuffers(1, &layer.buffer)
+		gl.BindBuffer(gl.ARRAY_BUFFER, layer.buffer)
+		gl.BufferData(gl.ARRAY_BUFFER, state.capacity * size_of(draw.Instance), raw_data(layer.pending), gl.STATIC_DRAW)
+	}
+	return gl_error(.Device_Failed)
+}
+
+free_pending_pages :: proc(b: ^Gl_Device) {
+	for &pages in b.pending {
+		for page in pages {delete(page.pixels)}
+		delete(pages)
+		pages = nil
+	}
+}
+
+// Keeps an upload made before the first surface in the CPU copy of its page.
+keep_upload :: proc(b: ^Gl_Device, d: ^Device, u: draw.Texture_Upload) -> Status {
+	if u.rect.z == 0 || u.rect.w == 0 {return .Ok}
+	page_size, pages := atlas_shape(d.desc, u.atlas)
+	texel := ATLAS_TEXEL_BYTES[u.atlas]
+	if b.pending[u.atlas] == nil {
+		kept, err := make([]Pending_Page, pages)
+		if err != nil {return .Device_Lost}
+		b.pending[u.atlas] = kept
+	}
+	page := &b.pending[u.atlas][u.page]
+	row := int(page_size) * texel
+	if page.pixels == nil {
+		pixels, err := make([]u8, row * int(page_size))
+		if err != nil {return .Device_Lost}
+		page.pixels = pixels
+		page.written = {{page_size, page_size}, {0, 0}}
+	}
+	width := int(u.rect.z) * texel
+	for y in 0 ..< int(u.rect.w) {
+		at := (int(u.rect.y) + y) * row + int(u.rect.x) * texel
+		copy(page.pixels[at:][:width], u.pixels[y * u.stride:][:width])
+	}
+	page.written[0] = {min(page.written[0].x, u.rect.x), min(page.written[0].y, u.rect.y)}
+	page.written[1] = {max(page.written[1].x, u.rect.x + u.rect.z), max(page.written[1].y, u.rect.y + u.rect.w)}
+	return .Ok
 }
 
 // Mesa names its software rasterizers in GL_RENDERER.
@@ -283,9 +426,11 @@ create_egl_context :: proc(adapter: Adapter, adapter_used: ^Adapter) -> (Egl_Con
 		adapter_used^ = adapter
 	}
 	if display == egl.NO_DISPLAY {return {}, .No_Adapter}
-	major, minor: i32
-	if !egl.Initialize(display, &major, &minor) {return {}, .No_Adapter}
-	if !egl.BindAPI(egl.OPENGL_API) {return {}, .Device_Failed}
+	if !acquire_egl_display(display) {return {}, .No_Adapter}
+	if !egl.BindAPI(egl.OPENGL_API) {
+		release_egl_display(display)
+		return {}, .Device_Failed
+	}
 	attributes := [?]i32 {
 		EGL_CONTEXT_MAJOR_VERSION, 3,
 		EGL_CONTEXT_MINOR_VERSION, 3,
@@ -294,13 +439,56 @@ create_egl_context :: proc(adapter: Adapter, adapter_used: ^Adapter) -> (Egl_Con
 	}
 	ctx := egl.CreateContext(display, EGL_NO_CONFIG, egl.NO_CONTEXT, &attributes[0])
 	if ctx == egl.NO_CONTEXT {
-		return {}, .Out_Of_Memory if egl.GetError() == egl.BAD_ALLOC else .Device_Failed
-	}
-	if !egl.MakeCurrent(display, egl.NO_SURFACE, egl.NO_SURFACE, ctx) {
-		egl.DestroyContext(display, ctx)
-		return {}, .Device_Failed
+		err: Error = .Out_Of_Memory if egl.GetError() == egl.BAD_ALLOC else .Device_Failed
+		release_egl_display(display)
+		return {}, err
 	}
 	return {display, ctx}, .None
+}
+
+destroy_egl_context :: proc(owner: Egl_Context) {
+	egl.DestroyContext(owner.display, owner.ctx)
+	release_egl_display(owner.display)
+}
+
+// eglTerminate ends every context of a display, and every device on the same
+// EGL device shares one display, so each device holds a use of it and the last
+// to let go terminates it. Devices are made and destroyed on any thread.
+egl_displays: struct {
+	lock:    sync.Mutex,
+	entries: [8]struct {
+		display: egl.Display,
+		users:   int,
+	},
+}
+
+// Initializes the display for one more device. False when it cannot be
+// initialized, or when eight displays are in use already.
+acquire_egl_display :: proc(display: egl.Display) -> bool {
+	sync.guard(&egl_displays.lock)
+	free_entry := -1
+	for &entry, i in egl_displays.entries {
+		if entry.users > 0 && entry.display == display {
+			entry.users += 1
+			return true
+		}
+		if entry.users == 0 && free_entry < 0 {free_entry = i}
+	}
+	if free_entry < 0 {return false}
+	major, minor: i32
+	if !egl.Initialize(display, &major, &minor) {return false}
+	egl_displays.entries[free_entry] = {display, 1}
+	return true
+}
+
+release_egl_display :: proc(display: egl.Display) {
+	sync.guard(&egl_displays.lock)
+	for &entry in egl_displays.entries {
+		if entry.users == 0 || entry.display != display {continue}
+		entry.users -= 1
+		if entry.users == 0 {egl.Terminate(display)}
+		return
+	}
 }
 
 create_pipeline :: proc(b: ^Gl_Device) -> Error {
@@ -406,14 +594,25 @@ _surface_create_impl :: proc(d: ^Device, state: ^Surface_State) -> Error {
 		state.presentation = .Offscreen
 	}
 	if !make_current(b) {
-		_surface_destroy_impl(d, state)
+		free(sb)
+		state.backend = nil
 		return .Device_Lost
 	}
+	defer release_current(b)
 	gl.GenFramebuffers(1, &sb.framebuffer)
 	gl.GenTextures(1, &sb.color)
 	err := size_framebuffer(sb, state.size_px)
-	if err != .None {_surface_destroy_impl(d, state)}
+	if err != .None {
+		delete_surface_objects(sb)
+		free(sb)
+		state.backend = nil
+	}
 	return err
+}
+
+delete_surface_objects :: proc(sb: ^Gl_Surface) {
+	if sb.framebuffer != 0 {gl.DeleteFramebuffers(1, &sb.framebuffer)}
+	if sb.color != 0 {gl.DeleteTextures(1, &sb.color)}
 }
 
 // Gives the surface's color texture the size and attaches it.
@@ -441,8 +640,8 @@ _surface_destroy_impl :: proc(d: ^Device, state: ^Surface_State) {
 	if sb == nil {return}
 	if sb.window != nil && b.window == sb.window {b.window = nil}
 	if make_current(b) {
-		if sb.framebuffer != 0 {gl.DeleteFramebuffers(1, &sb.framebuffer)}
-		if sb.color != 0 {gl.DeleteTextures(1, &sb.color)}
+		delete_surface_objects(sb)
+		release_current(b)
 	}
 	free(sb)
 	state.backend = nil
@@ -451,6 +650,7 @@ _surface_destroy_impl :: proc(d: ^Device, state: ^Surface_State) {
 _surface_resize_impl :: proc(d: ^Device, state: ^Surface_State, size_px: [2]i32) -> Status {
 	b := (^Gl_Device)(d.backend)
 	if !make_current(b) {return .Device_Lost}
+	defer release_current(b)
 	return .Ok if size_framebuffer((^Gl_Surface)(state.backend), size_px) == .None else .Device_Lost
 }
 
@@ -458,11 +658,11 @@ _upload_impl :: proc(d: ^Device, list: ^draw.List) -> Status {
 	b := (^Gl_Device)(d.backend)
 	if len(list.uploads) == 0 {return .Ok}
 	if b.owner == nil {
-		// Nothing is bound yet, so no surface exists: an offscreen use, as
-		// capture_list's order of calls never produces. Bind as offscreen.
-		if bind(d, Offscreen_Target{}) != .None {return .Device_Lost}
+		for u in list.uploads {keep_upload(b, d, u) or_return}
+		return .Ok
 	}
 	if !make_current(b) {return .Device_Lost}
+	defer release_current(b)
 	for u in list.uploads {write_atlas(b, u)}
 	return gl_status()
 }
@@ -489,10 +689,17 @@ write_atlas :: proc(b: ^Gl_Device, u: draw.Texture_Upload) {
 
 _layer_create_impl :: proc(d: ^Device, state: ^Layer_State) -> Status {
 	b := (^Gl_Device)(d.backend)
-	if b.owner == nil || !make_current(b) {return .Device_Lost}
 	layer := new(Gl_Layer)
 	if layer == nil {return .Device_Lost}
 	state.backend = layer
+	if b.owner == nil {
+		pending, err := make([]draw.Instance, state.capacity)
+		if err != nil {return .Device_Lost}
+		layer.pending = pending
+		return .Ok
+	}
+	if !make_current(b) {return .Device_Lost}
+	defer release_current(b)
 	gl.GenBuffers(1, &layer.buffer)
 	gl.BindBuffer(gl.ARRAY_BUFFER, layer.buffer)
 	gl.BufferData(gl.ARRAY_BUFFER, state.capacity * size_of(draw.Instance), nil, gl.STATIC_DRAW)
@@ -503,15 +710,24 @@ _layer_destroy_impl :: proc(d: ^Device, state: ^Layer_State) {
 	b := (^Gl_Device)(d.backend)
 	layer := (^Gl_Layer)(state.backend)
 	if layer == nil {return}
-	if layer.buffer != 0 && b.owner != nil && make_current(b) {gl.DeleteBuffers(1, &layer.buffer)}
+	if layer.buffer != 0 && b.owner != nil && make_current(b) {
+		gl.DeleteBuffers(1, &layer.buffer)
+		release_current(b)
+	}
+	delete(layer.pending)
 	free(layer)
 	state.backend = nil
 }
 
 _layer_write_impl :: proc(d: ^Device, state: ^Layer_State, first: int, instances: []draw.Instance) -> Status {
 	b := (^Gl_Device)(d.backend)
-	if !make_current(b) {return .Device_Lost}
 	layer := (^Gl_Layer)(state.backend)
+	if b.owner == nil {
+		copy(layer.pending[first:], instances)
+		return .Ok
+	}
+	if !make_current(b) {return .Device_Lost}
+	defer release_current(b)
 	gl.BindBuffer(gl.ARRAY_BUFFER, layer.buffer)
 	gl.BufferSubData(gl.ARRAY_BUFFER, first * size_of(draw.Instance), len(instances) * size_of(draw.Instance), raw_data(instances))
 	return gl_status()
@@ -522,6 +738,7 @@ _render_impl :: proc(d: ^Device, state: ^Surface_State, list: ^draw.List) -> Sta
 	sb := (^Gl_Surface)(state.backend)
 	if sb.window != nil {b.window = sb.window}
 	if !make_current(b) {return .Device_Lost}
+	defer release_current(b)
 
 	instance_count := min(len(list.instances), d.desc.max_instances)
 	gl.BindBuffer(gl.ARRAY_BUFFER, b.instances)
@@ -581,8 +798,8 @@ _render_impl :: proc(d: ^Device, state: ^Surface_State, list: ^draw.List) -> Sta
 		gl.BlitFramebuffer(0, 0, w, h, 0, h, w, 0, gl.COLOR_BUFFER_BIT, gl.NEAREST)
 		gl.BindFramebuffer(gl.FRAMEBUFFER, 0)
 		if status := gl_status(); status != .Ok {return status}
-		(b.owner.(Gl_Target)).swap(sb.window)
-		return .Ok
+		// A failed swap is a failed present, which Direct3D reports as a lost device.
+		return .Ok if b.owner.(Gl_Target).swap(sb.window) else .Device_Lost
 	}
 	gl.BindFramebuffer(gl.FRAMEBUFFER, 0)
 	return gl_status()
@@ -610,6 +827,7 @@ _capture_impl :: proc(d: ^Device, state: ^Surface_State, allocator := context.al
 	b := (^Gl_Device)(d.backend)
 	sb := (^Gl_Surface)(state.backend)
 	if !make_current(b) {return {}, .Device_Lost}
+	defer release_current(b)
 	width, height := int(state.size_px.x), int(state.size_px.y)
 	pixels, alloc_err := make([dynamic]u8, width * height * 4, allocator)
 	if alloc_err != nil {return {}, .Out_Of_Memory}

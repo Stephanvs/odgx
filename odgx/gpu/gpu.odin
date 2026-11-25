@@ -152,12 +152,14 @@ Metal_Layer_Target :: struct {
 	layer: rawptr, // CAMetalLayer owned by the platform's view
 }
 
-// SDL owns the context; the backend draws through these.
+// SDL owns the context; the backend draws through these. A procedure of the
+// backend makes the context current and releases it before it returns.
 Gl_Target :: struct {
 	window:           rawptr,
 	get_proc_address: proc "c" (name: cstring) -> rawptr,
-	make_current:     proc "c" (window: rawptr) -> bool,
-	swap:             proc "c" (window: rawptr),
+	make_current:     proc "c" (window: rawptr) -> bool, // nil: the platform's own drawable
+	release:          proc "c" (), // leaves no context current on this thread
+	swap:             proc "c" (window: rawptr) -> bool, // false: the present failed
 }
 
 Offscreen_Target :: struct {
