@@ -28,14 +28,14 @@ LOSS_AT_FRAME :: 5
 
 @(test)
 two_windows_animate_on_their_own_and_close_on_their_own :: proc(t: ^testing.T) {
-	environment, env_err := os.environ(context.allocator)
+	environment, env_err := os.environ(context.temp_allocator)
 	testing.expect_value(t, env_err, nil)
-	env := make([dynamic]string)
+	env := make([dynamic]string, context.temp_allocator)
 	append(&env, ..environment)
 	append(&env, HOST_PROBE_VARIABLE + "=1", "ODGX_HIDDEN=1", "ODGX_TRACE=1")
-	self, path_err := os.get_executable_path(context.allocator)
+	self, path_err := os.get_executable_path(context.temp_allocator)
 	if !testing.expect_value(t, path_err, nil) {return}
-	state, stdout, stderr, err := os.process_exec({command = {self}, env = env[:]}, context.allocator)
+	state, stdout, stderr, err := os.process_exec({command = {self}, env = env[:]}, context.temp_allocator)
 	if !testing.expect_value(t, err, nil) {return}
 	report := string(stdout)
 	testing.expectf(t, state.exited && state.exit_code == 0, "the probe exited with %d; it printed:\n%s%s", state.exit_code, report, string(stderr))
