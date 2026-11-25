@@ -5,6 +5,7 @@
 // line per check that failed, and exits. The test reads those lines.
 package platform_test
 
+import "base:intrinsics"
 import "base:runtime"
 import "core:fmt"
 import "core:os"
@@ -13,6 +14,7 @@ import "core:sync"
 import "core:testing"
 import "core:thread"
 import "core:time"
+import NS "vendor:darwin/AppKit"
 import "odgx:gpu"
 import "odgx:platform"
 import "odgx:ui"
@@ -113,6 +115,8 @@ probe :: proc() {
 	thread.destroy(waker)
 	check(waited >= 45 && waited < 1000, "a wake 50 ms in ended the wait after %.1f ms", waited)
 
+	probe_keys(&p, w, &out)
+
 	// Maximize and restore change the state and the size, and show nothing.
 	platform.window_act(&p, w, ui.Toggle_Maximize{})
 	platform.pump(&p, 0, nil, &out)
@@ -139,4 +143,63 @@ probe :: proc() {
 	}
 	check(close_requested, "Close_Window gave the events %v, want a Close_Requested", out[:])
 	platform.window_close(&p, w)
+}
+
+// Key presses sent to the probe's own window, as AppKit delivers them, and the
+// text input client's methods called the way an input method calls them.
+@(private = "file")
+probe_keys :: proc(p: ^platform.Platform, w: platform.Window, out: ^[dynamic]platform.Event_Out) {
+	window := (^NS.Window)(p.windows[w - 1].native)
+	view := window->contentView()
+	press :: proc(p: ^platform.Platform, window: ^NS.Window, out: ^[dynamic]platform.Event_Out, kind: NS.EventType, code: u16, characters: string, flags: NS.EventModifierFlags = {}) -> []platform.Event_Out {
+		clear(out)
+		keys := NS.String.alloc()->initWithOdinString(characters)
+		defer keys->release()
+		event := NS.Event.keyEventWithType(kind, {}, flags, 0, window->windowNumber(), nil, keys, keys, false, code)
+		window->sendEvent(event)
+		platform.pump(p, 0, nil, out)
+		return out[:]
+	}
+	expect_key :: proc(events: []platform.Event_Out, want: ui.Key_Event, what: string) {
+		for e in events {
+			if got, ok := e.event.(ui.Key_Event); ok {
+				check(got.key == want.key && got.mods == want.mods && got.down == want.down && got.text == want.text, "%s: %v, want %v", what, got, want)
+				return
+			}
+		}
+		check(false, "%s: no Key_Event among %v", what, events)
+	}
+
+	// No text field has focus: AppKit's characters are what the press types.
+	expect_key(press(p, window, out, .KeyDown, 0x00, "a"), {key = .A, down = true, text = "a"}, "a press of A")
+	expect_key(press(p, window, out, .KeyUp, 0x00, "a"), {key = .A}, "a release of A")
+	expect_key(press(p, window, out, .KeyDown, 0x08, "c", {.Command}), {key = .C, mods = {.Super}, down = true}, "Cmd+C, a command")
+	expect_key(press(p, window, out, .KeyDown, 0x7B, "\uF702"), {key = .Left, down = true}, "the left arrow")
+
+	// With a text field focused, the press goes through the input method.
+	focused := ui.Window_Out{ime = {active = true, caret = {{40, 10}, {41, 30}}}}
+	platform.window_publish(p, w, &focused)
+	expect_key(press(p, window, out, .KeyDown, 0x00, "a"), {key = .A, down = true, text = "a"}, "A through interpretKeyEvents")
+	expect_key(press(p, window, out, .KeyDown, 0x24, "\r"), {key = .Enter, down = true}, "Enter through interpretKeyEvents")
+
+	// A composition, then its commit, as an input method sends them.
+	clear(out)
+	marked := NS.String.alloc()->initWithOdinString("かな")
+	defer marked->release()
+	intrinsics.objc_send(nil, view, "setMarkedText:selectedRange:replacementRange:", marked, NS.Range{1, 0}, NS.Range{NS.NotFound, 0})
+	composing := intrinsics.objc_send(bool, view, "hasMarkedText")
+	committed := NS.String.alloc()->initWithOdinString("仮名")
+	defer committed->release()
+	intrinsics.objc_send(nil, view, "insertText:replacementRange:", committed, NS.Range{NS.NotFound, 0})
+	platform.pump(p, 0, nil, out)
+	check(composing && !intrinsics.objc_send(bool, view, "hasMarkedText"), "hasMarkedText was %v while composing and is %v after the commit", composing, intrinsics.objc_send(bool, view, "hasMarkedText"))
+	ime: [dynamic]ui.Ime_Event
+	defer delete(ime)
+	for e in out {
+		if event, ok := e.event.(ui.Ime_Event); ok {append(&ime, event)}
+	}
+	check(len(ime) == 2 && ime[0].kind == .Compose && ime[0].text == "かな" && ime[0].caret == 3 && ime[1].kind == .Commit && ime[1].text == "仮名", "the composition gave %v, want Compose かな with its caret at byte 3, then Commit 仮名", ime[:])
+
+	unfocused := ui.Window_Out{}
+	platform.window_publish(p, w, &unfocused)
 }
