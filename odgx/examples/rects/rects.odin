@@ -223,7 +223,7 @@ save_capture :: proc(device: ^gpu.Device, surface: gpu.Surface, path: string) ->
 	if err != .None {return fmt.tprint("gpu.capture:", err)}
 	defer delete(img.pixels)
 	if dir := os.dir(path); dir != "" && !os.exists(dir) {
-		if make_err := os.make_directory_all(dir); make_err != nil {return fmt.tprint("cannot create", dir, make_err)}
+		if make_err := os.make_directory_all(dir); make_err != nil && make_err != os.General_Error.Exist {return fmt.tprint("cannot create", dir, make_err)}
 	}
 	if save_err := png.save_to_file(path, &img); save_err != nil {return fmt.tprint("cannot write", path, save_err)}
 	fmt.printfln("rects: wrote %s (%d x %d)", path, img.width, img.height)

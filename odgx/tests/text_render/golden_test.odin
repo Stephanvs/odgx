@@ -61,7 +61,7 @@ expect_specimen_golden :: proc(t: ^testing.T, scale: f32, name: string, size: [2
 	path := fmt.tprintf("%s/%s", GOLDEN_DIR, name)
 
 	when WRITE_GOLDENS {
-		// On macOS a folder that is already there is the error Exist.
+		// On macOS and Linux a folder that is already there is the error Exist.
 		if dir_err := os.make_directory_all(GOLDEN_DIR); dir_err != .Exist {testing.expect_value(t, dir_err, nil)}
 		testing.expect_value(t, png.save_to_file(path, &img), nil)
 	} else {

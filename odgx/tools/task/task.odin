@@ -549,8 +549,8 @@ subdirectories :: proc(dir: string, allocator := context.allocator) -> (paths: [
 }
 
 // Creates `path` and every folder above it that is missing. A folder that is
-// already there is no error: core:os reports it as Exist on macOS and as
-// nothing on Windows.
+// already there is no error: core:os reports it as Exist on macOS and Linux
+// and as nothing on Windows.
 make_directory_all :: proc(path: string) -> os.Error {
 	err := os.make_directory_all(path)
 	return nil if err == .Exist else err

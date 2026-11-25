@@ -149,7 +149,7 @@ run_capture :: proc(options: Options) -> string {
 	defer delete(img.pixels)
 	path := options.capture
 	if dir := os.dir(path); dir != "" && !os.exists(dir) {
-		if err := os.make_directory_all(dir); err != nil {return fmt.tprint("cannot create", dir, err)}
+		if err := os.make_directory_all(dir); err != nil && err != os.General_Error.Exist {return fmt.tprint("cannot create", dir, err)}
 	}
 	if err := png.save_to_file(path, &img); err != nil {return fmt.tprint("cannot write", path, err)}
 	fmt.printfln("text: wrote %s (%d x %d)", path, img.width, img.height)
