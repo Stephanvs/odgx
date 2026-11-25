@@ -16,7 +16,9 @@ package platform
 // counted from platform init. A window that presents with vsync has already
 // waited for the display in its swap, so the tick that follows it is the next
 // refresh within the clock's drift. This is a clock and not evidence of a
-// refresh: a display that sends none still ticks.
+// refresh: a display that sends none still ticks. The signal behaves as the
+// auto-reset event of the Windows layer: only a pump that is given it waits on
+// it, and the first such pump that ends at or after the tick spends it.
 
 import "base:runtime"
 import "core:fmt"
@@ -70,9 +72,8 @@ Sdl_Window :: struct {
 }
 
 Refresh_Request :: struct {
-	asked:     bool,
-	answered:  bool,
-	due_ns:    i64, // the clock tick that answers it
+	due_ns: i64, // the clock tick that answers it; 0 before the first request
+	signal: bool, // set by window_refresh, spent by the first pump given it that ends at or after due_ns
 }
 
 // The one GL context and the hidden window it is current on between frames.
@@ -411,11 +412,11 @@ _pump_impl :: proc(p: ^Platform, timeout_ms: i64, waitables: []rawptr, out: ^[dy
 
 	timeout := timeout_ms
 	now := _now_ns_impl()
-	for &win in b.windows {
-		if win.refresh.asked && !win.refresh.answered {
-			until := max((win.refresh.due_ns - now + 999_999) / 1_000_000, 0)
-			timeout = until if timeout < 0 else min(timeout, until)
-		}
+	for waitable in waitables {
+		refresh := (^Refresh_Request)(waitable)
+		if !refresh.signal {continue}
+		until := max((refresh.due_ns - now + 999_999) / 1_000_000, 0)
+		timeout = until if timeout < 0 else min(timeout, until)
 	}
 	event: sdl.Event
 	got := false
@@ -433,6 +434,11 @@ _pump_impl :: proc(p: ^Platform, timeout_ms: i64, waitables: []rawptr, out: ^[dy
 	}
 	// A caption button clicked in this pump acted on its window just now.
 	flush_pending(b, out)
+	now = _now_ns_impl()
+	for waitable in waitables {
+		refresh := (^Refresh_Request)(waitable)
+		if refresh.signal && now >= refresh.due_ns {refresh.signal = false}
+	}
 }
 
 flush_pending :: proc(b: ^Sdl, out: ^[dynamic]Event_Out) {
@@ -461,14 +467,13 @@ _window_refresh_impl :: proc(p: ^Platform, w: Window) -> rawptr {
 	period := refresh_period_ns(win)
 	now := _now_ns_impl()
 	ticks := (now - b.clock_start_ns) / period + 1
-	win.refresh = {asked = true, due_ns = b.clock_start_ns + ticks * period}
+	win.refresh = {due_ns = b.clock_start_ns + ticks * period, signal = true}
 	return &win.refresh
 }
 
 _window_refreshed_impl :: proc(p: ^Platform, w: Window) -> bool {
-	refresh := &(^Sdl)(p.backend).windows[w - 1].refresh
-	if refresh.asked && !refresh.answered && _now_ns_impl() >= refresh.due_ns {refresh.answered = true}
-	return refresh.answered
+	refresh := (^Sdl)(p.backend).windows[w - 1].refresh
+	return refresh.due_ns != 0 && _now_ns_impl() >= refresh.due_ns
 }
 
 refresh_period_ns :: proc(win: ^Sdl_Window) -> i64 {
