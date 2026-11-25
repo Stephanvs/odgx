@@ -419,6 +419,21 @@ startup_lap :: proc(h: ^Host, part: Startup_Part, now_ns := i64(0)) {
 	s.lap = now
 }
 
+// Where the device's steps ran. On OpenGL the device makes its context, its
+// pipeline, and its atlases when the first surface binds it, on the thread that
+// creates that surface, so they are part of gpu.surface_create.
+when ODIN_OS == .Linux {
+	@(private)
+	DEVICE_STEPS_AFTER :: Startup_Part.Surface
+	@(private)
+	DEVICE_STEPS_HEADING :: "odgx: startup  the %v device's OpenGL setup, part of gpu.surface_create above:"
+} else {
+	@(private)
+	DEVICE_STEPS_AFTER :: Startup_Part.Before_Init
+	@(private)
+	DEVICE_STEPS_HEADING :: "odgx: startup  the %v device, on a thread of its own from here:"
+}
+
 @(private)
 print_startup :: proc(h: ^Host) {
 	s := &h.observe.startup
@@ -426,8 +441,8 @@ print_startup :: proc(h: ^Host) {
 	for duration, part in s.parts {
 		total += duration
 		fmt.eprintfln("odgx: startup  %-34s %8.2f ms", STARTUP_LABELS[part], f64(duration) / 1e6)
-		if part == .Before_Init && h.device != nil {
-			fmt.eprintfln("odgx: startup  the %v device, on a thread of its own from here:", h.device.adapter)
+		if part == DEVICE_STEPS_AFTER && h.device != nil {
+			fmt.eprintfln(DEVICE_STEPS_HEADING, h.device.adapter)
 			print_device_steps(h.device)
 		}
 	}

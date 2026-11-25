@@ -36,7 +36,8 @@ Options :: struct {
 
 // The parts of startup that --trace-startup reports, in the order they start.
 // The device's steps run on a thread of their own while the main thread opens
-// the window, so the parts add up to more than the total.
+// the window, so the parts add up to more than the total. On OpenGL they run
+// inside gpu.surface_create instead, and that part already counts them.
 Startup_Part :: enum {
 	Before_Main,
 	Device,
@@ -82,6 +83,7 @@ print_startup :: proc(trace: Startup_Trace) {
 		fmt.printfln("startup  %-34s %8.2f ms", STARTUP_LABELS[part], f64(duration) / 1e6)
 	}
 	fmt.printfln("startup  %-34s %8.2f ms", "first present after process start", f64(trace.lap - trace.start) / 1e6)
+	when ODIN_OS == .Linux {fmt.println("startup  the four gpu steps ran inside gpu.surface_create, on the main thread")}
 }
 
 main :: proc() {
@@ -147,13 +149,14 @@ run :: proc(options: Options) -> string {
 	if platform_err != .None {return fmt.tprint("platform.init:", platform_err)}
 	if window_err != .None {return fmt.tprint("platform.window_open:", window_err)}
 	if device_err != .None {return fmt.tprint("gpu.device_create:", device_err)}
-	for step in gpu.Device_Step {
-		trace.parts[Startup_Part(int(Startup_Part.Device) + int(step))] = i64(device.created_in[step] / time.Nanosecond)
-	}
 
 	surface, surface_err := gpu.surface_create(device, platform.surface_target(&p, window), physical_size(&p, window))
 	if surface_err != .None {return fmt.tprint("gpu.surface_create:", surface_err)}
 	startup_lap(&trace, .Surface_Create)
+	// Read after the first surface, which is where OpenGL makes the device.
+	for step in gpu.Device_Step {
+		trace.parts[Startup_Part(int(Startup_Part.Device) + int(step))] = i64(device.created_in[step] / time.Nanosecond)
+	}
 
 	list: draw.List
 	if draw.list_init(&list, 64) != nil {return "out of memory"}
