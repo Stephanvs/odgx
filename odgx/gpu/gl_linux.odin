@@ -292,29 +292,43 @@ bind :: proc(d: ^Device, target: Target) -> Error {
 	if err == .None {err = gl_error(.Device_Failed)}
 	if err == .None {err = apply_pending(d)}
 	if err != .None {
-		for &state in d.layers {
-			layer := (^Gl_Layer)(state.backend)
-			if layer != nil && layer.buffer != 0 {
-				gl.DeleteBuffers(1, &layer.buffer)
-				layer.buffer = 0
-			}
-		}
-		delete_device_objects(b)
-		gl_error(.None)
-		release_current(b)
-		drop_owner(b)
-		d.created_in = {}
+		unbind(d)
 		return err
 	}
 	release_current(b)
-	free_pending_pages(b)
+	return .None
+}
+
+// Undoes bind, in the device's context when it is current, and leaves no
+// context current: the device is unbound, and the work kept for it is kept
+// still. With no context current the deletes do nothing, and an EGL context
+// takes its objects with it.
+unbind :: proc(d: ^Device) {
+	b := (^Gl_Device)(d.backend)
+	for &state in d.layers {
+		layer := (^Gl_Layer)(state.backend)
+		if layer != nil && layer.buffer != 0 {
+			gl.DeleteBuffers(1, &layer.buffer)
+			layer.buffer = 0
+		}
+	}
+	delete_device_objects(b)
+	gl_error(.None)
+	release_current(b)
+	drop_owner(b)
+	d.created_in = {}
+}
+
+// Frees the CPU copies of the work bind applied, once the first surface
+// exists and the device stays bound.
+free_pending :: proc(d: ^Device) {
+	free_pending_pages((^Gl_Device)(d.backend))
 	for &state in d.layers {
 		if layer := (^Gl_Layer)(state.backend); layer != nil {
 			delete(layer.pending)
 			layer.pending = nil
 		}
 	}
-	return .None
 }
 
 // Copies the work kept on the CPU into the objects bind just made: the atlas
@@ -581,11 +595,33 @@ create_atlas :: proc(b: ^Gl_Device, d: ^Device, kind: draw.Atlas_Kind) -> Error 
 	return gl_error(.Device_Failed)
 }
 
+// The first surface binds the device, and a first surface that fails in any
+// part, its framebuffer included, leaves the device as it was before the call.
 _surface_create_impl :: proc(d: ^Device, state: ^Surface_State) -> Error {
-	if err := bind(d, state.target); err != .None {return err}
 	b := (^Gl_Device)(d.backend)
+	first := b.owner == nil
+	if err := bind(d, state.target); err != .None {return err}
+	if !make_current(b) {
+		if first {unbind(d)}
+		return .Device_Lost
+	}
 	sb := new(Gl_Surface)
-	if sb == nil {return .Out_Of_Memory}
+	err := Error.Out_Of_Memory
+	if sb != nil {
+		gl.GenFramebuffers(1, &sb.framebuffer)
+		gl.GenTextures(1, &sb.color)
+		err = size_framebuffer(sb, state.size_px)
+		if err != .None {
+			delete_surface_objects(sb)
+			free(sb)
+		}
+	}
+	if err != .None {
+		if first {unbind(d)} else {release_current(b)}
+		return err
+	}
+	release_current(b)
+	if first {free_pending(d)}
 	state.backend = sb
 	if t, ok := state.target.(Gl_Target); ok {
 		sb.window = t.window
@@ -593,21 +629,7 @@ _surface_create_impl :: proc(d: ^Device, state: ^Surface_State) -> Error {
 	} else {
 		state.presentation = .Offscreen
 	}
-	if !make_current(b) {
-		free(sb)
-		state.backend = nil
-		return .Device_Lost
-	}
-	defer release_current(b)
-	gl.GenFramebuffers(1, &sb.framebuffer)
-	gl.GenTextures(1, &sb.color)
-	err := size_framebuffer(sb, state.size_px)
-	if err != .None {
-		delete_surface_objects(sb)
-		free(sb)
-		state.backend = nil
-	}
-	return err
+	return .None
 }
 
 delete_surface_objects :: proc(sb: ^Gl_Surface) {
