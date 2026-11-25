@@ -137,7 +137,10 @@ Dialog_Outcome :: enum u8 {
 MAX_DIALOG_PATHS :: 1024
 
 // The answer to a Dialog_Open action. `paths` is empty unless the outcome is
-// Chosen. Paths are absolute, in the OS's own form.
+// Chosen. Paths are absolute, in the OS's own form. An answer that a script or
+// a test makes up follows the same rule: the host's `dialog` command and
+// uitest.dialog_choose make a relative path absolute against the working
+// directory when they make the answer.
 Dialog_Event :: struct {
 	id:      Id,
 	outcome: Dialog_Outcome,

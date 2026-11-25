@@ -21,7 +21,8 @@ import "odgx:ui"
 //                             events have run; relative to ODGX_CAPTURE when set
 //   dialog <path>             once the window's queued events have run, answer its
 //                             open dialog request with this one path, as if the person
-//                             chose it; a run with a script never shows a dialog
+//                             chose it; a relative path is made absolute against the
+//                             working directory; a run with a script never shows a dialog
 //   dialog-cancel             the same, answered as if the person cancelled
 //   quit                      once the window's queued events have run, stop the
 //                             loop, so `run` returns; the windows close in `destroy`

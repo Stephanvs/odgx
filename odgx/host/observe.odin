@@ -256,8 +256,9 @@ script_step :: proc(h: ^Host, now_ns: i64) {
 	}
 }
 
-// Answers the window's open dialog request from the script. A command with
-// no request open says so on stderr and does nothing else.
+// Answers the window's open dialog request from the script, with the path made
+// absolute against the working directory, as ui.Dialog_Event requires. A
+// command with no request open says so on stderr and does nothing else.
 @(private)
 answer_dialog :: proc(h: ^Host, slot: ^Window_Slot, c: Script_Command) {
 	if slot.dialog == 0 {
@@ -266,9 +267,15 @@ answer_dialog :: proc(h: ^Host, slot: ^Window_Slot, c: Script_Command) {
 	}
 	answer := ui.Dialog_Event{id = slot.dialog, outcome = .Cancelled}
 	if c.op == .Dialog {
-		answer.outcome = .Chosen
-		answer.paths = make([]string, 1, event_allocator(h))
-		answer.paths[0] = c.text
+		path, err := os.get_absolute_path(c.text, event_allocator(h))
+		if err == nil {
+			answer.outcome = .Chosen
+			answer.paths = make([]string, 1, event_allocator(h))
+			answer.paths[0] = path
+		} else {
+			fmt.eprintfln("odgx: ODGX_SCRIPT: %s: cannot make the path absolute: %v", script_format(c), err)
+			answer.outcome = .Failed
+		}
 	}
 	slot.dialog = 0
 	append(&slot.events, answer)

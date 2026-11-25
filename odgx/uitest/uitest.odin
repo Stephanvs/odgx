@@ -13,6 +13,7 @@ package uitest
 import "core:fmt"
 import "core:math"
 import "core:mem/virtual"
+import "core:os"
 import "core:strings"
 import "core:unicode/utf8"
 import "odgx:draw"
@@ -168,13 +169,21 @@ dialog_request :: proc(h: ^Harness) -> (request: ui.Dialog_Open, open: bool) {
 	return h.dialog.?
 }
 
-// Answers the waiting dialog request as a person who chose `paths`. The next
-// `run` delivers the answer. No request waiting ends the test: the test is wrong.
+// Answers the waiting dialog request as a person who chose `paths`. A relative
+// path is made absolute against the working directory, as ui.Dialog_Event
+// requires. The next `run` delivers the answer. No request waiting ends the
+// test: the test is wrong.
 dialog_choose :: proc(h: ^Harness, paths: ..string) {
 	request, open := h.dialog.?
 	ensure(open, "uitest.dialog_choose: no dialog request is waiting")
 	ensure(len(paths) > 0, "uitest.dialog_choose: a choice holds one path or more")
-	send(h, ui.Dialog_Event{id = request.id, outcome = .Chosen, paths = paths})
+	absolute := make([]string, len(paths), context.temp_allocator)
+	for path, i in paths {
+		made, err := os.get_absolute_path(path, context.temp_allocator)
+		ensure(err == nil, "uitest.dialog_choose: the path cannot be made absolute")
+		absolute[i] = made
+	}
+	send(h, ui.Dialog_Event{id = request.id, outcome = .Chosen, paths = absolute})
 	forget_dialog(h)
 }
 
