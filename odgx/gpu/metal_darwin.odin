@@ -452,7 +452,10 @@ _capture_impl :: proc(d: ^Device, state: ^Surface_State, allocator := context.al
 	if readback == nil {return {}, .Out_Of_Memory}
 	defer readback->release()
 
+	// The frame to read may have failed on the GPU. As on Direct3D, where every
+	// call fails once the device is removed, the loss stays for the next render.
 	finish_in_flight(b)
+	if b.failed {return {}, .Device_Lost}
 	commands := b.queue->commandBuffer()
 	if commands == nil {return {}, .Device_Failed}
 	blit := commands->blitCommandEncoder()
