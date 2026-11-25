@@ -237,14 +237,14 @@ view_magnified :: proc "c" (self: NS.id, cmd: ObjC.SEL, event: ^NS.Event) {
 // may take it into a composition. Otherwise the press types what AppKit says
 // its characters are, unless Command or Control makes it a command.
 view_key_down :: proc "c" (self: NS.id, cmd: ObjC.SEL, event: ^NS.Event) {
-	p, b, w, win, ok := input_target(self)
+	_, b, w, win, ok := input_target(self)
 	if !ok {return}
 	context = b.ctx
 	key := key_of(event)
 	flags := event->modifierFlags()
 	text: string
 	serial: u64
-	if p.windows[w - 1].published.ime.active {
+	if win.input.focused {
 		input := &win.input
 		input.interpreting, input.taken = true, composing(input)
 		strings.builder_reset(&input.typed)
@@ -379,6 +379,12 @@ KEY_CODES := [128]ui.Key {
 // The text input client. A press goes through interpretKeyEvents only while a
 // text field has focus, so these run only then, except insertText, which an
 // emoji picker or dictation also calls.
+//
+// insertText and setMarkedText read no replacement range. ui has no event that
+// replaces a range of a field's text, so text always goes in at the selection,
+// which holds the composition while there is one. Typing sends NSNotFound or
+// that range. The accent menu of a held key would send another one, and the
+// platform turns it off (see _init_impl).
 
 // The NSString of an NSString or an NSAttributedString.
 plain_string :: proc(value: NS.id) -> string {
