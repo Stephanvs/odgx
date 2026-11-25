@@ -133,3 +133,125 @@ a_call_that_finds_no_room_returns_zero_and_leaves_the_atlas_as_it_was :: proc(t:
 	testing.expect_value(t, len(s.mono.pages), 1)
 	testing.expect_value(t, s.generation, generation)
 }
+
+// The reviewer's case. A page of 72 texels holds "i" and "W" side by side.
+// Glyphs made ahead in the frame that draws "iW" must leave "W" its room.
+@(test)
+glyphs_made_ahead_never_take_the_only_page_from_a_drawn_glyph :: proc(t: ^testing.T) {
+	fs: text.Font_Set
+	load_embedded(t, &fs)
+	defer text.font_set_destroy(&fs)
+	s: text.System
+	testing.expect_value(t, text.system_init(&s, &fs, {mono_page_size = 72, mono_pages_max = 1}), text.Error.None)
+	defer text.system_destroy(&s)
+
+	testing.expect_value(t, draw_sdf(t, &s, "i"), 1)
+	text.begin_frame(&s)
+	testing.expect_value(t, text.prepare_sdf_glyphs(&s, "abcdefghjklmnopqrstuvwxyz", .Mono, 100), 0)
+	testing.expect_value(t, s.mono.glyphs.count, 1)
+	for g in text.shape_cached(&s, "iW", .Mono).glyphs {
+		key, _ := text.glyph_key_for(g, 0, 0, .Sdf)
+		_, status := text.glyph(&s, key)
+		testing.expect_value(t, status, text.Glyph_Status.Ready)
+	}
+	testing.expect_value(t, s.mono.shortfall, text.Shortfall.None)
+	text.end_frame(&s)
+	testing.expect_value(t, draw_sdf(t, &s, "iW"), 0)
+}
+
+// With three pages, glyphs made ahead fill two and leave the third untouched
+// for the frames that draw, and the pages they fill are not used by the frame
+// that made them, so the next eviction may take them first.
+@(test)
+glyphs_made_ahead_leave_one_page_untouched_and_mark_no_page_used :: proc(t: ^testing.T) {
+	fs: text.Font_Set
+	load_embedded(t, &fs)
+	defer text.font_set_destroy(&fs)
+	s: text.System
+	testing.expect_value(t, text.system_init(&s, &fs, {mono_page_size = 72, mono_pages_max = 3}), text.Error.None)
+	defer text.system_destroy(&s)
+
+	ALPHABET :: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+	text.begin_frame(&s)
+	testing.expect_value(t, text.prepare_sdf_glyphs(&s, ALPHABET, .Mono, 100), 0)
+	frame := s.frame
+	text.end_frame(&s)
+	testing.expect_value(t, len(s.mono.pages), 2)
+	for page in s.mono.pages {testing.expect(t, page.last_used < frame, "a glyph made ahead marked its page as used")}
+	testing.expect_value(t, text.prepare_sdf_glyphs(&s, ALPHABET, .Mono, 100), 0)
+	testing.expect_value(t, len(s.mono.pages), 2)
+	testing.expect_value(t, draw_sdf(t, &s, "@"), 1)
+	testing.expect_value(t, len(s.mono.pages), 3)
+}
+
+@(test)
+a_count_of_zero_or_less_makes_nothing_and_returns_zero :: proc(t: ^testing.T) {
+	fs: text.Font_Set
+	load_embedded(t, &fs)
+	defer text.font_set_destroy(&fs)
+	s: text.System
+	testing.expect_value(t, text.system_init(&s, &fs), text.Error.None)
+	defer text.system_destroy(&s)
+
+	testing.expect_value(t, prepare(&s, "abc", 0), 0)
+	testing.expect_value(t, prepare(&s, "abc", 0), 0)
+	testing.expect_value(t, prepare(&s, "abc", -1), 0)
+	testing.expect_value(t, s.mono.glyphs.count, 0)
+}
+
+// The reviewer's case. A page of 16 texels is too small for any glyph of 48 px.
+@(test)
+a_glyph_that_cannot_be_made_is_not_counted :: proc(t: ^testing.T) {
+	fs: text.Font_Set
+	load_embedded(t, &fs)
+	defer text.font_set_destroy(&fs)
+	s: text.System
+	testing.expect_value(t, text.system_init(&s, &fs, {mono_page_size = 16, mono_pages_max = 1}), text.Error.None)
+	defer text.system_destroy(&s)
+
+	testing.expect_value(t, prepare(&s, "AB", 1), 1)
+	testing.expect_value(t, prepare(&s, "AB", 1), 0)
+	testing.expect_value(t, prepare(&s, "AB", 1), 0)
+	testing.expect_value(t, s.mono.glyphs.count, 0)
+}
+
+@(test)
+the_number_returned_counts_glyphs_not_characters :: proc(t: ^testing.T) {
+	fs: text.Font_Set
+	load_embedded(t, &fs)
+	defer text.font_set_destroy(&fs)
+	s: text.System
+	testing.expect_value(t, text.system_init(&s, &fs), text.Error.None)
+	defer text.system_destroy(&s)
+
+	testing.expect_value(t, prepare(&s, "abbbbb", 1), 1)
+	testing.expect_value(t, s.mono.glyphs.count, 1)
+	testing.expect_value(t, prepare(&s, "abbbbb", 1), 0)
+	testing.expect_value(t, s.mono.glyphs.count, 2)
+	testing.expect_value(t, prepare(&s, "bbbbbb", 1), 0)
+	testing.expect_value(t, prepare(&s, "cccccc", 0), 0)
+	testing.expect_value(t, prepare(&s, "cccccc", 1), 0)
+	testing.expect_value(t, s.mono.glyphs.count, 3)
+}
+
+// A page of 28 texels holds "." and "," but not "W" or "M". A caller that
+// calls until 0 ends, after one call per glyph it tried.
+@(test)
+a_caller_that_calls_until_zero_ends_when_some_glyphs_cannot_be_made :: proc(t: ^testing.T) {
+	fs: text.Font_Set
+	load_embedded(t, &fs)
+	defer text.font_set_destroy(&fs)
+	s: text.System
+	testing.expect_value(t, text.system_init(&s, &fs, {mono_page_size = 28, mono_pages_max = 8}), text.Error.None)
+	defer text.system_destroy(&s)
+
+	returned: [dynamic]int
+	defer delete(returned)
+	for _ in 0 ..< 10 {
+		append(&returned, prepare(&s, "W.M,", 1))
+		if returned[len(returned) - 1] == 0 {break}
+	}
+	testing.expect_value(t, len(returned), 4)
+	testing.expect(t, slice.equal(returned[:], []int{3, 2, 1, 0}), "the numbers returned were not 3, 2, 1, 0")
+	testing.expect_value(t, s.mono.glyphs.count, 2)
+}
