@@ -33,6 +33,32 @@ Shader_Stage :: struct {
 @(rodata)
 SHADER_STAGES := [?]Shader_Stage{{"vs_main", "vs_5_0", "gpu/shaders/ui_vs.dxbc"}, {"ps_main", "ps_5_0", "gpu/shaders/ui_ps.dxbc"}}
 
+// The Metal shader source, its record, and the library `shaders` compiles it
+// into on macOS.
+METAL_SOURCE :: "gpu/shaders/ui.metal"
+METAL_HASH :: "gpu/shaders/ui_metal.hash"
+METAL_LIBRARY :: "gpu/shaders/ui.metallib"
+
+// The backends whose shaders are compiled ahead of time and checked in.
+Shader_Backend :: enum {
+	D3D11,
+	Metal,
+}
+
+// One backend's shader source, the file that records its hash and the hash of
+// each file compiled from it, and those files. `check` verifies every set on
+// every OS; `shaders` rewrites the set of the OS it runs on.
+Shader_Set :: struct {
+	source:   string,
+	hash:     string,
+	compiled: []string,
+}
+
+SHADER_SETS := [Shader_Backend]Shader_Set {
+	.D3D11 = {SHADER_SOURCE, SHADER_HASH, {"gpu/shaders/ui_vs.dxbc", "gpu/shaders/ui_ps.dxbc"}},
+	.Metal = {METAL_SOURCE, METAL_HASH, {METAL_LIBRARY}},
+}
+
 // The targets `check` type-checks. Checking does not link, so all of them work
 // from any machine.
 @(rodata)
@@ -93,7 +119,7 @@ COMMANDS := [?]Command {
 	{"check", "", "type-check every package for windows_amd64, darwin_arm64, and linux_amd64", check},
 	{"test", "[-debug] [name...]", "run the packages under tests/, examples/*_test, and tools/task, or only the named ones; -debug builds them with -debug", test},
 	{"examples", "", "build every example into build/ with -debug", examples},
-	{"shaders", "", "compile gpu/shaders/ui.hlsl to DXBC and record the hash of each (Windows only)", shaders},
+	{"shaders", "", "compile ui.hlsl to DXBC on Windows, or ui.metal to a metallib on macOS, and record the hashes", shaders},
 	{"goldens", "", "rewrite the golden images of tests/gpu and tests/text_render from this machine", goldens},
 	{"compare", "<a.png> <b.png> [tolerance]", "print the largest difference per channel between two PNGs; fail above the tolerance, 2 by default", compare},
 }
@@ -177,7 +203,7 @@ grow_overlay :: proc(overlay: ^Overlay, overlay_path: string, step: Step) -> (gr
 		fmt.eprintfln("task: cannot read %s: %v", step.log_path, read_err)
 		return false
 	}
-	if err := os.make_directory_all(OVERLAY_DIR); err != nil {
+	if err := make_directory_all(OVERLAY_DIR); err != nil {
 		fmt.eprintfln("task: cannot create %s/: %v", OVERLAY_DIR, err)
 		return false
 	}
@@ -235,72 +261,90 @@ in_odin_vendor :: proc(path: string) -> bool {
 	return strings.has_prefix(normal(path), normal(ODIN_ROOT + "vendor/"))
 }
 
-// Fails when ui.hlsl or either DXBC no longer matches what `shaders` recorded.
+// Fails when a shader source or a file compiled from it no longer matches
+// what `shaders` recorded. One line per backend.
 check_shader_hash :: proc() -> bool {
-	recorded, read_err := os.read_entire_file(SHADER_HASH, context.allocator)
-	current, record_ok := shader_record()
-	recorded_text, _ := strings.remove_all(string(recorded), "\r")
-	if read_err != nil || !record_ok || recorded_text != current {
-		fmt.printfln("FAIL  %-16s %s or its DXBC changed since %s was written: run `-- shaders` and commit the result", "shaders", SHADER_SOURCE, SHADER_HASH)
-		return false
+	current := true
+	for set in SHADER_SETS {
+		recorded, read_err := os.read_entire_file(set.hash, context.allocator)
+		record, record_ok := shader_record(set)
+		recorded_text, _ := strings.remove_all(string(recorded), "\r")
+		if read_err != nil || !record_ok || recorded_text != record {
+			fmt.printfln("FAIL  %-16s %s or a file compiled from it changed since %s was written: run `-- shaders` and commit the result", "shaders", set.source, set.hash)
+			current = false
+		} else {
+			fmt.printfln("pass  %-16s %s", "shaders", set.hash)
+		}
 	}
-	fmt.printfln("pass  %-16s %s", "shaders", SHADER_HASH)
-	return true
+	return current
 }
 
-// What SHADER_HASH holds: one line per file, the XXH3-64 of the source and then
-// of each stage's DXBC. Carriage returns are removed from the source first, so a
-// checkout's line endings do not change its hash.
-shader_record :: proc() -> (record: string, ok: bool) {
-	paths: [1 + len(SHADER_STAGES)]string = {0 = SHADER_SOURCE}
-	for stage, i in SHADER_STAGES {paths[1 + i] = stage.output}
+// What a set's hash file holds: one line per file, the XXH3-64 of the source
+// and then of each compiled file. Carriage returns are removed from the source
+// first, so a checkout's line endings do not change its hash.
+shader_record :: proc(set: Shader_Set) -> (record: string, ok: bool) {
 	builder := strings.builder_make()
-	for path in paths {
+	source, source_err := os.read_entire_file(set.source, context.allocator)
+	if source_err != nil {return "", false}
+	text, _ := strings.remove_all(string(source), "\r")
+	fmt.sbprintfln(&builder, "xxh3-64 %016x  %s", xxhash.XXH3_64_default(transmute([]u8)text), set.source)
+	for path in set.compiled {
 		data, err := os.read_entire_file(path, context.allocator)
 		if err != nil {return "", false}
-		if path == SHADER_SOURCE {
-			text, _ := strings.remove_all(string(data), "\r")
-			data = transmute([]u8)text
-		}
 		fmt.sbprintfln(&builder, "xxh3-64 %016x  %s", xxhash.XXH3_64_default(data), path)
 	}
 	return strings.to_string(builder), true
 }
 
+// Compiles the shaders of the backend this OS runs, then records their hashes.
 shaders :: proc(_: []string) -> Outcome {
-	when ODIN_OS != .Windows {
-		fmt.eprintln("task: shaders calls d3dcompiler_47.dll, so it runs only on Windows")
-		return .Failed
+	backend: Shader_Backend
+	when ODIN_OS == .Windows {
+		backend = .D3D11
+		if !compile_d3d11_shaders() {return .Failed}
+	} else when ODIN_OS == .Darwin {
+		backend = .Metal
+		if !compile_metal_shaders() {return .Failed}
 	} else {
+		fmt.eprintln("task: shaders compiles HLSL on Windows and Metal on macOS; GLSL compiles at startup")
+		return .Failed
+	}
+	set := SHADER_SETS[backend]
+	record, record_ok := shader_record(set)
+	if !record_ok {
+		fmt.eprintfln("task: cannot read the shader files back to hash them")
+		return .Failed
+	}
+	if err := os.write_entire_file(set.hash, transmute([]u8)record); err != nil {
+		fmt.eprintfln("task: cannot write %s: %v", set.hash, err)
+		return .Failed
+	}
+	fmt.printfln("pass  %-16s %s", "hash", set.hash)
+	return .Passed
+}
+
+when ODIN_OS == .Windows {
+	// Compiles each stage of ui.hlsl to its DXBC with d3dcompiler_47.dll.
+	compile_d3d11_shaders :: proc() -> bool {
 		source, read_err := os.read_entire_file(SHADER_SOURCE, context.allocator)
 		if read_err != nil {
 			fmt.eprintfln("task: cannot read %s: %v", SHADER_SOURCE, read_err)
-			return .Failed
+			return false
 		}
 		for stage in SHADER_STAGES {
 			code, message, ok := compile_hlsl(source, "ui.hlsl", stage.entry, stage.profile)
 			if !ok {
 				fmt.printfln("FAIL  %-16s %s", stage.entry, SHADER_SOURCE)
 				fmt.print(message)
-				return .Failed
+				return false
 			}
 			if err := os.write_entire_file(stage.output, code); err != nil {
 				fmt.eprintfln("task: cannot write %s: %v", stage.output, err)
-				return .Failed
+				return false
 			}
 			fmt.printfln("pass  %-16s %s", stage.entry, stage.output)
 		}
-		record, record_ok := shader_record()
-		if !record_ok {
-			fmt.eprintfln("task: cannot read the shader files back to hash them")
-			return .Failed
-		}
-		if err := os.write_entire_file(SHADER_HASH, transmute([]u8)record); err != nil {
-			fmt.eprintfln("task: cannot write %s: %v", SHADER_HASH, err)
-			return .Failed
-		}
-		fmt.printfln("pass  %-16s %s", "hash", SHADER_HASH)
-		return .Passed
+		return true
 	}
 }
 
@@ -502,4 +546,12 @@ subdirectories :: proc(dir: string, allocator := context.allocator) -> (paths: [
 	}
 	slice.sort(found[:])
 	return found[:], nil
+}
+
+// Creates `path` and every folder above it that is missing. A folder that is
+// already there is no error: core:os reports it as Exist on macOS and as
+// nothing on Windows.
+make_directory_all :: proc(path: string) -> os.Error {
+	err := os.make_directory_all(path)
+	return nil if err == .Exist else err
 }

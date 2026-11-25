@@ -13,7 +13,7 @@ import "core:testing"
 the_overlay_blanks_only_missing_library_panics_in_vendor_files :: proc(t: ^testing.T) {
 	sync.guard(&working_directory_lock)
 	root :: BUILD_DIR + "/overlay-test"
-	testing.expect_value(t, os.make_directory_all(root), nil)
+	testing.expect_value(t, make_directory_all(root), nil)
 	guard := root + "/guard.odin"
 	guard_text := "package guard\n\n#panic(\"" + MISSING_LIBRARY_PANIC + " guard library\")\n#panic(\"Unsupported ABI: a real compile guard\")\n"
 	testing.expect_value(t, os.write_entire_file(guard, transmute([]u8)guard_text), nil)

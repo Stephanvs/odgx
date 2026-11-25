@@ -2,7 +2,6 @@ package task
 
 import "core:image"
 import "core:image/png"
-import "core:os"
 import "core:sync"
 import "core:testing"
 
@@ -12,7 +11,7 @@ import "core:testing"
 compare_fails_above_the_tolerance_and_on_a_size_mismatch :: proc(t: ^testing.T) {
 	sync.guard(&working_directory_lock)
 	root :: BUILD_DIR + "/compare-test"
-	testing.expect_value(t, os.make_directory_all(root), nil)
+	testing.expect_value(t, make_directory_all(root), nil)
 	write :: proc(t: ^testing.T, path: string, width: int, texels: []u8) {
 		img := image.Image {
 			width    = width,
