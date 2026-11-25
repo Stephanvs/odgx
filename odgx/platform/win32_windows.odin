@@ -503,7 +503,12 @@ _pump_impl :: proc(p: ^Platform, timeout_ms: i64, waitables: []rawptr, out: ^[dy
 		append(out, Event_Out{window = event.window, event = event_with_text_in(event.event, event_allocator, b.allocator)})
 	}
 	b.pending_input_len = 0
-	// Between frames, and never inside a frame: frames run inside the dialog's loop.
+	for &kinds, i in b.pending {
+		for kind in kinds {append(out, Event_Out{window = Window(i + 1), event = ui.Window_Event{kind = kind}})}
+		kinds = {}
+	}
+	// Between frames, and never inside a frame: frames run inside the dialog's
+	// loop, and the first of them reads what was pending before it opened.
 	showed := b.dialog.stage == .Requested
 	if showed {
 		run_dialog(b)
@@ -511,10 +516,6 @@ _pump_impl :: proc(p: ^Platform, timeout_ms: i64, waitables: []rawptr, out: ^[dy
 			free_backend(b)
 			return
 		}
-	}
-	for &kinds, i in b.pending {
-		for kind in kinds {append(out, Event_Out{window = Window(i + 1), event = ui.Window_Event{kind = kind}})}
-		kinds = {}
 	}
 
 	handles: [MAX_WAITABLES + 2]win32.HANDLE
