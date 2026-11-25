@@ -718,6 +718,25 @@ Clipboard_Read :: struct {
 	target: Id,
 }
 
+// What a file or folder dialog lets the person choose.
+Dialog_Pick :: enum u8 {
+	Folder, // one folder
+	File, // one file
+	Files, // one file or more
+}
+
+// Asks for the OS's file or folder dialog. Answered by a Dialog_Event with
+// the same id in a later frame, so no frame waits for the person: the window
+// keeps running frames while the dialog is open. A window has at most one
+// dialog open. A request while one is open is not shown and is answered at
+// once with Dialog_Outcome.Busy. Make one with dialog_open.
+Dialog_Open :: struct {
+	id:    Id, // any value but 0, chosen by the caller; the answer carries it back
+	pick:  Dialog_Pick,
+	title: string, // empty = the OS's own title
+	start: string, // the folder the dialog opens in; empty = the OS's choice
+}
+
 Minimize_Window :: struct {}
 Toggle_Maximize :: struct {}
 Close_Window :: struct {}
@@ -731,6 +750,7 @@ Open_Window :: struct {
 Window_Action :: union {
 	Clipboard_Write,
 	Clipboard_Read,
+	Dialog_Open,
 	Minimize_Window,
 	Toggle_Maximize,
 	Close_Window,
@@ -746,6 +766,28 @@ open_window :: proc(cx: ^Context, desc: Window_Desc, user: ^$T, build: proc(cx: 
 // The text is copied into the frame arena, so a temporary is a fine argument.
 clipboard_set :: proc(cx: ^Context, s: string) {
 	append(&cx.actions_out, Clipboard_Write{strings.clone(s, cx.curr.allocator)})
+}
+
+// Asks for a file or folder dialog after this frame. The title and the start
+// folder are copied into the frame arena, so temporaries are fine arguments.
+// Read the answer with dialog_answer in a later frame.
+dialog_open :: proc(cx: ^Context, request: Dialog_Open) {
+	assert(request.id != 0, "ui.dialog_open: the id 0 cannot be told from no answer")
+	r := request
+	r.title = strings.clone(r.title, cx.curr.allocator)
+	r.start = strings.clone(r.start, cx.curr.allocator)
+	append(&cx.actions_out, r)
+}
+
+// The answer to the dialog request `id`, in the one frame it arrives. Its paths
+// live until the frame ends, so copy what you keep. Reading an answer counts
+// as input: the frame is built again before it is shown, so what the answer
+// changed is drawn at once.
+dialog_answer :: proc(cx: ^Context, id: Id) -> (answer: Dialog_Event, ok: bool) {
+	answer = cx.routed.dialog.? or_return
+	if answer.id != id {return {}, false}
+	cx.curr.consumed_input = true
+	return answer, true
 }
 
 // ---------------------------------------------------------------------------

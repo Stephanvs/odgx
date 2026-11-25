@@ -46,6 +46,7 @@ Harness :: struct {
 	event_arena:    virtual.Arena, // the strings of queued events (see send)
 	pointer:        ui.Logical,
 	clipboard:      string,
+	dialog:         Maybe(ui.Dialog_Open), // the request waiting for dialog_choose or dialog_cancel; its strings are the harness's
 	presented_hash: u64,
 	last:           ui.Frame_Result,
 }
@@ -101,6 +102,7 @@ destroy :: proc(h: ^Harness) {
 	delete(h.queue)
 	virtual.arena_destroy(&h.event_arena)
 	delete(h.clipboard)
+	forget_dialog(h)
 	h^ = {}
 }
 
@@ -109,6 +111,9 @@ destroy :: proc(h: ^Harness) {
 // Answers the frame's actions itself: Clipboard_Write sets the clipboard,
 // Clipboard_Read queues a Clipboard_Event with a copy of what the clipboard
 // holds then, so a write before the answer arrives does not change it.
+// Dialog_Open waits for the test to answer it with dialog_choose or
+// dialog_cancel, as the person would; a second request while one waits is
+// answered Busy, as the host does.
 // Returns the last frame's result.
 //
 // Every test also checks the build procedure it drives. The harness sets
@@ -142,6 +147,12 @@ run :: proc(h: ^Harness, user: ^$T, build: proc(cx: ^ui.Context, user: ^T)) -> u
 				set_clipboard(h, a.text)
 			case ui.Clipboard_Read:
 				send(h, ui.Clipboard_Event{target = a.target, text = h.clipboard})
+			case ui.Dialog_Open:
+				if h.dialog != nil {
+					send(h, ui.Dialog_Event{id = a.id, outcome = .Busy})
+				} else {
+					h.dialog = ui.Dialog_Open{id = a.id, pick = a.pick, title = strings.clone(a.title), start = strings.clone(a.start)}
+				}
 			}
 		}
 		h.time_ns += frame_ns
@@ -150,6 +161,38 @@ run :: proc(h: ^Harness, user: ^$T, build: proc(cx: ^ui.Context, user: ^T)) -> u
 			return r
 		}
 	}
+}
+
+// The dialog request that waits for an answer, as the application asked for it.
+dialog_request :: proc(h: ^Harness) -> (request: ui.Dialog_Open, open: bool) {
+	return h.dialog.?
+}
+
+// Answers the waiting dialog request as a person who chose `paths`. The next
+// `run` delivers the answer. No request waiting ends the test: the test is wrong.
+dialog_choose :: proc(h: ^Harness, paths: ..string) {
+	request, open := h.dialog.?
+	ensure(open, "uitest.dialog_choose: no dialog request is waiting")
+	ensure(len(paths) > 0, "uitest.dialog_choose: a choice holds one path or more")
+	send(h, ui.Dialog_Event{id = request.id, outcome = .Chosen, paths = paths})
+	forget_dialog(h)
+}
+
+// Answers the waiting dialog request as a person who cancelled it.
+dialog_cancel :: proc(h: ^Harness) {
+	request, open := h.dialog.?
+	ensure(open, "uitest.dialog_cancel: no dialog request is waiting")
+	send(h, ui.Dialog_Event{id = request.id, outcome = .Cancelled})
+	forget_dialog(h)
+}
+
+@(private = "file")
+forget_dialog :: proc(h: ^Harness) {
+	if request, open := h.dialog.?; open {
+		delete(request.title)
+		delete(request.start)
+	}
+	h.dialog = nil
 }
 
 @(private = "file")
@@ -315,6 +358,10 @@ send :: proc(h: ^Harness, event: ui.Event) {
 		v.text = strings.clone(v.text, a)
 	case ui.Clipboard_Event:
 		v.text = strings.clone(v.text, a)
+	case ui.Dialog_Event:
+		paths := make([]string, len(v.paths), a)
+		for p, i in v.paths {paths[i] = strings.clone(p, a)}
+		v.paths = paths
 	case ui.Drop_Event:
 		paths := make([]string, len(v.paths), a)
 		for p, i in v.paths {paths[i] = strings.clone(p, a)}

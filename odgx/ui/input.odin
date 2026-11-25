@@ -125,6 +125,25 @@ Clipboard_Event :: struct {
 	text:   string,
 }
 
+// How a dialog request ended.
+Dialog_Outcome :: enum u8 {
+	Chosen, // the person chose; `paths` holds one path or more
+	Cancelled, // the person closed the dialog without choosing
+	Busy, // another dialog of this window was open, so this one was not shown
+	Failed, // the OS could not show a dialog
+}
+
+// The most paths one answer carries. A platform keeps the first ones.
+MAX_DIALOG_PATHS :: 1024
+
+// The answer to a Dialog_Open action. `paths` is empty unless the outcome is
+// Chosen. Paths are absolute, in the OS's own form.
+Dialog_Event :: struct {
+	id:      Id,
+	outcome: Dialog_Outcome,
+	paths:   []string,
+}
+
 Window_Event_Kind :: enum u8 {
 	Close_Requested,
 	Focus_Gained,
@@ -151,6 +170,7 @@ Event :: union {
 	Text_Event,
 	Ime_Event,
 	Clipboard_Event,
+	Dialog_Event,
 	Window_Event,
 	Drop_Event,
 }
@@ -316,7 +336,8 @@ Routed :: struct {
 	text:          string, // coalesced committed text for text_target
 	ime:           Maybe(Ime_Event),
 	clipboard:     Maybe(Clipboard_Event),
-	dismissed:     Id, // the overlay an outside press closed this frame; the press is consumed
+	dialog:        Maybe(Dialog_Event),
+	dismissed:    Id, // the overlay an outside press closed this frame; the press is consumed
 	window:        bit_set[Window_Event_Kind],
 	drop:          Maybe(Drop_Event),
 }
@@ -508,6 +529,10 @@ route :: proc(prev: ^Routing_Snapshot, ix: ^Interaction, km: ^Keymap, input: Fra
 			break batch
 		case Clipboard_Event:
 			r.clipboard = e
+			taken = i + 1
+			break batch
+		case Dialog_Event:
+			r.dialog = e
 			taken = i + 1
 			break batch
 		case Window_Event:
