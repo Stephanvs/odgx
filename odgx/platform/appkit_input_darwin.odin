@@ -75,6 +75,7 @@ add_input_methods :: proc(cls: ObjC.Class) {
 			intrinsics.objc_find_selector("rightMouseDragged:"),
 			intrinsics.objc_find_selector("otherMouseDragged:"),
 		}) {method(cls, selector, rawptr(view_moved), "v@:@")}
+	method(cls, intrinsics.objc_find_selector("mouseEntered:"), rawptr(view_entered), "v@:@")
 	method(cls, intrinsics.objc_find_selector("mouseExited:"), rawptr(view_exited), "v@:@")
 	method(cls, intrinsics.objc_find_selector("scrollWheel:"), rawptr(view_scrolled), "v@:@")
 	method(cls, intrinsics.objc_find_selector("magnifyWithEvent:"), rawptr(view_magnified), "v@:@")
@@ -154,19 +155,36 @@ view_button :: proc "c" (self: NS.id, cmd: ObjC.SEL, event: ^NS.Event) {
 }
 
 view_moved :: proc "c" (self: NS.id, cmd: ObjC.SEL, event: ^NS.Event) {
-	_, b, w, win, ok := input_target(self)
+	p, b, w, win, ok := input_target(self)
 	if !ok {return}
 	context = b.ctx
 	pos := view_point(win, event->locationInWindow())
+	if !win.inside {pointer_entered(p, b, w, win)}
 	if pos == win.pointer {return}
 	win.pointer = pos
 	emit_input(b, w, ui.Pointer_Event{kind = .Move, pos = pos, mods = mods_of(event->modifierFlags()), time_ns = _now_ns_impl()})
 }
 
+// The pointer came over the view, key window or not: the cursor the window
+// published shows again, whatever another window or application set.
+view_entered :: proc "c" (self: NS.id, cmd: ObjC.SEL, event: ^NS.Event) {
+	p, b, w, win, ok := input_target(self)
+	if !ok {return}
+	context = b.ctx
+	pointer_entered(p, b, w, win)
+}
+
+pointer_entered :: proc(p: ^Platform, b: ^AppKit, w: Window, win: ^AppKit_Window) {
+	win.inside = true
+	b.cursors[p.windows[w - 1].published.cursor]->set()
+}
+
 // A press that goes on outside the view still belongs to it, as a capture does.
 view_exited :: proc "c" (self: NS.id, cmd: ObjC.SEL, event: ^NS.Event) {
 	_, b, w, win, ok := input_target(self)
-	if !ok || win.held != {} {return}
+	if !ok {return}
+	win.inside = false
+	if win.held != {} {return}
 	context = b.ctx
 	emit_input(b, w, ui.Pointer_Event{kind = .Leave, pos = win.pointer, mods = mods_of(event->modifierFlags()), time_ns = _now_ns_impl()})
 }

@@ -75,6 +75,7 @@ AppKit_Window :: struct {
 	layer:         ^CA.MetalLayer,
 	chrome:        ui.Chrome,
 	pointer:       ui.Logical, // where the pointer was last seen, for a leave
+	inside:        bool, // the pointer is over the view, so the published cursor shows
 	held:          bit_set[ui.Mouse_Button],
 	// The show state Desc.hidden keeps without AppKit, which would show the window.
 	minimized:     bool,
@@ -608,7 +609,7 @@ _window_publish_impl :: proc(p: ^Platform, state: ^Window_State, out: ui.Window_
 	b := (^AppKit)(p.backend)
 	index := state_index(p, state)
 	w := &b.windows[index]
-	if out.cursor != state.published.cursor && w.window->isKeyWindow() {b.cursors[out.cursor]->set()}
+	if out.cursor != state.published.cursor && w.inside {b.cursors[out.cursor]->set()}
 	caption: f32
 	regions := out.regions
 	for region in regions[:clamp(out.region_count, 0, len(regions))] {
