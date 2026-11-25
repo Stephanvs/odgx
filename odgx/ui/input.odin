@@ -129,7 +129,7 @@ Clipboard_Event :: struct {
 Dialog_Outcome :: enum u8 {
 	Chosen, // the person chose; `paths` holds one path or more
 	Cancelled, // the person closed the dialog without choosing
-	Busy, // another dialog of this window was open, so this one was not shown
+	Busy, // another dialog was open, of this window or of another, so this one was not shown
 	Failed, // the OS could not show a dialog
 }
 

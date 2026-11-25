@@ -53,7 +53,7 @@ Pass `host.Desc.theme` for the window clear color, fallback text, icon and borde
 | Compose a window | `div`, `h_flex`, `v_flex`, `label`, `icon`, `divider`, `spacer`, `canvas`, `title_bar`, and `caption_region` |
 | Ask the OS for a file or folder | `dialog_open`, then `dialog_answer` in a later frame |
 
-A file or folder dialog never blocks a frame. `ui.dialog_open` asks for one, and the window keeps drawing while it is open. `ui.dialog_answer` returns the chosen paths, or that the person cancelled, in the frame the answer arrives. A window has one dialog open at most, and a second request is answered `Busy` at once. A headless test answers a request with `uitest.dialog_choose` or `uitest.dialog_cancel`, and a script with `dialog <path>` or `dialog-cancel`. Both make a relative path absolute against the working directory, as the OS's dialog would give it. [Example](examples/open_folder/open_folder.odin)
+A file or folder dialog never blocks a frame. `ui.dialog_open` asks for one, and the window keeps drawing while it is open. `ui.dialog_answer` returns the chosen paths, or that the person cancelled, in the frame the answer arrives. One dialog is open at a time, of any window, and a second request is answered `Busy` at once. On Windows the dialog runs on the window's own thread between frames, and the frames of every window go on inside its loop, as they do during a live resize. A headless test answers a request with `uitest.dialog_choose` or `uitest.dialog_cancel`, and a script with `dialog <path>` or `dialog-cancel`. Both make a relative path absolute against the working directory, as the OS's dialog would give it. [Example](examples/open_folder/open_folder.odin)
 
 ## Status
 

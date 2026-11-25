@@ -728,8 +728,9 @@ Dialog_Pick :: enum u8 {
 // Asks for the OS's file or folder dialog. Answered by a Dialog_Event with
 // the same id in a later frame, so no frame waits for the person: the window
 // keeps running frames while the dialog is open. A window has at most one
-// dialog open. A request while one is open is not shown and is answered at
-// once with Dialog_Outcome.Busy. Make one with dialog_open.
+// dialog open, and a platform may allow one for all its windows, as Windows
+// does. A request while one is open is not shown and is answered at once with
+// Dialog_Outcome.Busy. Make one with dialog_open.
 Dialog_Open :: struct {
 	id:    Id, // any value but 0, chosen by the caller; the answer carries it back
 	pick:  Dialog_Pick,
