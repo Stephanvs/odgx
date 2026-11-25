@@ -29,7 +29,7 @@
 //   system_fonts_linux.odin
 //   shape.odin                  Shaper over kb_text_shape and the icon cmap, break opportunities, shape cache
 //   lines.odin                  wrap, measure, caret and hit positions (pure)
-//   glyph_cache.odin            Glyph_Key table, per-frame raster budget
+//   glyph_cache.odin            Glyph_Key table, per-frame raster budget, glyphs made ahead
 //   atlas.odin                  pages, skyline packer, shortfalls, eviction, uploads
 //   raster_stb.odin             portable rasterizer: coverage and SDF
 //   raster_dwrite_windows.odin  later: IDWriteGlyphRunAnalysis over in-memory font files
