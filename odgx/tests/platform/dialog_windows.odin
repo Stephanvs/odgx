@@ -106,6 +106,16 @@ stand_in_shown :: proc() -> int {
 	when ODIN_TEST {return platform.dialog_stand_in.shown} else {return 0}
 }
 
+@(private = "file")
+stand_in_windowless :: proc(attempts: int) {
+	when ODIN_TEST {platform.dialog_stand_in.windowless = attempts}
+}
+
+@(private = "file")
+stand_in_attempts :: proc() -> int {
+	when ODIN_TEST {return platform.dialog_stand_in.attempts} else {return 0}
+}
+
 // A frame inside the dialog closes the window that owns it. The dialog ends,
 // and the pump that showed it destroys the window before it returns, with no
 // answer for the closed window.
@@ -183,6 +193,52 @@ a_close_from_outside_a_frame_while_the_dialog_is_open_reaches_the_next_frame :: 
 	testing.expect_value(t, inside.ticks, 2)
 	testing.expect_value(t, inside.closes, 1)
 	testing.expect(t, !win32.IsWindow(f.hwnd), "the window is destroyed when the pump returns")
+}
+
+// A close asked for in the first frame inside the dialog, while the dialog has
+// no window yet: the first two attempts find none. The close is tried again on
+// each tick, from the owner's timer even when the owner is the window that
+// closed or the platform was destroyed, and the third attempt ends the dialog.
+@(test)
+a_close_before_the_dialog_has_its_window_is_tried_again_on_each_tick :: proc(t: ^testing.T) {
+	Case :: struct {
+		act:         proc(inside: ^Inside),
+		destroys:    bool,
+		ticks:       int, // frames inside the dialog; none after destroy
+		answers:     string,
+		owner_alive: bool,
+	}
+	cases := []Case {
+		{act = proc(inside: ^Inside) {platform.dialog_close(&inside.f.p)}, ticks = 3, answers = `["window 1: id 64 Cancelled 0 paths"]`, owner_alive = true},
+		{act = proc(inside: ^Inside) {platform.window_close(&inside.f.p, inside.f.w)}, ticks = 3, answers = "[]"},
+		{act = proc(inside: ^Inside) {platform.destroy(&inside.f.p)}, destroys = true, ticks = 1, answers = "[]"},
+	}
+	for c, i in cases {
+		f: Fixture
+		inside := Inside {
+			at  = 1,
+			act = c.act,
+		}
+		if !open_with_ticks(&f, t, &inside) {return}
+		stand_in_windowless(2)
+		testing.expect_value(t, platform.dialog_open(&f.p, f.w, {id = 64, pick = .Folder}), nil)
+		started := platform.now_ns()
+		pump_dialog(&f)
+		returned := platform.now_ns()
+		log.infof("case %d: %d attempts, the pump returned %.1f ms after it began", i, stand_in_attempts(), f64(returned - started) / 1e6)
+		testing.expectf(t, stand_in_attempts() == 3, "case %d: %d attempts, not 3", i, stand_in_attempts())
+		testing.expectf(t, inside.ticks == c.ticks, "case %d: %d ticks, not %d", i, inside.ticks, c.ticks)
+		testing.expectf(t, answers(f.out[:]) == c.answers, "case %d: answers %s, not %s", i, answers(f.out[:]), c.answers)
+		testing.expectf(t, bool(win32.IsWindow(f.hwnd)) == c.owner_alive, "case %d: the owner is alive: %v", i, !c.owner_alive)
+		testing.expectf(t, returned - started < 1_000_000_000, "case %d: the pump returned without waiting for the person", i)
+		if c.destroys {
+			restore_keys(f.keys)
+			delete(f.out)
+			sync.mutex_unlock(&one_platform_at_a_time)
+		} else {
+			fixture_close(&f)
+		}
+	}
 }
 
 // The schedule of the second review: each window closes while its dialog is

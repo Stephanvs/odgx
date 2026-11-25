@@ -91,7 +91,11 @@ end_dialog :: proc(b: ^Win32) {
 	d := &b.dialog
 	if d.stage == .None || d.ended {return}
 	d.ended = true
-	when !ODIN_TEST {
+	when ODIN_TEST {
+		s := &dialog_stand_in
+		s.attempts += 1
+		if s.windowless > 0 {s.windowless -= 1} else {s.closed = true}
+	} else {
 		if d.native == nil {return}
 		d.native->Close(HRESULT_CANCELLED)
 		window: ^IOleWindow
@@ -245,8 +249,13 @@ when ODIN_TEST {
 	Dialog_Stand_In :: struct {
 		answer:  Maybe(ui.Dialog_Outcome), // set to end the loop with this outcome; cleared when read
 		paths:   []string, // what a Chosen answer carries, the first MAX_DIALOG_PATHS of them; the test's memory
-		showing: bool, // the loop runs
-		shown:   int, // how many dialogs the loop has stood in for
+		showing:    bool, // the loop runs
+		shown:      int, // how many dialogs the loop has stood in for
+		// How many attempts to close find no window, as the real dialog has
+		// none while it sets itself up. The test sets it.
+		windowless: int,
+		attempts:   int, // how many times a close was tried
+		closed:     bool, // a close reached the dialog's window, which ends the loop
 	}
 
 	dialog_stand_in: Dialog_Stand_In
@@ -261,10 +270,11 @@ when ODIN_TEST {
 		s := &dialog_stand_in
 		s.shown += 1
 		s.showing = true
+		s.closed = false
 		defer s.showing = false
 		msg: win32.MSG
 		for ticks := 0; ticks < STAND_IN_MAX_TICKS; {
-			if d.ended {return HRESULT_CANCELLED}
+			if s.closed {return HRESULT_CANCELLED}
 			if answer, answered := s.answer.?; answered {
 				s.answer = nil
 				#partial switch answer {
