@@ -25,6 +25,7 @@ Inside :: struct {
 	closed_ns: i64, // when `act` closed a window
 	busy:      [4]Maybe(ui.Dialog_Outcome), // what requests made while a dialog is asked for or open answered
 	paths:     []string, // what `act` answers with
+	closes:    int, // the close requests `act` found in the pump's events
 }
 
 @(private = "file")
@@ -60,6 +61,15 @@ answers :: proc(out: []platform.Event_Out) -> string {
 		}
 	}
 	return fmt.tprint(found[:])
+}
+
+@(private = "file")
+close_requests :: proc(out: []platform.Event_Out) -> int {
+	count := 0
+	for item in out {
+		if e, is_window := item.event.(ui.Window_Event); is_window && e.kind == .Close_Requested {count += 1}
+	}
+	return count
 }
 
 // The windows of odgx's class that this thread has, hidden or not.
@@ -121,6 +131,58 @@ closing_the_owner_from_a_frame_ends_the_dialog_and_destroys_the_window_in_the_sa
 	testing.expect(t, !alive, "the window is destroyed when the pump returns")
 	testing.expect_value(t, answers(f.out[:]), "[]")
 	testing.expect(t, returned_ns - inside.closed_ns < 250_000_000, "the pump returned without waiting")
+}
+
+// The third review's order: a dialog is asked for, then a close of its owner,
+// both before the pump. The close is among the events when the first frame
+// inside the dialog runs, so a host can end the dialog there, and need not
+// wait for the person.
+@(test)
+a_close_queued_before_the_dialog_opens_reaches_the_first_frame_inside_it :: proc(t: ^testing.T) {
+	f: Fixture
+	inside := Inside {
+		at = 1,
+		act = proc(inside: ^Inside) {
+			inside.closes = close_requests(inside.f.out[:])
+			platform.window_close(&inside.f.p, inside.f.w)
+		},
+	}
+	if !open_with_ticks(&f, t, &inside) {return}
+	defer fixture_close(&f)
+	testing.expect_value(t, platform.dialog_open(&f.p, f.w, {id = 62, pick = .Folder}), nil)
+	platform.window_act(&f.p, f.w, ui.Close_Window{})
+	pump_dialog(&f)
+	testing.expect_value(t, inside.ticks, 1)
+	testing.expect_value(t, inside.closes, 1)
+	testing.expect_value(t, stand_in_shown(), 1)
+	testing.expect(t, !win32.IsWindow(f.hwnd), "the window is destroyed when the pump returns")
+}
+
+// A close that arrives from outside a frame while the dialog is open, as the
+// system's close button sends it, is among the events of the next frame inside
+// the dialog.
+@(test)
+a_close_from_outside_a_frame_while_the_dialog_is_open_reaches_the_next_frame :: proc(t: ^testing.T) {
+	f: Fixture
+	inside := Inside {
+		at = 1,
+		act = proc(inside: ^Inside) {
+			if inside.ticks == 1 {
+				win32.PostMessageW(inside.f.hwnd, win32.WM_CLOSE, 0, 0)
+				inside.at = 2
+				return
+			}
+			inside.closes = close_requests(inside.f.out[:])
+			platform.window_close(&inside.f.p, inside.f.w)
+		},
+	}
+	if !open_with_ticks(&f, t, &inside) {return}
+	defer fixture_close(&f)
+	testing.expect_value(t, platform.dialog_open(&f.p, f.w, {id = 63, pick = .Folder}), nil)
+	pump_dialog(&f)
+	testing.expect_value(t, inside.ticks, 2)
+	testing.expect_value(t, inside.closes, 1)
+	testing.expect(t, !win32.IsWindow(f.hwnd), "the window is destroyed when the pump returns")
 }
 
 // The schedule of the second review: each window closes while its dialog is
