@@ -99,6 +99,7 @@ Observe :: struct {
 	started_ns:    i64, // host.init: trace times count from here
 	captures_dir:  string, // ODGX_CAPTURE, owned: every presented frame is written there
 	script:        Script_Run,
+	scripted:      bool, // ODGX_SCRIPT names a script
 	recorder:      Recorder,
 	finding_sites: [MAX_FINDING_SITES]runtime.Source_Code_Location,
 	finding_count: int,
@@ -124,6 +125,7 @@ observe_init :: proc(h: ^Host) -> Script_Error {
 	}
 	if h.capture_dir != "" {_ = os.make_directory_all(h.capture_dir)}
 	if path, found := os.lookup_env("ODGX_SCRIPT", context.temp_allocator); found && path != "" {
+		o.scripted = true
 		source, read_err := os.read_entire_file(path, context.allocator)
 		if read_err != nil {
 			fmt.eprintfln("odgx: ODGX_SCRIPT: cannot read %s: %v", path, read_err)
@@ -158,9 +160,11 @@ observe_destroy :: proc(h: ^Host) {
 	delete(o.clipboard)
 }
 
+// ODGX_SCRIPT names a script, whatever it holds: a script of comments only
+// still keeps the run from the system's clipboard, focus, and dialogs.
 @(private)
 scripted :: proc(h: ^Host) -> bool {
-	return len(h.observe.script.commands) > 0
+	return h.observe.scripted
 }
 
 // A script has commands left to run.
