@@ -2,6 +2,7 @@
 package platform
 
 import "core:sync"
+import CF "core:sys/darwin/CoreFoundation"
 import NS "vendor:darwin/AppKit"
 import CV "vendor:darwin/CoreVideo"
 
@@ -17,16 +18,24 @@ foreign core_video {
 // callback that runs after a request answers it, because the link calls back
 // only at a refresh of its display. A request made while the link is stopped
 // starts it, and the first callback after that is a refresh after the request.
+//
+// A link stops itself when refresh_callback_rule says so: the callback sets
+// `stop_asked` and signals the platform's idle source, whose perform stops the
+// link on the main thread. The main thread is the only one that starts and
+// stops a link, so a stop never races a start, and the perform runs while
+// the main thread waits in pump with no time limit, without ending that wait.
+// Stopping from the link's own thread would race window_refresh's start.
 Refresh_Clock :: struct {
-	platform:  ^Platform,
-	link:      CV.DisplayLinkRef,
-	display:   u32, // the display the link follows; 0 before it follows one
+	platform:   ^Platform,
+	link:       CV.DisplayLinkRef,
+	display:    u32, // the display the link follows; 0 before it follows one
 	// Atomic. requested counts window_refresh calls, answered the last request
-	// a refresh answered, idle the callbacks since the last request.
-	requested: u64,
-	answered:  u64,
-	idle:      u32,
-	running:   bool, // only the main thread starts and stops the link
+	// a refresh answered.
+	requested:  u64,
+	answered:   u64,
+	stop_asked: bool, // atomic: the callback found the link unused long enough
+	unused:     u32, // only the link's thread reads and writes it
+	running:    bool, // only the main thread reads and writes it
 }
 
 _window_refresh_impl :: proc(p: ^Platform, w: Window) -> rawptr {
@@ -46,7 +55,6 @@ _window_refresh_impl :: proc(p: ^Platform, w: Window) -> rawptr {
 	}
 	clock := win.refresh
 	sync.atomic_add(&clock.requested, 1)
-	sync.atomic_store(&clock.idle, 0)
 	if !clock.running {
 		clock.running = CV.DisplayLinkStart(clock.link) == 0
 	}
@@ -63,11 +71,17 @@ _window_refreshed_impl :: proc(p: ^Platform, w: Window) -> bool {
 refresh_callback :: proc "c" (link: CV.DisplayLinkRef, now: CV.TimeStamp, output: CV.TimeStamp, flags_in: CV.OptionFlags, flags_out: ^CV.OptionFlags, data: rawptr) -> CV.Return {
 	clock := (^Refresh_Clock)(data)
 	requested := sync.atomic_load(&clock.requested)
-	rule := refresh_callback_rule(requested, sync.atomic_load(&clock.answered), sync.atomic_load(&clock.idle))
-	sync.atomic_store(&clock.idle, rule.unused)
+	rule := refresh_callback_rule(requested, sync.atomic_load(&clock.answered), clock.unused)
+	clock.unused = rule.unused
 	if rule.answer {
 		sync.atomic_store(&clock.answered, requested)
 		_wake_impl(clock.platform)
+	}
+	if rule.stop {
+		sync.atomic_store(&clock.stop_asked, true)
+		b := (^AppKit)(clock.platform.backend)
+		CF.RunLoopSourceSignal(b.idle_source)
+		CF.RunLoopWakeUp(b.main_loop)
 	}
 	return 0
 }
@@ -86,11 +100,18 @@ refresh_clock_follow :: proc(clock: ^Refresh_Clock, window: ^NS.Window) {
 	CVDisplayLinkSetCurrentCGDisplay(clock.link, display)
 }
 
-// Called by pump on the main thread: a link with no request for a while stops.
-refresh_clock_idle :: proc(clock: ^Refresh_Clock) {
-	if !clock.running || sync.atomic_load(&clock.idle) < REFRESH_IDLE_CALLBACKS {return}
-	CV.DisplayLinkStop(clock.link)
-	clock.running = false
+// The idle source's perform, on the main thread: stops each link whose
+// callback asked, unless a request arrived since, which the link must answer.
+idle_performed :: proc "c" (info: rawptr) {
+	p := (^Platform)(info)
+	b := (^AppKit)(p.backend)
+	for w in b.windows {
+		clock := w.refresh
+		if clock == nil || !sync.atomic_exchange(&clock.stop_asked, false) {continue}
+		if !clock.running || sync.atomic_load(&clock.requested) != sync.atomic_load(&clock.answered) {continue}
+		CV.DisplayLinkStop(clock.link)
+		clock.running = false
+	}
 }
 
 refresh_clock_stop :: proc(clock: ^Refresh_Clock) {

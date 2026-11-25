@@ -17,5 +17,6 @@ Refresh_Callback :: struct {
 // refresh answered, and `unused` comes from the previous callback.
 refresh_callback_rule :: proc "contextless" (requested, answered: u64, unused: u32) -> Refresh_Callback {
 	if requested > answered {return {answer = true}}
-	return {unused = unused + 1}
+	counted := min(unused + 1, REFRESH_IDLE_CALLBACKS)
+	return {unused = counted, stop = counted == REFRESH_IDLE_CALLBACKS}
 }

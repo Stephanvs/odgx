@@ -42,6 +42,9 @@ AppKit :: struct {
 	// Signaled by wake from any thread. Its perform callback, on the main
 	// thread, posts an application-defined event, which ends pump's wait.
 	wake_source:       CF.RunLoopSourceRef,
+	// Signaled by a display link that found itself unused. Its perform, on the
+	// main thread, stops that link and does not end pump's wait.
+	idle_source:       CF.RunLoopSourceRef,
 	main_loop:         CF.RunLoopRef,
 	windows:           [MAX_WINDOWS]AppKit_Window,
 	// Set only while pump dispatches events.
@@ -162,12 +165,20 @@ _init_impl :: proc(p: ^Platform) -> Error {
 	}
 	b.main_loop = CF.RunLoopGetMain()
 	b.wake_source = CF.RunLoopSourceCreate(nil, 0, &source_context)
-	if b.wake_source == nil {
+	idle_context := CF.RunLoopSourceContext {
+		info    = p,
+		perform = idle_performed,
+	}
+	b.idle_source = CF.RunLoopSourceCreate(nil, 0, &idle_context)
+	if b.wake_source == nil || b.idle_source == nil {
+		if b.wake_source != nil {CF.Release(CF.TypeRef(b.wake_source))}
+		if b.idle_source != nil {CF.Release(CF.TypeRef(b.idle_source))}
 		free(b)
 		return .Init_Failed
 	}
 	// Common modes include the one AppKit runs while it tracks a live resize.
 	CF.RunLoopAddSource(b.main_loop, b.wake_source, CF.kRunLoopCommonModes)
+	CF.RunLoopAddSource(b.main_loop, b.idle_source, CF.kRunLoopCommonModes)
 	p.backend = b
 	return .None
 }
@@ -175,8 +186,10 @@ _init_impl :: proc(p: ^Platform) -> Error {
 _destroy_impl :: proc(p: ^Platform) {
 	b := (^AppKit)(p.backend)
 	discard_pending_input(b)
-	CF.RunLoopSourceInvalidate(b.wake_source)
-	CF.Release(CF.TypeRef(b.wake_source))
+	for source in ([2]CF.RunLoopSourceRef{b.wake_source, b.idle_source}) {
+		CF.RunLoopSourceInvalidate(source)
+		CF.Release(CF.TypeRef(source))
+	}
 	for cursor in b.cursors {cursor->release()}
 	free(b)
 }
@@ -630,9 +643,6 @@ _pump_impl :: proc(p: ^Platform, timeout_ms: i64, waitables: []rawptr, out: ^[dy
 	for &kinds, i in b.pending {
 		for kind in kinds {append(out, Event_Out{window = Window(i + 1), event = ui.Window_Event{kind = kind}})}
 		kinds = {}
-	}
-	for &w in b.windows {
-		if w.refresh != nil {refresh_clock_idle(w.refresh)}
 	}
 
 	// The refresh signals of `waitables` wake the run loop through wake, so the
