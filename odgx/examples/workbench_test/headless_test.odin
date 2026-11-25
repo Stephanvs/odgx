@@ -23,7 +23,8 @@ Fixture :: struct {
 fixture_init :: proc(f: ^Fixture, symbols := 2_000) {
 	ui.keymap_init(&f.km)
 	wb.keymap_build(&f.km)
-	fixtures.init(&f.h, {size = {1280, 800}, keymap = &f.km, icon_font = wb.ICON_FONT})
+	// The keymap follows this OS, so the harness reads "mod" the same way.
+	fixtures.init(&f.h, {size = {1280, 800}, keymap = &f.km, icon_font = wb.ICON_FONT, os = ui.DEFAULT_OS})
 	wb.workbench_init(&f.app, symbol_count = symbols)
 }
 
