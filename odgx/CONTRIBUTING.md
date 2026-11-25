@@ -90,6 +90,31 @@ build/task test
 - `build/task shaders` needs Xcode's Metal toolchain: `xcrun -f metal` must print a path. A build of the library from the same source gives the same bytes, so its hash stays put.
 - `build/task examples` writes each example to `build/` with no extension. A scripted run that nobody should see is `ODGX_HIDDEN=1 ODGX_SCRIPT=<file> build/hello`, with `ODGX_SCALE=1` for a capture at 100 percent.
 
+### On Linux
+
+`tools/linux/` holds what a Linux machine needs, for Nix. `shell.nix` gives clang and LLVM 22, SDL3, Mesa pointed at from the store so that a program finds llvmpipe on NixOS, Xvfb, weston, and setxkbmap. `build-odin.sh` builds Odin at the commit this tree uses and the stb and kb_text_shape libraries that the Odin release ships no Linux build of. The shell puts `ODGX_ODIN_DIR`, or `~/odin`, on the path.
+
+```
+nix-shell tools/linux/shell.nix --run 'bash tools/linux/build-odin.sh ~/odin'
+nix-shell tools/linux/shell.nix
+odin run tools/task -collection:odgx=. -out:build/task -- check
+bash tools/linux/headless.sh x11 odin run tools/task -collection:odgx=. -out:build/task -- test
+bash tools/linux/headless.sh wayland odin run tools/task -collection:odgx=. -out:build/task -- test platform host
+```
+
+- `headless.sh x11|wayland <command>` runs the command under a display server of its own that nobody sees: Xvfb, or weston with its headless backend. `tests/platform` and `tests/host` open windows and need one. The other packages need none: the GPU tests draw through an EGL context with no display.
+- `ODGX_XKB_LAYOUT=de` gives the X11 server a German layout, and `tests/platform` then checks that keys are named by it. `us`, `de`, `fr`, and `ru` have expectations.
+- `SDL_VIDEO_X11_SCALING_FACTOR=1.5` runs X11 windows at 150 percent.
+- A scripted run works as on Windows. `tools/linux/scripts/` holds the scripts the port was checked with:
+
+```
+odin build examples/hello -collection:odgx=. -debug -out:build/hello
+ODGX_HIDDEN=1 ODGX_SCRIPT=tools/linux/scripts/hello.txt bash tools/linux/headless.sh wayland build/hello
+```
+
+- The OpenGL goldens live in `golden/gl/` and are written on Linux with `-- goldens`. They come from Mesa's llvmpipe, so a golden that changes on another Mesa version is worth a look before it is rewritten.
+- The device-loss tests run on Linux with the same define, the host's under a display server.
+
 ## Test behavior
 
 - Put the tests of a package in `tests/<package>/`. A test calls the package the way an application does and compares the result with a literal expected value.
@@ -97,7 +122,7 @@ build/task test
 - Add no procedure to a package only so that a test can call it.
 - A change to rendering needs a picture as evidence: a golden PNG under `tests/gpu/golden/<backend>/` or `tests/text_render/golden/<backend>/`, or a capture under `build/captures/`.
 - A build that compiles proves nothing about behavior. Run the program or the test, and report what it printed or drew.
-- A test that opens a window keeps it hidden and sends input only to that window, with `SendMessageW` or `PostMessageW` on Windows, and on macOS with the window's `sendEvent` and an `NSEvent` made for it. No test injects input into the session, activates a window, or reads or writes the system clipboard. A person may be working on the same desktop.
+- A test that opens a window keeps it hidden and sends input only to that window, with `SendMessageW` or `PostMessageW` on Windows, on macOS with the window's `sendEvent` and an `NSEvent` made for it, and on Linux by pushing events into SDL's own queue under the display server of `tools/linux/headless.sh`. No test injects input into the session, activates a window, or reads or writes the system clipboard. A person may be working on the same desktop.
 - AppKit runs only on the main thread, and `core:testing` runs every test on a thread of its own. So a macOS test that opens a window runs its own test program again with a variable set, and an `@(init)` procedure does the work on the main thread there and prints what it saw. [The platform probe](tests/platform/appkit_darwin.odin) · [The host probe](tests/host/two_windows_darwin.odin)
 - The one exception is a test that needs the compositor to draw its window, such as the resize test in `tests/gpu`. It shows the window cloaked, off the taskbar, and without activating it, so nobody at the desk sees it.
 - A pacing test asserts the rule of the state its display is in. A monitor that sleeps sends no refresh, so such a test first asks whether its display refreshes.

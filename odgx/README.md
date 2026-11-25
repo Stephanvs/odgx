@@ -20,6 +20,17 @@ odin run examples/gallery -collection:odgx=. -out:build/gallery
 
 The Type room gallery is a print specimen editor. Use its Type, Ink, and Glyphs tabs to edit the title, change the ink and paper, and mark glyphs as reviewed. The gallery supplies its own typography, colors, and control faces. The workbench uses the same controls for an editor with a different appearance. [Gallery source](examples/gallery) · [Gallery interaction tests](examples/gallery_test/headless_test.odin) · [Workbench](examples/workbench)
 
+## Run it on Linux
+
+Odgx runs on Linux through SDL3, on Wayland or X11, and draws with OpenGL 3.3. On NixOS the shell in `tools/linux/` gives everything else: clang, SDL3, Mesa, Xvfb, and weston. Build Odin once inside it, then run the gallery from `odgx/`.
+
+```sh
+nix-shell tools/linux/shell.nix --run 'bash tools/linux/build-odin.sh ~/odin'
+nix-shell tools/linux/shell.nix --run 'odin run examples/gallery -collection:odgx=. -out:build/gallery'
+```
+
+On another distribution, install SDL3 and Mesa from its packages, put an Odin of dev-2026-11 or later on the path, and run `vendor/stb/src/build_stb.sh` and `vendor/kb_text_shape/src/build_unix.sh` of that Odin once. [CONTRIBUTING.md](CONTRIBUTING.md) says how to test on a machine with no display.
+
 ## Build a control
 
 Pass a typed application state to `host.open_window`. In the window's build procedure, give each control a name, style its root, and build its children inside the scope. Here a toggle updates the application's boolean before the two labels are built.
@@ -66,7 +77,7 @@ A file or folder dialog never blocks a frame. `ui.dialog_open` asks for one, and
 
 Milestones M0 to M9 are built and run on Windows: the Win32 platform layer, the Direct3D 11 backend, text, the UI core and its widgets, the host, the canvas, and recovery from a lost device. File and folder dialogs work on Windows through `IFileOpenDialog`, and only there. M10 is built on macOS: an AppKit platform layer and a Metal backend, whose captures match the Direct3D ones within 2 per channel. Section 3 of [docs/plan.md](docs/plan.md) says which of their checks pass, what is left, and which checks wait for a person at a Mac.
 
-Linux is not started. Its files in `platform` and `gpu` type-check, and each procedure in them is a stub. A stub stops the program with the message `not yet implemented` and the file and line of the stub.
+Linux runs too (milestone M11): the SDL3 platform and the OpenGL 3.3 backend pass every test package, the OpenGL goldens, and the comparison with the reference renderer under a virtual X11 server and a headless Wayland compositor. The checks that need a person at a Linux desktop wait, and section 3 of the plan lists them.
 
 ## Where to start
 
@@ -102,7 +113,7 @@ uitest ──► ui, text, draw
 | `text` | Fonts, shaping, the glyph cache, the atlas, rasterizers | Only to shape text off the main thread |
 | `ui` | Boxes, layout, input routing, focus, paint, and controls. `button` provides button behavior for caller-defined content. | Yes |
 | `platform` | OS windows, events, wake, the display's refresh signal, clipboard, file and folder dialogs, IME, DPI, title-bar hit tests | No |
-| `gpu` | Rendering a `draw.List` with Direct3D 11 on Windows and Metal on macOS, and a CPU reference renderer for comparisons | No |
+| `gpu` | Rendering a `draw.List` with Direct3D 11 on Windows, Metal on macOS, and OpenGL 3.3 on Linux, and a CPU reference renderer for comparisons | No |
 | `host` | When frames run, wiring, recovery from a lost GPU device | `init`, `open_window`, `run`, `waker`, `window_of`, `destroy` |
 | `uitest` | Driving frames with synthetic input | In tests |
 
