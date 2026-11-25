@@ -27,6 +27,9 @@ SCROLL_LINE :: 20
 //                       or inside interpretKeyEvents adds to typed for the
 //                       press's Key_Event, so sent rises.
 //   unmarkText          commits the composition as it stands, as insertText does.
+//   a button press      on the view, during a composition: commits it as
+//                       unmarkText does and then discards AppKit's marked
+//                       text, before the press goes to the UI.
 //   the seven queries   hasMarkedText, markedRange, selectedRange,
 //                       firstRectForCharacterRange, validAttributesForMarkedText,
 //                       attributedSubstringForProposedRange, and
@@ -35,6 +38,9 @@ SCROLL_LINE :: 20
 //     another field     it names another field, or none: the composition ends,
 //                       AppKit's input context discards its marked text, and
 //                       focused, field, and selection start again from the frame.
+//                       A composition that began after the frame's handled_serial
+//                       stays: the UI gives it to the frame's field, so focused,
+//                       field, and selection start again from the frame around it.
 //     a stale count     its handled_serial is below sent: it has not seen the
 //                       record's last events, so its selection is older than the
 //                       record's, which stands.
@@ -47,6 +53,7 @@ Text_Input :: struct {
 	field:            ui.Id, // which one: Ime_State.field of the frame the record started from
 	// The serial of the last text or composition event sent to the UI.
 	sent:             u64,
+	began:            u64, // the serial of the Compose that began the composition
 	caret:            ui.Rect, // window space: where the candidate window goes
 	selection:        [2]int, // lo <= hi; the composition, if any, starts at lo
 	// The composition, in the platform's allocator; "" when there is none.
@@ -58,6 +65,9 @@ Text_Input :: struct {
 	typed:            strings.Builder,
 	// The press began or ended a composition, so the input method took it.
 	taken:            bool,
+	// The input context is discarding its marked text. What an input method
+	// commits meanwhile belongs to a composition the record already ended.
+	discarding:       bool,
 }
 
 composing :: proc "contextless" (input: ^Text_Input) -> bool {
@@ -151,12 +161,18 @@ view_button :: proc "c" (self: NS.id, cmd: ObjC.SEL, event: ^NS.Event) {
 	p, b, w, win, ok := input_target(self)
 	if !ok {return}
 	context = b.ctx
+	kind := event->type()
+	down := kind == .LeftMouseDown || kind == .RightMouseDown || kind == .OtherMouseDown
+	// As in other text fields on a Mac, a press ends the composition where it
+	// stands, so the press moves a caret in text with no composition.
+	if down && composing(&win.input) {
+		commit_composition(b, w, &win.input)
+		discard_marked_text(win)
+	}
 	button, known := button_of(event)
 	if !known {return}
 	pos := view_point(win, event->locationInWindow())
 	win.pointer = pos
-	kind := event->type()
-	down := kind == .LeftMouseDown || kind == .RightMouseDown || kind == .OtherMouseDown
 	// The application's caption drags the window, and a double click on it
 	// zooms. AppKit tracks that drag, as Windows does for HTCAPTION.
 	if down && button == .Left && win.chrome == .Custom && zone_at(&p.windows[w - 1].published, pos) == .Caption {
@@ -403,7 +419,7 @@ plain_string :: proc(value: NS.id) -> string {
 
 input_insert_text :: proc "c" (self: NS.id, cmd: ObjC.SEL, value: NS.id, replacement: NS.Range) {
 	_, b, w, win, ok := input_target(self)
-	if !ok {return}
+	if !ok || win.input.discarding {return}
 	context = b.ctx
 	text := plain_string(value)
 	input := &win.input
@@ -427,7 +443,7 @@ input_insert_text :: proc "c" (self: NS.id, cmd: ObjC.SEL, value: NS.id, replace
 // it, in UTF-16 code units.
 input_set_marked_text :: proc "c" (self: NS.id, cmd: ObjC.SEL, value: NS.id, selected: NS.Range, replacement: NS.Range) {
 	_, b, w, win, ok := input_target(self)
-	if !ok {return}
+	if !ok || win.input.discarding {return}
 	context = b.ctx
 	text := plain_string(value)
 	input := &win.input
@@ -438,12 +454,14 @@ input_set_marked_text :: proc "c" (self: NS.id, cmd: ObjC.SEL, value: NS.id, sel
 		end_composition(b, input)
 		return
 	}
+	serial := next_serial(input)
+	if !composing(input) {input.began = serial}
 	delete(input.marked, b.allocator)
 	input.marked = strings.clone(text, b.allocator)
 	length := utf16_length(text)
 	lo := clamp(int(selected.location), 0, length)
 	input.marked_selection = {lo, clamp(lo + int(selected.length), lo, length)}
-	emit_input(b, w, ui.Ime_Event{kind = .Compose, text = strings.clone(text, text_allocator(b)), caret = utf16_offset_to_byte(text, lo), serial = next_serial(input)})
+	emit_input(b, w, ui.Ime_Event{kind = .Compose, text = strings.clone(text, text_allocator(b)), caret = utf16_offset_to_byte(text, lo), serial = serial})
 }
 
 // The composition is accepted as it stands.
@@ -451,8 +469,22 @@ input_unmark_text :: proc "c" (self: NS.id, cmd: ObjC.SEL) {
 	_, b, w, win, ok := input_target(self)
 	if !ok || !composing(&win.input) {return}
 	context = b.ctx
-	emit_input(b, w, ui.Ime_Event{kind = .Commit, text = strings.clone(win.input.marked, text_allocator(b)), serial = next_serial(&win.input)})
-	commit_text(b, &win.input, win.input.marked)
+	commit_composition(b, w, &win.input)
+}
+
+commit_composition :: proc(b: ^AppKit, w: Window, input: ^Text_Input) {
+	emit_input(b, w, ui.Ime_Event{kind = .Commit, text = strings.clone(input.marked, text_allocator(b)), serial = next_serial(input)})
+	commit_text(b, input, input.marked)
+}
+
+// Called after the record ended its composition, so an input method that
+// commits on discard finds nothing to commit, and its text is dropped.
+discard_marked_text :: proc(win: ^AppKit_Window) {
+	input_context := win.view->inputContext()
+	if input_context == nil {return}
+	win.input.discarding = true
+	input_context->discardMarkedText()
+	win.input.discarding = false
 }
 
 // `text` replaces the selection, or the composition shown in its place, and
@@ -544,11 +576,9 @@ publish_text_input :: proc(p: ^Platform, index: int, out: ui.Window_Out) {
 	selection := [2]int{min(frame.selection_utf16[0], frame.selection_utf16[1]), max(frame.selection_utf16[0], frame.selection_utf16[1])}
 	input.caret = frame.caret
 	if frame.active != input.focused || frame.field != input.field {
-		// The composition ends before the input context hears of it, so an input
-		// method that commits on discard finds nothing to commit.
-		if composing(input) {
+		if composing(input) && !(frame.active && input.began > frame.handled_serial) {
 			end_composition(b, input)
-			if context_ := w.view->inputContext(); context_ != nil {context_->discardMarkedText()}
+			discard_marked_text(w)
 		}
 		input.focused, input.field = frame.active, frame.field
 		input.selection = selection if frame.active else {}
