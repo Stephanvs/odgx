@@ -63,10 +63,10 @@ hold_thread :: proc(point: platform.Dialog_Point, touch: platform.Dialog_Touch) 
 		win32.WaitForSingleObject(hold.go, HOLD_TIMEOUT_MS)
 		switch point {
 		case .Before_Show:
-			hold.owner_alive = bool(win32.IsWindow(touch.owner))
-			hold.owner_visible = bool(win32.IsWindowVisible(touch.owner))
+			hold.owner_alive = bool(win32.IsWindow(win32.HWND(touch.owner)))
+			hold.owner_visible = bool(win32.IsWindowVisible(win32.HWND(touch.owner)))
 		case .Before_Wake:
-			hold.wake_set = bool(win32.SetEvent(touch.wake))
+			hold.wake_set = bool(win32.SetEvent(win32.HANDLE(touch.wake)))
 			hold.wake_error = win32.GetLastError()
 		}
 	}

@@ -227,7 +227,7 @@ dialog_thread :: proc "system" (parameter: rawptr) -> win32.DWORD {
 	context.allocator = runtime.heap_allocator()
 	job.outcome = show_dialog(job)
 	sync.atomic_store(&job.done, true)
-	when ODIN_TEST {if dialog_hold != nil {dialog_hold(.Before_Wake, {job.owner, job.wake})}}
+	when ODIN_TEST {if dialog_hold != nil {dialog_hold(.Before_Wake, {rawptr(job.owner), rawptr(job.wake)})}}
 	// Also when cancelled: the pump destroys a parked window once this is done.
 	win32.SetEvent(job.wake)
 	release_dialog(job)
@@ -270,7 +270,7 @@ show_dialog :: proc(job: ^Dialog_Job) -> ui.Dialog_Outcome {
 	if sync.atomic_load(&job.cancelled) {return .Cancelled}
 	shown: win32.HRESULT
 	when ODIN_TEST {
-		if dialog_hold != nil {dialog_hold(.Before_Show, {job.owner, job.wake})}
+		if dialog_hold != nil {dialog_hold(.Before_Show, {rawptr(job.owner), rawptr(job.wake)})}
 		shown = HRESULT_CANCELLED
 	} else {
 		shown = dialog->Show(job.owner)
