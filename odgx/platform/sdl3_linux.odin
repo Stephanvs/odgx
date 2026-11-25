@@ -71,6 +71,7 @@ Sdl_Window :: struct {
 	restore_size:  ui.Logical, // a hidden window's size before its emulated maximize
 	caption_press: ui.Hit_Zone, // the caption button a left press began on; Client while there is none
 	text_input:    bool, // SDL_StartTextInput is on
+	text_input_area: sdl.Rect, // the caret area last given to SDL_SetTextInputArea; zero while text input is off
 	composing:     bool, // an input method shows a composition that is neither committed nor cancelled
 	refresh:       Refresh_Request,
 }
@@ -361,15 +362,19 @@ _window_publish_impl :: proc(p: ^Platform, state: ^Window_State, out: ui.Window_
 		_ = sdl.SetCursor(b.cursors[out.cursor])
 		b.cursor = out.cursor
 	}
-	if out.ime == state.published.ime {return}
 	win := &b.windows[window_index(p, state)]
 	if out.ime.active != state.published.ime.active {start_text_input(win, out.ime.active)}
-	if out.ime.active {
-		r := draw.rect_to_target(out.ime.caret, state.info.scale)
-		density := win.density
-		area := sdl.Rect{i32(r.min.x / density), i32(r.min.y / density), i32((r.max.x - r.min.x) / density + 0.5), i32((r.max.y - r.min.y) / density + 0.5)}
-		_ = sdl.SetTextInputArea(window, &area, 0)
+	if !out.ime.active {
+		win.text_input_area = {}
+		return
 	}
+	// The area is in window coordinates, so a change of scale alone moves it.
+	r := draw.rect_to_target(out.ime.caret, state.info.scale)
+	density := win.density
+	area := sdl.Rect{i32(r.min.x / density), i32(r.min.y / density), i32((r.max.x - r.min.x) / density + 0.5), i32((r.max.y - r.min.y) / density + 0.5)}
+	if area == win.text_input_area {return}
+	win.text_input_area = area
+	_ = sdl.SetTextInputArea(window, &area, 0)
 }
 
 _surface_target_impl :: proc(state: ^Window_State) -> gpu.Target {
