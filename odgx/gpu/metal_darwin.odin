@@ -423,6 +423,12 @@ finish_in_flight :: proc(b: ^Metal_Device) {
 	if b.in_flight == nil {return}
 	b.in_flight->waitUntilCompleted()
 	if b.in_flight->status() == .Error {b.failed = true}
+	when SIMULATE_DEVICE_LOSS {
+		if simulated_command_failures > 0 {
+			simulated_command_failures -= 1
+			b.failed = true
+		}
+	}
 	release(&b.in_flight)
 }
 
