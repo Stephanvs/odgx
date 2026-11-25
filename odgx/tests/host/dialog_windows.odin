@@ -301,6 +301,78 @@ a_script_of_comments_only_keeps_a_dialog_request_from_the_platform :: proc(t: ^t
 	testing.expect_value(t, stand_in_shown(), 0)
 }
 
+@(private = "file")
+SECOND_DIALOG :: ui.Id(6)
+
+// The first window asks for a folder and opens a second window, which asks for
+// one too. Once the second has its answer, the first one's dialog is cancelled:
+// from a frame inside the stand-in, or by the script.
+@(private = "file")
+Two_Askers :: struct {
+	h:       ^host.Host,
+	asked:   [2]bool,
+	answers: [2]Maybe(ui.Dialog_Outcome),
+}
+
+@(private = "file")
+build_first_asker :: proc(cx: ^ui.Context, app: ^Two_Askers) {
+	if answer, ok := ui.dialog_answer(cx, FOLDER_DIALOG); ok {
+		app.answers[0] = answer.outcome
+		app.h.quit = true
+	}
+	if !app.asked[0] {
+		ui.dialog_open(cx, {id = FOLDER_DIALOG, pick = .Folder})
+		ui.open_window(cx, {title = "dialog-second", size = {240, 120}}, app, build_second_asker)
+		app.asked[0] = true
+	}
+	ui.label(cx, "first")
+	if !ui.settling(cx) && stand_in_showing() && app.answers[1] != nil {stand_in_answer(.Cancelled)}
+	if app.answers[0] == nil {ui.request_frame(cx)}
+}
+
+@(private = "file")
+build_second_asker :: proc(cx: ^ui.Context, app: ^Two_Askers) {
+	if answer, ok := ui.dialog_answer(cx, SECOND_DIALOG); ok {app.answers[1] = answer.outcome}
+	if !app.asked[1] {
+		ui.dialog_open(cx, {id = SECOND_DIALOG, pick = .Folder})
+		app.asked[1] = true
+	}
+	ui.label(cx, "second")
+}
+
+// One dialog request is open per host. While the first window's waits, the
+// second window's is answered Busy, whether the platform would show the dialog
+// or a script would answer it: both runs get the same answers.
+@(test)
+a_second_window_asking_while_a_request_is_open_is_answered_busy_with_or_without_a_script :: proc(t: ^testing.T) {
+	sync.mutex_lock(&window_tests)
+	defer sync.mutex_unlock(&window_tests)
+	for with_script in ([]bool{false, true}) {
+		if with_script {
+			if !script_env(t, "dialog-two-windows", "wait 300\ndialog-cancel\nwait 50\nquit\n") {return}
+		}
+		h: host.Host
+		init_err := host.init(&h, {app_name = "host test", wait_for_hardware = true})
+		if !testing.expectf(t, init_err == nil, "host.init: %v", init_err) {
+			script_env_clear()
+			return
+		}
+		h.platform_layer.desc.hidden = true
+		stand_in_reset()
+		app := Two_Askers {
+			h = &h,
+		}
+		_, open_err := host.open_window(&h, {title = "dialog-first", size = {240, 120}}, &app, build_first_asker)
+		run_err: host.Error
+		if testing.expectf(t, open_err == nil, "host.open_window: %v", open_err) {run_err = host.run(&h)}
+		host.destroy(&h)
+		script_env_clear()
+		testing.expectf(t, run_err == nil, "host.run: %v", run_err)
+		testing.expect_value(t, fmt.tprint(app.answers), `["Cancelled", "Busy"]`)
+		testing.expect_value(t, stand_in_shown(), 0 if with_script else 1)
+	}
+}
+
 // The script's `dialog` command with a relative path answers with that path
 // made absolute against the working directory, as the OS's dialog would give it.
 @(test)
