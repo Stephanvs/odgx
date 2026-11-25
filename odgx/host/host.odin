@@ -692,10 +692,11 @@ run_frame :: proc(h: ^Host, slot: ^Window_Slot, reasons: Frame_Reasons) {
 // queues its answer, so the window stays due and the answer runs next. A
 // scripted run keeps its clipboard in the host and never touches the system's.
 //
-// A dialog request is answered at once when the window has one open, or the
-// platform has one of any window (Busy), or the OS cannot show one (Failed).
-// Otherwise it waits for the platform's answer, or in a scripted or hidden run
-// for the script's `dialog` command: such a run never shows a dialog.
+// A host has at most one dialog request open, whoever answers it: a request
+// while any window's request waits is answered Busy at once, as is one the
+// OS cannot show (Failed). Otherwise it waits for the platform's answer, or in
+// a scripted or hidden run for the script's `dialog` command: such a run never
+// shows a dialog.
 @(private)
 apply_actions :: proc(h: ^Host, slot: ^Window_Slot, actions: []ui.Window_Action) {
 	for action in actions {
@@ -717,7 +718,7 @@ apply_actions :: proc(h: ^Host, slot: ^Window_Slot, actions: []ui.Window_Action)
 			append(&slot.events, ui.Clipboard_Event{target = a.target, text = text})
 		case ui.Dialog_Open:
 			answer: Maybe(ui.Dialog_Outcome)
-			if slot.dialog != 0 {
+			if dialog_waiting(h) {
 				answer = .Busy
 			} else if !scripted(h) && !h.observe.hidden {
 				answer = platform.dialog_open(&h.platform_layer, slot.os, a)
@@ -735,6 +736,14 @@ apply_actions :: proc(h: ^Host, slot: ^Window_Slot, actions: []ui.Window_Action)
 			}
 		}
 	}
+}
+
+@(private)
+dialog_waiting :: proc(h: ^Host) -> bool {
+	for slot in h.windows {
+		if slot.alive && slot.dialog != 0 {return true}
+	}
+	return false
 }
 
 @(private)
