@@ -171,14 +171,16 @@ dialog_request :: proc(h: ^Harness) -> (request: ui.Dialog_Open, open: bool) {
 
 // Answers the waiting dialog request as a person who chose `paths`. A relative
 // path is made absolute against the working directory, as ui.Dialog_Event
-// requires. The next `run` delivers the answer. No request waiting ends the
-// test: the test is wrong.
+// requires. Of more than ui.MAX_DIALOG_PATHS paths the answer carries the
+// first ones, as a platform's does. The next `run` delivers the answer. No
+// request waiting ends the test: the test is wrong.
 dialog_choose :: proc(h: ^Harness, paths: ..string) {
 	request, open := h.dialog.?
 	ensure(open, "uitest.dialog_choose: no dialog request is waiting")
 	ensure(len(paths) > 0, "uitest.dialog_choose: a choice holds one path or more")
-	absolute := make([]string, len(paths), context.temp_allocator)
-	for path, i in paths {
+	kept := paths[:min(len(paths), ui.MAX_DIALOG_PATHS)]
+	absolute := make([]string, len(kept), context.temp_allocator)
+	for path, i in kept {
 		made, err := os.get_absolute_path(path, context.temp_allocator)
 		ensure(err == nil, "uitest.dialog_choose: the path cannot be made absolute")
 		absolute[i] = made

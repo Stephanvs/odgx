@@ -124,6 +124,27 @@ a_relative_path_chosen_in_a_test_arrives_absolute :: proc(t: ^testing.T) {
 	testing.expect_value(t, picker.shown, fmt.tprintf("Chosen %s\\repo\\sub", working))
 }
 
+// A test that chooses more than MAX_DIALOG_PATHS paths gets the first ones,
+// as the platform gives them.
+@(test)
+a_choice_of_more_than_max_dialog_paths_arrives_with_the_first_ones :: proc(t: ^testing.T) {
+	h: uitest.Harness
+	fixtures.init(&h)
+	defer uitest.destroy(&h)
+	picker: Picker
+	defer delete(picker.shown)
+	uitest.run(&h, &picker, picker_build)
+	click_open(&h, &picker)
+	paths := make([]string, ui.MAX_DIALOG_PATHS + 1, context.temp_allocator)
+	for &path, i in paths {path = fmt.tprintf("C:\\chosen\\%d", i)}
+	uitest.dialog_choose(&h, ..paths)
+	uitest.run(&h, &picker, picker_build)
+	chosen := strings.split(strings.trim_prefix(picker.shown, "Chosen "), ";", context.temp_allocator)
+	testing.expect_value(t, len(chosen), 1024)
+	testing.expect_value(t, chosen[0], "C:\\chosen\\0")
+	testing.expect_value(t, chosen[len(chosen) - 1], "C:\\chosen\\1023")
+}
+
 @(test)
 an_answer_for_another_request_is_not_read_as_this_one :: proc(t: ^testing.T) {
 	h: uitest.Harness
