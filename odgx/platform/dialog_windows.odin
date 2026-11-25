@@ -11,8 +11,9 @@ import "odgx:ui"
 // messages, and the owner's MODAL_TIMER, the timer of live resize, calls
 // Desc.on_modal_tick from it, so frames, wakes, and animation go on. A close
 // reaches the dialog from such a frame: window_close of its owner,
-// dialog_close, and destroy call IFileDialog.Close and mark what they wanted,
-// and pump does that once Show has returned.
+// dialog_close, and destroy close it on this thread, through IFileDialog.Close
+// and the WM_CLOSE of its close button, and mark what they wanted, and pump
+// does that once Show has returned.
 //
 // Everything here is private to the package except the test build's stand-in
 // for Show, which a test drives (see Dialog_Stand_In).
@@ -80,16 +81,44 @@ enter_apartment :: proc(b: ^Win32) -> bool {
 }
 
 // Ends the dialog: one not yet shown is never shown, and an open one closes,
-// so Show returns once the message being dispatched is done.
+// so Show returns soon after the message being dispatched is done. Close ends
+// a dialog that is still setting itself up, but one that shows stays open
+// after a Close from a timer's message, as tests/platform/dialog_desktop
+// measured. So the dialog's window also gets the WM_CLOSE its close button
+// would send.
 @(private)
 end_dialog :: proc(b: ^Win32) {
 	d := &b.dialog
 	if d.stage == .None || d.ended {return}
 	d.ended = true
 	when !ODIN_TEST {
-		if d.native != nil {d.native->Close(HRESULT_CANCELLED)}
+		if d.native == nil {return}
+		d.native->Close(HRESULT_CANCELLED)
+		window: ^IOleWindow
+		if win32.FAILED(d.native->QueryInterface(IID_IOleWindow, (^rawptr)(&window))) {return}
+		defer window->Release()
+		hwnd: win32.HWND
+		if win32.SUCCEEDED(window->GetWindow(&hwnd)) && hwnd != nil {win32.PostMessageW(hwnd, win32.WM_CLOSE, 0, 0)}
 	}
 }
+
+// What the shell's dialog implements to give its own window. Odin's bindings
+// have no IOleWindow.
+@(private)
+IOleWindow :: struct #raw_union {
+	#subtype IUnknown: win32.IUnknown,
+	using Vtbl: ^IOleWindowVtbl,
+}
+
+@(private)
+IOleWindowVtbl :: struct {
+	using IUnknownVtbl:   win32.IUnknownVtbl,
+	GetWindow:            proc "system" (this: ^IOleWindow, hwnd: ^win32.HWND) -> win32.HRESULT,
+	ContextSensitiveHelp: proc "system" (this: ^IOleWindow, enter: win32.BOOL) -> win32.HRESULT,
+}
+
+@(private)
+IID_IOleWindow := &win32.GUID{0x00000114, 0x0000, 0x0000, {0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46}}
 
 // For window_close. A dialog of the window that is not shown yet is
 // forgotten. One that shows is ended, and Show still holds the window: it
