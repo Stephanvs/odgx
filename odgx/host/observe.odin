@@ -205,7 +205,7 @@ ms_since :: proc(h: ^Host, now_ns: i64) -> f64 {
 // The commands that wait until the window's queued events have run: a capture
 // shows them drawn, and a quit does not drop them.
 @(private)
-AFTER_QUEUED_EVENTS :: bit_set[Script_Op]{.Capture, .Quit}
+AFTER_QUEUED_EVENTS :: bit_set[Script_Op]{.Capture, .Dialog, .Dialog_Cancel, .Quit}
 
 // Runs the script's commands that are due. Called at the end of a tick, after
 // the frames.
@@ -243,11 +243,31 @@ script_step :: proc(h: ^Host, now_ns: i64) {
 				path, _ = filepath.join({h.observe.captures_dir, path}, context.temp_allocator)
 			}
 			capture_window(h, slot, path)
+		case .Dialog, .Dialog_Cancel:
+			answer_dialog(h, slot, c)
 		case .Quit:
 			h.quit = true
 			return
 		}
 	}
+}
+
+// Answers the window's open dialog request from the script. A command with
+// no request open says so on stderr and does nothing else.
+@(private)
+answer_dialog :: proc(h: ^Host, slot: ^Window_Slot, c: Script_Command) {
+	if slot.dialog == 0 {
+		fmt.eprintfln("odgx: ODGX_SCRIPT: %s: the window has no dialog open", script_format(c))
+		return
+	}
+	answer := ui.Dialog_Event{id = slot.dialog, outcome = .Cancelled}
+	if c.op == .Dialog {
+		answer.outcome = .Chosen
+		answer.paths = make([]string, 1, event_allocator(h))
+		answer.paths[0] = c.text
+	}
+	slot.dialog = 0
+	append(&slot.events, answer)
 }
 
 @(private)

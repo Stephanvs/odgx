@@ -19,6 +19,10 @@ import "odgx:ui"
 //                             syntax: "enter", "ctrl-s", "ctrl-k ctrl-o"
 //   capture <file>            the window's presented frame as a PNG, once its queued
 //                             events have run; relative to ODGX_CAPTURE when set
+//   dialog <path>             once the window's queued events have run, answer its
+//                             open dialog request with this one path, as if the person
+//                             chose it; a run with a script never shows a dialog
+//   dialog-cancel             the same, answered as if the person cancelled
 //   quit                      once the window's queued events have run, stop the
 //                             loop, so `run` returns; the windows close in `destroy`
 //
@@ -35,6 +39,8 @@ Script_Op :: enum u8 {
 	Type,
 	Key,
 	Capture,
+	Dialog,
+	Dialog_Cancel,
 	Quit,
 }
 
@@ -61,6 +67,8 @@ SCRIPT_OPS := [Script_Op]struct {
 	.Type    = {"type", .Text},
 	.Key     = {"key", .Text},
 	.Capture = {"capture", .Text},
+	.Dialog  = {"dialog", .Text},
+	.Dialog_Cancel = {"dialog-cancel", .None},
 	.Quit    = {"quit", .None},
 }
 
@@ -69,7 +77,7 @@ Script_Command :: struct {
 	ms:    i64, // wait
 	pos:   ui.Logical, // move, click, down, up, scroll
 	delta: ui.Logical, // scroll
-	text:  string, // type, key, capture
+	text:  string, // type, key, capture, dialog
 }
 
 Script_Error :: enum u8 {

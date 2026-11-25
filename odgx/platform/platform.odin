@@ -39,6 +39,10 @@
 //                            of the window's display (D3DKMTWaitForVerticalBlankEvent, bound here)
 //                            each time it is asked, and signals an event that pump waits on when
 //                            the wait gave evidence of a refresh
+//   dialog_windows.odin      dialog_open: IFileOpenDialog on a thread of its own in a single-threaded
+//                            apartment, owned by the window; pump delivers its answer; closing the
+//                            window sends the dialog WM_CLOSE and waits for the thread
+//   dialog_darwin.odin, dialog_linux.odin  stubs of dialog_open, like the rest of those ports
 //   win32_imm_windows.odin   imm32 bindings Odin does not ship: ImmGetContext, ImmReleaseContext,
 //                            ImmGetCompositionStringW, ImmSetCompositionWindow, ImmSetCandidateWindow,
 //                            ImmAssociateContextEx (the input method is off while no text field
@@ -250,6 +254,19 @@ clipboard_read :: proc(p: ^Platform, allocator := context.allocator) -> (text: s
 
 clipboard_write :: proc(p: ^Platform, s: string) {
 	_clipboard_write_impl(p, s)
+}
+
+// Shows the OS's file or folder dialog for window `w` and returns at once:
+// the dialog runs on a thread of its own, so pump and the window's frames go
+// on while it is open. A later pump delivers the answer as a ui.Dialog_Event
+// for `w`. Returns nil when the dialog started, or else the outcome to answer
+// with at once: Busy while `w` has a dialog open, Failed when the OS cannot
+// start one or Desc.hidden is set. Closing `w` cancels its dialog, and no
+// answer comes for it then. The request's strings are copied.
+dialog_open :: proc(p: ^Platform, w: Window, request: ui.Dialog_Open) -> Maybe(ui.Dialog_Outcome) {
+	window_state(p, w)
+	if p.desc.hidden {return .Failed}
+	return _dialog_open_impl(p, w, request)
 }
 
 // Double-click time, caret blink rate, and drag threshold from the OS.

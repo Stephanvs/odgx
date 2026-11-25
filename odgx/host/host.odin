@@ -116,6 +116,8 @@ Window_Slot :: struct {
 	// for the next refresh, whose signal this is (nil when the platform has none).
 	refresh_asked:  bool,
 	refresh_signal: rawptr,
+	// The id of the window's dialog request that has no answer yet; 0 = none.
+	dialog:         ui.Id,
 }
 
 Desc :: struct {
@@ -551,9 +553,11 @@ deliver_inbox :: proc(h: ^Host) {
 		}
 		record_event(h, item.event, now)
 		e, is_window_event := item.event.(ui.Window_Event)
+		answer, is_answer := item.event.(ui.Dialog_Event)
 		// While a script plays, it is the only input: a person's pointer
 		// crossing the window must not change what the script sees.
-		if !is_window_event && script_playing(h) {continue}
+		if !is_window_event && !is_answer && script_playing(h) {continue}
+		if is_answer && answer.id == slot.dialog {slot.dialog = 0}
 		if is_window_event {
 			switch e.kind {
 			case .Close_Requested:
@@ -685,6 +689,11 @@ run_frame :: proc(h: ^Host, slot: ^Window_Slot, reasons: Frame_Reasons) {
 // The frame's one-shot requests, in order, after the frame. A clipboard read
 // queues its answer, so the window stays due and the answer runs next. A
 // scripted run keeps its clipboard in the host and never touches the system's.
+//
+// A dialog request is answered at once when the window has one open (Busy) or
+// the OS cannot show one (Failed). Otherwise it waits for the platform's
+// answer, or in a scripted or hidden run for the script's `dialog` command:
+// such a run never shows a dialog.
 @(private)
 apply_actions :: proc(h: ^Host, slot: ^Window_Slot, actions: []ui.Window_Action) {
 	for action in actions {
@@ -704,6 +713,18 @@ apply_actions :: proc(h: ^Host, slot: ^Window_Slot, actions: []ui.Window_Action)
 				text, _ = platform.clipboard_read(&h.platform_layer, event_allocator(h))
 			}
 			append(&slot.events, ui.Clipboard_Event{target = a.target, text = text})
+		case ui.Dialog_Open:
+			answer: Maybe(ui.Dialog_Outcome)
+			if slot.dialog != 0 {
+				answer = .Busy
+			} else if !scripted(h) && !h.observe.hidden {
+				answer = platform.dialog_open(&h.platform_layer, slot.os, a)
+			}
+			if outcome, now := answer.?; now {
+				append(&slot.events, ui.Dialog_Event{id = a.id, outcome = outcome})
+			} else {
+				slot.dialog = a.id
+			}
 		case ui.Minimize_Window, ui.Toggle_Maximize, ui.Close_Window:
 			platform.window_act(&h.platform_layer, slot.os, action)
 		case ui.Open_Window:

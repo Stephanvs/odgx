@@ -92,6 +92,7 @@ Win32_Window :: struct {
 	in_size_move:   bool, // between WM_ENTERSIZEMOVE and WM_EXITSIZEMOVE
 	composing:      bool, // an input method shows a composition that is neither committed nor cancelled
 	refresh:        ^Refresh_Clock, // started by the first window_refresh
+	dialog:         ^Dialog_Job, // the open file or folder dialog; nil = none
 }
 
 Tracking :: enum u8 {
@@ -451,6 +452,7 @@ HIT_CODES := [ui.Hit_Zone]win32.LRESULT {
 _window_close_impl :: proc(p: ^Platform, closed: Window) {
 	b := (^Win32)(p.backend)
 	if clock := b.windows[closed - 1].refresh; clock != nil {stop_refresh_clock(clock)}
+	cancel_dialog(&b.windows[closed - 1])
 	win32.DestroyWindow(win32.HWND(p.windows[closed - 1].native))
 	b.pending[closed - 1] = {}
 	kept := 0
@@ -482,6 +484,7 @@ _pump_impl :: proc(p: ^Platform, timeout_ms: i64, waitables: []rawptr, out: ^[dy
 		append(out, Event_Out{window = event.window, event = event_with_text_in(event.event, event_allocator, b.allocator)})
 	}
 	b.pending_input_len = 0
+	deliver_dialogs(b, out, event_allocator)
 	for &kinds, i in b.pending {
 		for kind in kinds {append(out, Event_Out{window = Window(i + 1), event = ui.Window_Event{kind = kind}})}
 		kinds = {}
@@ -513,6 +516,7 @@ _pump_impl :: proc(p: ^Platform, timeout_ms: i64, waitables: []rawptr, out: ^[dy
 		win32.TranslateMessage(&msg)
 		win32.DispatchMessageW(&msg)
 	}
+	deliver_dialogs(b, out, event_allocator)
 }
 
 // Lets the host run due frames while Windows holds the thread in a loop of its
