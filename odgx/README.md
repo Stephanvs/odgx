@@ -51,10 +51,13 @@ Pass `host.Desc.theme` for the window clear color, fallback text, icon and borde
 | Browse rows or switch documents | `uniform_list` and `list_item`, `tab_bar`, `tab`, and `tab_close` |
 | Open an overlay | `context_menu` and `menu_item`, `modal`, `tooltip` |
 | Compose a window | `div`, `h_flex`, `v_flex`, `label`, `icon`, `divider`, `spacer`, `canvas`, `title_bar`, and `caption_region` |
+| Ask the OS for a file or folder | `dialog_open`, then `dialog_answer` in a later frame |
+
+A file or folder dialog never blocks a frame. `ui.dialog_open` asks for one, and the window keeps drawing while it is open. `ui.dialog_answer` returns the chosen paths, or that the person cancelled, in the frame the answer arrives. A window has one dialog open at most, and a second request is answered `Busy` at once. A headless test answers a request with `uitest.dialog_choose` or `uitest.dialog_cancel`, and a script with `dialog <path>` or `dialog-cancel`. [Example](examples/open_folder/open_folder.odin)
 
 ## Status
 
-Milestones M0 to M9 are built and run on Windows: the Win32 platform layer, the Direct3D 11 backend, text, the UI core and its widgets, the host, the canvas, and recovery from a lost device. Section 3 of [docs/plan.md](docs/plan.md) says which of their checks pass and what is left.
+Milestones M0 to M9 are built and run on Windows: the Win32 platform layer, the Direct3D 11 backend, text, the UI core and its widgets, the host, the canvas, and recovery from a lost device. File and folder dialogs work on Windows through `IFileOpenDialog`. Section 3 of [docs/plan.md](docs/plan.md) says which of their checks pass and what is left.
 
 macOS and Linux are not started. Their files in `platform` and `gpu` type-check, and each procedure in them is a stub. A stub stops the program with the message `not yet implemented` and the file and line of the stub.
 
@@ -67,6 +70,7 @@ macOS and Linux are not started. Their files in `platform` and `gpu` type-check,
    - [hello](examples/hello/hello.odin): a window, a label, a button that counts clicks.
    - [workbench](examples/workbench/workbench.odin): editor chrome in the manner of Zed, with a 100,000-row list and a command palette.
    - [graph_view](examples/graph_view/graph_view.odin): pan and zoom over 50,000 nodes and 150,000 edges, loaded on a background thread.
+   - [open_folder](examples/open_folder/open_folder.odin): asks the OS for a folder and shows the answer.
    - [hello_test](examples/hello_test/headless_test.odin): hello driven by synthetic input, with its outline compared with a checked-in one.
    - [workbench_test](examples/workbench_test/headless_test.odin): the workbench driven by synthetic input, with no window and no GPU.
    - [graph_view_test](examples/graph_view_test/headless_test.odin): the graph view driven by synthetic input while its real loader thread streams the graph.
@@ -90,7 +94,7 @@ uitest ──► ui, text, draw
 | `draw` | Pixels: geometry, units (logical pixels have a type of their own), color, the 64-byte `Instance`, the per-frame `List`, retained layers, the camera | Only by code that draws on a canvas |
 | `text` | Fonts, shaping, the glyph cache, the atlas, rasterizers | Only to shape text off the main thread |
 | `ui` | Boxes, layout, input routing, focus, paint, and controls. `button` provides button behavior for caller-defined content. | Yes |
-| `platform` | OS windows, events, wake, the display's refresh signal, clipboard, IME, DPI, title-bar hit tests | No |
+| `platform` | OS windows, events, wake, the display's refresh signal, clipboard, file and folder dialogs, IME, DPI, title-bar hit tests | No |
 | `gpu` | Rendering a `draw.List` with Direct3D 11 on Windows and a CPU reference renderer for comparisons | No |
 | `host` | When frames run, wiring, recovery from a lost GPU device | `init`, `open_window`, `run`, `waker`, `window_of`, `destroy` |
 | `uitest` | Driving frames with synthetic input | In tests |
