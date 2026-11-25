@@ -35,6 +35,18 @@ LABEL_MIN_ZOOM_LOG2 :: -0.7 // labels 8 logical px tall; smaller distance-field 
 MAX_LABELS :: 1_500 // and never draw more than this many in a frame
 ZOOM_PER_SCROLL_PX :: 1.0 / 400.0 // log2 zoom per pixel of scroll
 CELL :: 512.0 // spatial grid cell size, world units
+// The printable ASCII characters but the space. Those of the names come first,
+// because the frame that merges the first batch already shows names. The rest
+// take turns, a small letter, a capital, and a sign, so that the costly glyphs
+// (g, $, %, &, @, {) do not fall in one frame.
+LABEL_CHARACTERS :: "symbol_0123456789" + "aA!cB\"dC#eD$fE%gF&hG'iH(jI)kJ*nK+pL,qM-rN.tO/uP:vQ;wR<xS=zT>U?V@W[X\\Y]Z^`{|}~"
+// Distance-field glyphs made ahead in each frame. A glyph takes 0.03 to 1.5 ms,
+// so two in a frame that merges a batch keep it under 4 ms. A frame before the
+// first batch draws next to nothing and makes more, so that the glyphs of the
+// names are ready when the first batch is shown. The window's first frame makes
+// none: work added to it made the rest of it take up to 6 ms instead of 0.6.
+GLYPHS_PER_FRAME :: 2
+GLYPHS_PER_EMPTY_FRAME :: 4
 
 Node :: struct {
 	pos:   [2]f32, // world units, top-left corner
@@ -68,6 +80,7 @@ View :: struct {
 	camera:    draw.Camera, // the zero camera is the identity: no offset, zoom 1
 	hovered:   int, // node index, -1 when none
 	selected:  int,
+	unmade:    int, // label glyphs not made ahead yet, -1 before the first call
 	inbox:     chan.Chan(Batch),
 	store:     ^draw.Retained_Store,
 	allocator: mem.Allocator, // the graph's, and every batch's: the loader allocates, the main thread frees
@@ -138,7 +151,14 @@ graph_build :: proc(cx: ^ui.Context, v: ^View) {
 	// 1. Merge what the loader produced, a bounded amount per frame, so input is
 	//    never stuck behind a large merge. This is work, not a reaction to input,
 	//    so it is skipped when a frame is being built a second time.
+	//    The glyphs of the labels are made the same way, a few in each frame
+	//    that runs anyway, before a label needs them. A frame that draws a
+	//    glyph not made yet makes it then, so no label waits for this.
 	if !ui.settling(cx) {
+		if v.unmade != 0 && cx.frame > 1 {
+			count := GLYPHS_PER_EMPTY_FRAME if len(v.graph.nodes) == 0 else GLYPHS_PER_FRAME
+			v.unmade = text.prepare_sdf_glyphs(cx.desc.text_system, LABEL_CHARACTERS, .Mono, count)
+		}
 		for _ in 0 ..< MAX_MERGES_PER_FRAME {
 			b, ok := chan.try_recv(v.inbox)
 			if !ok {break}
@@ -325,6 +345,7 @@ view_init :: proc(v: ^View, store: ^draw.Retained_Store, allocator := context.al
 	v.store = store
 	v.allocator = allocator
 	v.hovered, v.selected = -1, -1
+	v.unmade = -1
 	err: draw.Error
 	v.graph.node_layer, err = draw.retained_create(store, NODE_COUNT)
 	if err != .None {return false}
