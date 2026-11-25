@@ -11,16 +11,24 @@ import "core:fmt"
 import "core:mem"
 import "core:os"
 import "core:strings"
+import ObjC "core:sys/darwin/ObjectiveC"
 import "core:testing"
 import NS "vendor:darwin/AppKit"
 import "odgx:platform"
 import "odgx:ui"
+import "odgx:uitest"
+import fixtures "odgx:tests"
 
 TEXT_INPUT_PROBE_VARIABLE :: "ODGX_TEXT_INPUT_PROBE"
 
 @(test)
 every_text_input_answer_follows_each_step_of_the_table :: proc(t: ^testing.T) {
 	run_text_input_probe(t, "table")
+}
+
+@(test)
+a_click_during_a_composition_in_real_text_fields :: proc(t: ^testing.T) {
+	run_text_input_probe(t, "form")
 }
 
 @(test)
@@ -60,6 +68,8 @@ text_input_probe_on_the_main_thread :: proc "contextless" () {
 	switch name {
 	case "table":
 		probe_table()
+	case "form":
+		probe_form()
 	case "press_and_hold":
 		probe_press_and_hold()
 	case "leak":
@@ -108,6 +118,14 @@ Press :: struct {
 	key_code:   u16,
 }
 
+// A press and a release of the left button, sent to the view as AppKit delivers
+// them. `events` is what the platform must send for it, in order: "commit x",
+// "text x", "down", and "up", joined by ", ".
+@(private = "file")
+Click :: struct {
+	events: string,
+}
+
 @(private = "file")
 Frame :: struct {
 	field:     ui.Id, // 0: no field has the focus
@@ -125,6 +143,7 @@ Step :: union {
 	Insert,
 	Unmark,
 	Press,
+	Click,
 	Frame,
 }
 
@@ -279,6 +298,33 @@ SEQUENCES := [?]Sequence {
 		// A click moved the caret.
 		{Frame{field = FIELD_A, selection = {0, 0}, caret = CARET_A}, {NOT_FOUND, {0, 0}, CARET_A, {0, 0}}},
 	}},
+	// The frame of the click names field B but has not handled the composition
+	// that began after it, which the UI gives to B.
+	{"a click on another field, then a composition before the next frame", {
+		{Frame{field = FIELD_A, selection = {6, 6}, caret = CARET_A}, {NOT_FOUND, {6, 0}, CARET_A, {6, 0}}},
+		{Click{"down, up"}, {NOT_FOUND, {6, 0}, CARET_A, {6, 0}}},
+		{Mark{text = "y", selected = {1, 0}}, {{6, 1}, {7, 0}, CARET_A, {7, 0}}},
+		{Frame{field = FIELD_B, selection = {0, 0}, caret = CARET_B, unhandled = 1}, {{0, 1}, {1, 0}, CARET_B, {1, 0}}},
+		{Frame{field = FIELD_B, selection = {1, 1}, marked = {0, 1}, caret = CARET_B}, {{0, 1}, {1, 0}, CARET_B, {1, 0}}},
+		{Unmark{}, {NOT_FOUND, {1, 0}, CARET_B, {1, 0}}},
+		{Frame{field = FIELD_B, selection = {1, 1}, caret = CARET_B}, {NOT_FOUND, {1, 0}, CARET_B, {1, 0}}},
+	}},
+	// The click commits the composition where it stands, so the caret it puts at
+	// the start of the field lands in text with no composition.
+	{"a click elsewhere in the same field during a composition", {
+		{Frame{field = FIELD_A, selection = {5, 5}, caret = CARET_A}, {NOT_FOUND, {5, 0}, CARET_A, {5, 0}}},
+		{Mark{text = "x", selected = {1, 0}}, {{5, 1}, {6, 0}, CARET_A, {6, 0}}},
+		{Frame{field = FIELD_A, selection = {6, 6}, marked = {5, 6}, caret = CARET_C}, {{5, 1}, {6, 0}, CARET_C, {6, 0}}},
+		{Click{"commit x, down, up"}, {NOT_FOUND, {6, 0}, CARET_C, {6, 0}}},
+		{Frame{field = FIELD_A, selection = {0, 0}, caret = CARET_A}, {NOT_FOUND, {0, 0}, CARET_A, {0, 0}}},
+	}},
+	{"a click on another field during a composition", {
+		{Frame{field = FIELD_A, selection = {5, 5}, caret = CARET_A}, {NOT_FOUND, {5, 0}, CARET_A, {5, 0}}},
+		{Mark{text = "x", selected = {1, 0}}, {{5, 1}, {6, 0}, CARET_A, {6, 0}}},
+		{Click{"commit x, down, up"}, {NOT_FOUND, {6, 0}, CARET_A, {6, 0}}},
+		{Frame{field = FIELD_B, selection = {0, 0}, caret = CARET_B}, {NOT_FOUND, {0, 0}, CARET_B, {0, 0}}},
+		{Mark{text = "y", selected = {1, 0}}, {{0, 1}, {1, 0}, CARET_B, {1, 0}}},
+	}},
 }
 
 // Each sequence in a window of its own, so it starts from an empty record.
@@ -292,6 +338,7 @@ probe_table :: proc() {
 		return
 	}
 	defer platform.destroy(&p)
+	commit_on_discard()
 	for sequence in SEQUENCES {
 		w, open_err := platform.window_open(&p, {title = "text_input_probe", size = {256, 80}})
 		if open_err != .None {
@@ -302,13 +349,22 @@ probe_table :: proc() {
 		out: [dynamic]platform.Event_Out
 		serials: [dynamic]u64
 		for row, i in sequence.rows {
+			place := fmt.tprintf("%s, step %d %v", sequence.name, i + 1, row.step)
+			discarded := discards
 			take_step(&p, w, window, row.step, serials[:])
 			platform.pump(&p, 0, nil, &out, context.temp_allocator)
 			for e in out {
 				if serial := serial_of(e.event); serial != 0 {append(&serials, serial)}
 			}
+			if click, ok := row.step.(Click); ok {
+				sent := text_and_button_events(out[:])
+				expect(sent == click.events, "%s: the platform sent %q, want %q", place, sent, click.events)
+				// The input context hears of the commit only when there was one.
+				want_discards := discarded + (1 if strings.has_prefix(click.events, "commit") else 0)
+				expect(discards == want_discards, "%s: the input context was told to discard %d times, want %d", place, discards - discarded, want_discards - discarded)
+			}
 			clear(&out)
-			check_answers(fmt.tprintf("%s, step %d %v", sequence.name, i + 1, row.step), window, row.want)
+			check_answers(place, window, row.want)
 		}
 		delete(out)
 		delete(serials)
@@ -335,6 +391,8 @@ take_step :: proc(p: ^platform.Platform, w: platform.Window, window: ^NS.Window,
 		characters := NS.String.alloc()->initWithOdinString(s.characters)
 		defer characters->release()
 		window->sendEvent(NS.Event.keyEventWithType(.KeyDown, {}, {}, 0, window->windowNumber(), nil, characters, characters, false, s.key_code))
+	case Click:
+		click(window, {20, 20})
 	case Frame:
 		handled: u64
 		if count := len(serials) - s.unhandled; count > 0 {handled = serials[count - 1]}
@@ -363,6 +421,60 @@ serial_of :: proc(event: ui.Event) -> u64 {
 		return e.serial
 	}
 	return 0
+}
+
+// A press and a release of the left button at `at`, in the view's logical
+// pixels with y down, sent to the view itself.
+@(private = "file")
+click :: proc(window: ^NS.Window, at: ui.Logical) {
+	view := window->contentView()
+	point := NS.Point{f64(at.x), view->bounds().size.height - f64(at.y)}
+	down := NS.Event.mouseEventWithType(.LeftMouseDown, point, {}, 0, window->windowNumber(), nil, 0, 1, 1)
+	intrinsics.objc_send(nil, view, "mouseDown:", down)
+	up := NS.Event.mouseEventWithType(.LeftMouseUp, point, {}, 0, window->windowNumber(), nil, 0, 1, 1)
+	intrinsics.objc_send(nil, view, "mouseUp:", up)
+}
+
+// The commits, text, presses, and releases among `out`, in the words of
+// Click.events.
+@(private = "file")
+text_and_button_events :: proc(out: []platform.Event_Out) -> string {
+	words := make([dynamic]string, context.temp_allocator)
+	for e in out {
+		#partial switch event in e.event {
+		case ui.Ime_Event:
+			if event.kind == .Commit {append(&words, fmt.tprintf("commit %s", event.text))}
+		case ui.Text_Event:
+			append(&words, fmt.tprintf("text %s", event.text))
+		case ui.Pointer_Event:
+			#partial switch event.kind {
+			case .Down:
+				append(&words, "down")
+			case .Up:
+				append(&words, "up")
+			}
+		}
+	}
+	return strings.join(words[:], ", ", context.temp_allocator)
+}
+
+// How many times an input context was told to discard its marked text.
+@(private = "file")
+discards: int
+
+// Stands in for NSTextInputContext's discardMarkedText with an input method
+// that commits "!" while it discards, as some do. The platform must drop it.
+@(private = "file")
+commit_on_discard :: proc() {
+	discard :: proc "c" (self: NS.id, cmd: ObjC.SEL) {
+		context = runtime.default_context()
+		discards += 1
+		client := intrinsics.objc_send(^NS.Object, (^NS.Object)(self), "client")
+		text := NS.String.alloc()->initWithOdinString("!")
+		defer text->release()
+		intrinsics.objc_send(nil, client, "insertText:replacementRange:", text, NOT_FOUND)
+	}
+	ObjC.class_replaceMethod(intrinsics.objc_find_class("NSTextInputContext"), intrinsics.objc_find_selector("discardMarkedText"), ObjC.IMP(rawptr(discard)), "v@:")
 }
 
 // What attributedSubstringForProposedRange leaves in its actual range when it
@@ -411,6 +523,132 @@ in_view :: proc(window: ^NS.Window, on_screen: NS.Rect) -> ui.Rect {
 range_text :: proc(r: NS.Range) -> string {
 	if r.location == NS.NotFound {return "{NotFound}"}
 	return fmt.tprintf("{{%d, %d}}", r.location, r.length)
+}
+
+@(private = "file")
+Form :: struct {
+	a, b: ui.Text_Field,
+}
+
+@(private = "file")
+build_form :: proc(cx: ^ui.Context, form: ^Form) {
+	if ui.v_flex(cx, {gap = 8}) {
+		ui.text_field(cx, &form.a, name = "A", style = {w = ui.px(150), h = ui.px(24), font = .Mono, text_size = 10})
+		ui.text_field(cx, &form.b, name = "B", style = {w = ui.px(150), h = ui.px(24), font = .Mono, text_size = 10})
+	}
+}
+
+// Moves what the platform sent into the harness's queue, then runs frames and
+// publishes each one to the platform, as the host does, until the queue is
+// empty. A frame may take only some of the queue, and the platform then sees
+// each frame in turn.
+@(private = "file")
+settle :: proc(p: ^platform.Platform, w: platform.Window, h: ^uitest.Harness, form: ^Form) {
+	out := make([dynamic]platform.Event_Out, context.temp_allocator)
+	platform.pump(p, 0, nil, &out, context.temp_allocator)
+	for e in out {
+		if e.window != w {continue}
+		#partial switch event in e.event {
+		case ui.Key_Event:
+			if event.down {uitest.send(h, event)}
+		case ui.Pointer_Event, ui.Text_Event, ui.Ime_Event:
+			uitest.send(h, e.event)
+		}
+	}
+	for _ in 0 ..< 32 {
+		input := ui.Frame_Input{time_ns = h.time_ns, events = h.queue[:], size = h.size, scale = h.scale, active = true}
+		r := ui.frame(&h.cx, input, cast(ui.Build_Proc)build_form, form)
+		h.last = r
+		remove_range(&h.queue, 0, r.taken)
+		h.time_ns += 16_000_000
+		platform.window_publish(p, w, r.out)
+		if len(h.queue) == 0 {return}
+	}
+	expect(false, "32 frames left %d events in the queue", len(h.queue))
+}
+
+// The two findings of the third review on real text fields: a click in the
+// field being composed in, a click on another field followed at once by a
+// composition, and a click on another field during a composition. The input
+// context commits "!" while it discards, which must reach no field.
+@(private = "file")
+probe_form :: proc() {
+	p: platform.Platform
+	if err := platform.init(&p, {app_name = "text_input_probe", hidden = true}); err != .None {
+		expect(false, "platform.init: %v", err)
+		return
+	}
+	defer platform.destroy(&p)
+	commit_on_discard()
+	w, open_err := platform.window_open(&p, {title = "text_input_probe", size = {256, 80}})
+	if open_err != .None {
+		expect(false, "platform.window_open: %v", open_err)
+		return
+	}
+	window := (^NS.Window)(p.windows[w - 1].native)
+	view := window->contentView()
+	h: uitest.Harness
+	fixtures.init(&h, {size = {256, 80}})
+	defer uitest.destroy(&h)
+	form: Form
+	settle(&p, w, &h, &form)
+	uitest.key(&h, "tab")
+	settle(&p, w, &h, &form)
+	field_a := h.last.out.ime.field
+	expect(field_a != 0, "Tab focused no field")
+	take_step(&p, w, window, Insert{text = "abcde"}, nil)
+	settle(&p, w, &h, &form)
+	take_step(&p, w, window, Mark{text = "x", selected = {1, 0}}, nil)
+	settle(&p, w, &h, &form)
+	a, _ := uitest.find(&h, {name = "A", role = .Text_Field})
+	b, _ := uitest.find(&h, {name = "B", role = .Text_Field})
+
+	click(window, {a.rect.min.x + 1, a.rect.min.y + 8})
+	settle(&p, w, &h, &form)
+	place := "a click at the start of A while x is composed at its end"
+	expect(ui.text_field_string(&form.a) == "abcdex", "%s: A holds %q, want \"abcdex\"", place, ui.text_field_string(&form.a))
+	expect_state(place, view, &h, field_a, NOT_FOUND, {0, 0})
+
+	click(window, (b.rect.min + b.rect.max) / 2)
+	take_step(&p, w, window, Mark{text = "y", selected = {1, 0}}, nil)
+	settle(&p, w, &h, &form)
+	field_b := h.last.out.ime.field
+	place = "a click on B and a composition of y before the next frame"
+	expect(field_b != 0 && field_b != field_a, "%s: the frame names field %d, and A is %d", place, field_b, field_a)
+	expect_state(place, view, &h, field_b, {0, 1}, {1, 0})
+	take_step(&p, w, window, Unmark{}, nil)
+	settle(&p, w, &h, &form)
+	place = "y accepted in B"
+	expect(ui.text_field_string(&form.b) == "y", "%s: B holds %q, want \"y\"", place, ui.text_field_string(&form.b))
+	expect_state(place, view, &h, field_b, NOT_FOUND, {1, 0})
+
+	click(window, {a.rect.max.x - 2, a.rect.min.y + 8})
+	settle(&p, w, &h, &form)
+	take_step(&p, w, window, Mark{text = "z", selected = {1, 0}}, nil)
+	settle(&p, w, &h, &form)
+	click(window, (b.rect.min + b.rect.max) / 2)
+	settle(&p, w, &h, &form)
+	place = "a click on B while z is composed at the end of A"
+	expect(ui.text_field_string(&form.a) == "abcdexz", "%s: A holds %q, want \"abcdexz\"", place, ui.text_field_string(&form.a))
+	expect(ui.text_field_string(&form.b) == "y", "%s: B holds %q, want \"y\"", place, ui.text_field_string(&form.b))
+	expect_state(place, view, &h, field_b, NOT_FOUND, {1, 0})
+	platform.window_close(&p, w)
+}
+
+// What the UI's last frame and the text input client say after a step.
+@(private = "file")
+expect_state :: proc(place: string, view: ^NS.View, h: ^uitest.Harness, field: ui.Id, marked, selected: NS.Range) {
+	ime := h.last.out.ime
+	expect(ime.field == field, "%s: the frame names field %d, want %d", place, ime.field, field)
+	ui_marked := NOT_FOUND if ime.marked_utf16[1] == ime.marked_utf16[0] else NS.Range{NS.UInteger(ime.marked_utf16[0]), NS.UInteger(ime.marked_utf16[1] - ime.marked_utf16[0])}
+	ui_selected := NS.Range{NS.UInteger(ime.selection_utf16[0]), NS.UInteger(ime.selection_utf16[1] - ime.selection_utf16[0])}
+	expect(ui_marked == marked, "%s: the UI shows the composition at %s, want %s", place, range_text(ui_marked), range_text(marked))
+	expect(ui_selected == selected, "%s: the UI's selection is %s, want %s", place, range_text(ui_selected), range_text(selected))
+	client_marked := intrinsics.objc_send(NS.Range, view, "markedRange")
+	client_selected := intrinsics.objc_send(NS.Range, view, "selectedRange")
+	expect(intrinsics.objc_send(bool, view, "hasMarkedText") == (marked != NOT_FOUND), "%s: hasMarkedText disagrees with the UI", place)
+	expect(client_marked == marked, "%s: markedRange is %s, want %s", place, range_text(client_marked), range_text(marked))
+	expect(client_selected == selected, "%s: selectedRange is %s, want %s", place, range_text(client_selected), range_text(selected))
 }
 
 // The default is registered for this process. The global domain, which
