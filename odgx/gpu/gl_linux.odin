@@ -463,17 +463,28 @@ _upload_impl :: proc(d: ^Device, list: ^draw.List) -> Status {
 		if bind(d, Offscreen_Target{}) != .None {return .Device_Lost}
 	}
 	if !make_current(b) {return .Device_Lost}
-	gl.PixelStorei(gl.UNPACK_ALIGNMENT, 1)
-	for u in list.uploads {
-		if u.rect.z == 0 || u.rect.w == 0 {continue}
-		format := ATLAS_FORMAT[u.atlas]
-		gl.ActiveTexture(gl.TEXTURE0 + u32(len(Gl_Table) + int(u.atlas)))
-		gl.BindTexture(gl.TEXTURE_2D_ARRAY, b.atlases[u.atlas])
-		gl.PixelStorei(gl.UNPACK_ROW_LENGTH, i32(u.stride / ATLAS_TEXEL_BYTES[u.atlas]))
-		gl.TexSubImage3D(gl.TEXTURE_2D_ARRAY, 0, u.rect.x, u.rect.y, i32(u.page), u.rect.z, u.rect.w, 1, format.format, gl.UNSIGNED_BYTE, raw_data(u.pixels))
-	}
-	gl.PixelStorei(gl.UNPACK_ROW_LENGTH, 0)
+	for u in list.uploads {write_atlas(b, u)}
 	return gl_status()
+}
+
+// Copies one upload into its atlas. GL counts a row's length in texels, so a
+// stride that holds no whole number of texels goes up one row at a time.
+write_atlas :: proc(b: ^Gl_Device, u: draw.Texture_Upload) {
+	if u.rect.z == 0 || u.rect.w == 0 {return}
+	format := ATLAS_FORMAT[u.atlas]
+	texel := ATLAS_TEXEL_BYTES[u.atlas]
+	gl.ActiveTexture(gl.TEXTURE0 + u32(len(Gl_Table) + int(u.atlas)))
+	gl.BindTexture(gl.TEXTURE_2D_ARRAY, b.atlases[u.atlas])
+	gl.PixelStorei(gl.UNPACK_ALIGNMENT, 1)
+	if u.stride % texel == 0 {
+		gl.PixelStorei(gl.UNPACK_ROW_LENGTH, i32(u.stride / texel))
+		gl.TexSubImage3D(gl.TEXTURE_2D_ARRAY, 0, u.rect.x, u.rect.y, i32(u.page), u.rect.z, u.rect.w, 1, format.format, gl.UNSIGNED_BYTE, raw_data(u.pixels))
+		gl.PixelStorei(gl.UNPACK_ROW_LENGTH, 0)
+		return
+	}
+	for row in 0 ..< int(u.rect.w) {
+		gl.TexSubImage3D(gl.TEXTURE_2D_ARRAY, 0, u.rect.x, u.rect.y + i32(row), i32(u.page), u.rect.z, 1, 1, format.format, gl.UNSIGNED_BYTE, raw_data(u.pixels[row * u.stride:]))
+	}
 }
 
 _layer_create_impl :: proc(d: ^Device, state: ^Layer_State) -> Status {
