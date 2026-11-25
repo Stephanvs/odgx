@@ -165,7 +165,9 @@ init :: proc(h: ^Host, desc: Desc) -> (err: Error) {
 		h^ = {}
 		return e
 	}
-	software_first := desc.adapter == .Hardware && !desc.wait_for_hardware
+	// On Linux a window draws through the platform's one OpenGL context, so
+	// there is no second device to show the first frame with.
+	software_first := desc.adapter == .Hardware && !desc.wait_for_hardware && ODIN_OS != .Linux
 	h.creation = gpu.device_create_start(device_desc(h, .Software if software_first else desc.adapter))
 	defer if err != nil {destroy(h)}
 	platform.init(&h.platform_layer, {app_name = desc.app_name, on_modal_tick = modal_tick, user = h, hidden = h.observe.hidden}) or_return

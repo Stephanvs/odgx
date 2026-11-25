@@ -1,0 +1,9 @@
+# examples/hello: two clicks on the button, then the pointer leaves it and the
+# hover fade ends before the capture. CONTRIBUTING.md says how to run it.
+wait 300
+click 210 146
+click 210 146
+move 10 10
+wait 500
+capture hello.png
+quit

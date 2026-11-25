@@ -474,7 +474,8 @@ observe_moved :: proc(h: ^Host) {
 observe_presentation :: proc(h: ^Host, index: int) {
 	presentation := gpu.surface_presentation(h.device, h.windows[index].surface)
 	if .Startup in h.trace {fmt.eprintfln("odgx: window %d: presentation %v", index + 1, presentation)}
-	if presentation == .Window {
+	// Linux has no composition surface: .Window is how every window presents there.
+	if presentation == .Window && ODIN_OS == .Windows {
 		fmt.eprintfln("odgx: window %d: warning: no DirectComposition; the window presents through a swap chain of its own, and a resize shows what the OS paints until the next frame", index + 1)
 	}
 }
