@@ -181,7 +181,12 @@ view_moved :: proc "c" (self: NS.id, cmd: ObjC.SEL, event: ^NS.Event) {
 	if !ok {return}
 	context = b.ctx
 	pos := view_point(win, event->locationInWindow())
-	if !win.inside {pointer_entered(p, b, w, win)}
+	// A drag that a press captured goes on outside the view, and there the
+	// cursor is not the window's.
+	size := win.view->bounds().size
+	over := pos.x >= 0 && pos.y >= 0 && f64(pos.x) < size.width && f64(pos.y) < size.height
+	if over && !win.inside {pointer_entered(p, b, w, win)}
+	win.inside = over
 	if pos == win.pointer {return}
 	win.pointer = pos
 	emit_input(b, w, ui.Pointer_Event{kind = .Move, pos = pos, mods = mods_of(event->modifierFlags()), time_ns = _now_ns_impl()})
