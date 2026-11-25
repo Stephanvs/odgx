@@ -64,7 +64,7 @@ A file or folder dialog never blocks a frame. `ui.dialog_open` asks for one, and
 
 ## Status
 
-Milestones M0 to M9 are built and run on Windows: the Win32 platform layer, the Direct3D 11 backend, text, the UI core and its widgets, the host, the canvas, and recovery from a lost device. File and folder dialogs work on Windows through `IFileOpenDialog`. M10 is built on macOS: an AppKit platform layer and a Metal backend, whose captures match the Direct3D ones within 2 per channel. Section 3 of [docs/plan.md](docs/plan.md) says which of their checks pass, what is left, and which checks wait for a person at a Mac.
+Milestones M0 to M9 are built and run on Windows: the Win32 platform layer, the Direct3D 11 backend, text, the UI core and its widgets, the host, the canvas, and recovery from a lost device. File and folder dialogs work on Windows through `IFileOpenDialog`, and only there. M10 is built on macOS: an AppKit platform layer and a Metal backend, whose captures match the Direct3D ones within 2 per channel. Section 3 of [docs/plan.md](docs/plan.md) says which of their checks pass, what is left, and which checks wait for a person at a Mac.
 
 Linux is not started. Its files in `platform` and `gpu` type-check, and each procedure in them is a stub. A stub stops the program with the message `not yet implemented` and the file and line of the stub.
 

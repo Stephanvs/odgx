@@ -42,7 +42,9 @@
 //   dialog_windows.odin      dialog_open and dialog_close: IFileOpenDialog on the window's own thread,
 //                            shown by pump between frames; MODAL_TIMER runs frames inside its loop;
 //                            in a test build, a loop a test controls stands in for it
-//   dialog_darwin.odin, dialog_linux.odin  stubs of dialog_open, like the rest of those ports
+//   dialog_darwin.odin, dialog_linux.odin  stubs of dialog_open: no file or folder dialog is built
+//                            on macOS or Linux yet, so there dialog_open answers Failed in a
+//                            hidden run and otherwise stops the program
 //   win32_imm_windows.odin   imm32 bindings Odin does not ship: ImmGetContext, ImmReleaseContext,
 //                            ImmGetCompositionStringW, ImmSetCompositionWindow, ImmSetCandidateWindow,
 //                            ImmAssociateContextEx (the input method is off while no text field
