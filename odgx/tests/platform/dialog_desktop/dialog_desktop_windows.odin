@@ -14,7 +14,11 @@
 // Meanwhile the first process lists the top-level windows of the person's
 // desktop and fails if a window of the second one is among them, or if a
 // visible window appears that was not there before. The second process
-// refuses to run on a desktop it was not given.
+// refuses to run on a desktop it was not given. It runs in a job that ends it
+// when the first process ends. A second process that is still there after the
+// time limit is ended and waited for, and one that does not end makes the run
+// fail with its process id, and the first process leaves without closing the
+// desktop.
 //
 // The task runner does not run it. Run from odgx/:
 //   odin build tests/platform/dialog_desktop -collection:odgx=. -out:build/dialog_desktop.exe
@@ -42,12 +46,49 @@ foreign user32 {
 	EnumThreadWindows :: proc(thread_id: win32.DWORD, callback: proc "system" (hwnd: win32.HWND, lparam: win32.LPARAM) -> win32.BOOL, lparam: win32.LPARAM) -> win32.BOOL ---
 }
 
+foreign import kernel32 "system:Kernel32.lib"
+
+@(default_calling_convention = "system")
+foreign kernel32 {
+	CreateJobObjectW :: proc(attributes: win32.LPSECURITY_ATTRIBUTES, name: win32.LPCWSTR) -> win32.HANDLE ---
+	SetInformationJobObject :: proc(job: win32.HANDLE, class: i32, info: rawptr, length: win32.DWORD) -> win32.BOOL ---
+	AssignProcessToJobObject :: proc(job: win32.HANDLE, process: win32.HANDLE) -> win32.BOOL ---
+	ResumeThread :: proc(thread: win32.HANDLE) -> win32.DWORD ---
+}
+
+// JOBOBJECT_EXTENDED_LIMIT_INFORMATION, of which only LimitFlags is set.
+Job_Limits :: struct {
+	per_process_user_time: i64,
+	per_job_user_time:     i64,
+	limit_flags:           win32.DWORD,
+	min_working_set:       uint,
+	max_working_set:       uint,
+	active_processes:      win32.DWORD,
+	affinity:              uint,
+	priority_class:        win32.DWORD,
+	scheduling_class:      win32.DWORD,
+	io:                    [6]u64,
+	process_memory:        uint,
+	job_memory:            uint,
+	peak_process_memory:   uint,
+	peak_job_memory:       uint,
+}
+
+JOB_OBJECT_EXTENDED_LIMIT_INFORMATION :: 9
+JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE :: 0x2000
+// What GetExitCodeProcess gives for a process that runs.
+STILL_ACTIVE :: win32.DWORD(259)
+
 DESKTOP_NAME :: "odgx-dialog-desktop"
 GENERIC_ALL :: 0x10000000
 DESKTOP_READOBJECTS :: 0x0001
 DESKTOP_ENUMERATE :: 0x0040
 CREATE_NO_WINDOW :: 0x08000000
-CHILD_TIMEOUT_MS :: 60_000
+// A shorter limit, such as -define:DIALOG_DESKTOP_TIMEOUT_MS=500, ends the
+// second process early, which runs the path that ends it.
+CHILD_TIMEOUT_MS :: #config(DIALOG_DESKTOP_TIMEOUT_MS, 60_000)
+// How long the second process may take to be gone once it was told to end.
+END_WAIT_MS :: 10_000
 
 main :: proc() {
 	if len(os.args) >= 4 && os.args[1] == "child" {
@@ -122,9 +163,26 @@ parent_main :: proc() -> int {
 		cb        = size_of(win32.STARTUPINFOW),
 		lpDesktop = cast(win32.LPWSTR)win32.utf8_to_wstring(desktop_path, context.temp_allocator),
 	}
+	// The job ends the second process when this one ends in any way, also
+	// when it is killed, since closing its last handle ends what it holds.
+	job := CreateJobObjectW(nil, nil)
+	if job == nil {
+		fmt.eprintln("dialog_desktop: CreateJobObjectW failed:", win32.GetLastError())
+		return 2
+	}
+	defer win32.CloseHandle(job)
+	limits := Job_Limits {
+		limit_flags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+	}
+	if !SetInformationJobObject(job, JOB_OBJECT_EXTENDED_LIMIT_INFORMATION, &limits, size_of(limits)) {
+		fmt.eprintln("dialog_desktop: SetInformationJobObject failed:", win32.GetLastError())
+		return 2
+	}
+
 	process: win32.PROCESS_INFORMATION
 	command_w := win32.utf8_to_wstring(command, context.temp_allocator)
-	if !win32.CreateProcessW(nil, command_w, nil, nil, false, CREATE_NO_WINDOW, nil, nil, &startup, &process) {
+	// Suspended until it is in the job, so it runs nothing outside it.
+	if !win32.CreateProcessW(nil, command_w, nil, nil, false, CREATE_NO_WINDOW | win32.CREATE_SUSPENDED, nil, nil, &startup, &process) {
 		fmt.eprintln("dialog_desktop: CreateProcessW failed:", win32.GetLastError())
 		return 2
 	}
@@ -133,8 +191,23 @@ parent_main :: proc() -> int {
 
 	polls, child_on_person, new_visible, dialogs_on_own := 0, 0, 0, 0
 	start := platform.now_ns()
-	timed_out := false
-	for win32.WaitForSingleObject(process.hProcess, 10) == win32.WAIT_TIMEOUT {
+	timed_out, gone := false, false
+	failure := ""
+	if !AssignProcessToJobObject(job, process.hProcess) {
+		failure = fmt.tprintf("AssignProcessToJobObject failed: %d", win32.GetLastError())
+	} else if ResumeThread(process.hThread) == max(win32.DWORD) {
+		failure = fmt.tprintf("ResumeThread failed: %d", win32.GetLastError())
+	}
+	for failure == "" {
+		waited := win32.WaitForSingleObject(process.hProcess, 10)
+		if waited == win32.WAIT_OBJECT_0 {
+			gone = true
+			break
+		}
+		if waited != win32.WAIT_TIMEOUT {
+			failure = fmt.tprintf("waiting for the second process failed: result %d, error %d", waited, win32.GetLastError())
+			break
+		}
 		polls += 1
 		during := list_desktop(person, process.dwProcessId)
 		child_on_person = max(child_on_person, during.of_pid)
@@ -152,13 +225,17 @@ parent_main :: proc() -> int {
 		}
 		dialogs_on_own = max(dialogs_on_own, list_desktop(own, process.dwProcessId).dialogs_seen)
 		if platform.now_ns() - start > CHILD_TIMEOUT_MS * 1_000_000 {
-			win32.TerminateProcess(process.hProcess, 99)
 			timed_out = true
 			break
 		}
 	}
-	code: win32.DWORD
-	win32.GetExitCodeProcess(process.hProcess, &code)
+	if failure != "" {fmt.eprintln("dialog_desktop:", failure)}
+	if !gone {gone = end_child(process)}
+	code: win32.DWORD = STILL_ACTIVE
+	if gone && !win32.GetExitCodeProcess(process.hProcess, &code) {
+		fmt.eprintln("dialog_desktop: GetExitCodeProcess failed:", win32.GetLastError())
+		code = STILL_ACTIVE
+	}
 
 	if report, err := os.read_entire_file(report_path, context.temp_allocator); err == nil {
 		fmt.print(string(report))
@@ -167,10 +244,37 @@ parent_main :: proc() -> int {
 	}
 	fmt.printfln("person's desktop: %d visible windows before; %d looks during the run; at most %d windows of the second process; %d new visible windows", len(before.visible), polls, child_on_person, new_visible)
 	fmt.printfln("own desktop: at most %d visible file dialogs of the second process at one look", dialogs_on_own)
-	fmt.printfln("second process: exit %d%s, %.0f ms", code, " (killed at the time limit)" if timed_out else "", f64(platform.now_ns() - start) / 1e6)
-	passed := !timed_out && code == 0 && child_on_person == 0 && new_visible == 0 && dialogs_on_own > 0
+	ending := ""
+	if !gone {
+		ending = " (still there after it was told to end)"
+	} else if timed_out {
+		ending = " (ended at the time limit)"
+	} else if failure != "" {
+		ending = " (ended after a failure here)"
+	}
+	fmt.printfln("second process %d: exit %d%s, %.0f ms", process.dwProcessId, code, ending, f64(platform.now_ns() - start) / 1e6)
+	passed := gone && !timed_out && failure == "" && code == 0 && child_on_person == 0 && new_visible == 0 && dialogs_on_own > 0
 	fmt.println("dialog_desktop:", "PASS" if passed else "FAIL")
+	if !gone {
+		fmt.eprintfln("dialog_desktop: the second process, id %d, may still run on the desktop %s. End it with: taskkill /f /pid %d", process.dwProcessId, desktop_path, process.dwProcessId)
+		// Not through the deferred calls: the desktop is not closed while the
+		// process may still run on it.
+		os.exit(1)
+	}
 	return 0 if passed else 1
+}
+
+// Ends the second process and waits, within END_WAIT_MS, until it is gone.
+// False when it may still run.
+end_child :: proc(process: win32.PROCESS_INFORMATION) -> bool {
+	// It fails when the process has already ended, which the wait then shows.
+	if !win32.TerminateProcess(process.hProcess, 99) {
+		fmt.eprintln("dialog_desktop: TerminateProcess failed:", win32.GetLastError())
+	}
+	waited := win32.WaitForSingleObject(process.hProcess, END_WAIT_MS)
+	if waited == win32.WAIT_OBJECT_0 {return true}
+	fmt.eprintfln("dialog_desktop: the second process did not end within %d ms: wait result %d, error %d", END_WAIT_MS, waited, win32.GetLastError())
+	return false
 }
 
 // ---------------------------------------------------------------------------
