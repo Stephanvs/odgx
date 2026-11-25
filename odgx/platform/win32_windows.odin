@@ -71,6 +71,10 @@ Win32 :: struct {
 	// destroy ran in a frame inside the dialog's loop: pump frees the rest once
 	// Show has returned.
 	destroyed:         bool,
+	// Until then, the platform that the dialog's owner finds in its window
+	// data, since destroy clears the caller's: it runs no modal tick of the
+	// application, only the attempts to close.
+	remains:           Platform,
 	// Set only while pump dispatches messages.
 	out:               ^[dynamic]Event_Out,
 	event_allocator:   runtime.Allocator,
@@ -160,6 +164,8 @@ _destroy_impl :: proc(p: ^Platform) {
 	b := (^Win32)(p.backend)
 	if b.dialog.stage == .Showing {
 		b.destroyed = true
+		b.remains = {backend = b}
+		win32.SetWindowLongPtrW(b.dialog.owner, win32.GWLP_USERDATA, win32.LONG_PTR(uintptr(&b.remains)))
 		return
 	}
 	free_backend(b)
@@ -552,6 +558,7 @@ _pump_impl :: proc(p: ^Platform, timeout_ms: i64, waitables: []rawptr, out: ^[dy
 // own. Only from inside pump: elsewhere the host is already running.
 modal_tick :: proc(p: ^Platform) {
 	b := (^Win32)(p.backend)
+	if b.dialog.stage == .Showing && b.dialog.ended {try_close(&b.dialog)}
 	if b.out != nil && p.desc.on_modal_tick != nil {p.desc.on_modal_tick(p.desc.user)}
 }
 
@@ -660,6 +667,15 @@ window_proc :: proc "system" (hwnd: win32.HWND, msg: win32.UINT, wparam: win32.W
 	if p == nil {return win32.DefWindowProcW(hwnd, msg, wparam, lparam)}
 	b := (^Win32)(p.backend)
 	context = b.ctx
+	// The owner of an open dialog that was closed: its timer goes on trying
+	// the close, and nothing else reaches the application.
+	if hwnd == b.dialog.owner && b.dialog.window == 0 {
+		if msg == win32.WM_TIMER && wparam == MODAL_TIMER {
+			modal_tick(p)
+			return 0
+		}
+		return win32.DefWindowProcW(hwnd, msg, wparam, lparam)
+	}
 	w: Window
 	for &candidate, i in p.windows {
 		if candidate.native == hwnd {w = Window(i + 1)}

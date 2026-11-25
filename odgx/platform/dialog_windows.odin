@@ -13,7 +13,8 @@ import "odgx:ui"
 // reaches the dialog from such a frame: window_close of its owner,
 // dialog_close, and destroy close it on this thread, through IFileDialog.Close
 // and the WM_CLOSE of its close button, and mark what they wanted, and pump
-// does that once Show has returned.
+// does that once Show has returned. Each tick tries the close again until
+// Show has returned, since a dialog with no window yet may miss it.
 //
 // Everything here is private to the package except the test build's stand-in
 // for Show, which a test drives (see Dialog_Stand_In).
@@ -81,16 +82,23 @@ enter_apartment :: proc(b: ^Win32) -> bool {
 }
 
 // Ends the dialog: one not yet shown is never shown, and an open one closes,
-// so Show returns soon after the message being dispatched is done. Close ends
-// a dialog that is still setting itself up, but one that shows stays open
-// after a Close from a timer's message, as tests/platform/dialog_desktop
-// measured. So the dialog's window also gets the WM_CLOSE its close button
-// would send.
+// so Show returns soon after the message being dispatched is done.
 @(private)
 end_dialog :: proc(b: ^Win32) {
 	d := &b.dialog
 	if d.stage == .None || d.ended {return}
 	d.ended = true
+	try_close(d)
+}
+
+// One attempt to close the open dialog. Close ends a dialog that is still
+// setting itself up, but one that shows stays open after a Close from a
+// timer's message, as tests/platform/dialog_desktop measured. So the dialog's
+// window also gets the WM_CLOSE its close button would send. Before the dialog
+// has its window, both can do nothing, so modal_tick tries again on each tick
+// until Show returns.
+@(private)
+try_close :: proc(d: ^Dialog) {
 	when ODIN_TEST {
 		s := &dialog_stand_in
 		s.attempts += 1
@@ -126,8 +134,10 @@ IID_IOleWindow := &win32.GUID{0x00000114, 0x0000, 0x0000, {0xC0, 0x00, 0x00, 0x0
 
 // For window_close. A dialog of the window that is not shown yet is
 // forgotten. One that shows is ended, and Show still holds the window: it
-// stays, hidden and cut off from the platform, until pump destroys it after
-// Show. True when the caller must not destroy the window.
+// stays, hidden, until pump destroys it after Show. Until then it keeps its
+// window procedure and its timer, whose ticks try the close again, and it
+// sends the application nothing (see window_proc). True when the caller must
+// not destroy the window.
 @(private)
 keep_dialog_owner :: proc(b: ^Win32, w: Window, hwnd: win32.HWND) -> (kept: bool) {
 	d := &b.dialog
@@ -136,10 +146,9 @@ keep_dialog_owner :: proc(b: ^Win32, w: Window, hwnd: win32.HWND) -> (kept: bool
 		forget_dialog(b)
 		return false
 	}
+	// Marked first: hiding sends the window messages, and they must not reach the application.
 	d.window = 0
 	end_dialog(b)
-	// Cut off first: hiding sends the window messages, and they are no longer the platform's.
-	win32.SetWindowLongPtrW(hwnd, win32.GWLP_USERDATA, 0)
 	win32.ShowWindow(hwnd, win32.SW_HIDE)
 	return true
 }
