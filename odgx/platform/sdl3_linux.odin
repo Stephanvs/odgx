@@ -20,9 +20,10 @@ package platform
 // counted from platform init. A window that presents with vsync has already
 // waited for the display in its swap, so the tick that follows it is the next
 // refresh within the clock's drift. This is a clock and not evidence of a
-// refresh: a display that sends none still ticks. The signal behaves as the
-// auto-reset event of the Windows layer: only a pump that is given it waits on
-// it, and the first such pump that ends at or after the tick spends it. A
+// refresh: a display that sends none still ticks. Only a pump that is given
+// the signal waits on it, and a pump spends every signal it was given that is
+// due when it ends. The auto-reset events of the Windows layer differ: a wait
+// ends for one of them and leaves the others set for the next pump. A
 // request made while a pump waits, from a callback SDL runs inside the wait,
 // wakes that pump, which then works out when its wait ends again.
 

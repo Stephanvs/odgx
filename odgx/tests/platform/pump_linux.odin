@@ -30,9 +30,11 @@ release_key :: proc "c" (userdata: rawptr, id: sdl.TimerID, interval: u32) -> u3
 
 // A refresh request that has come due ends one pump and is then gone, whether
 // or not the pumps after it still pass its signal and whether or not anybody
-// asks window_refreshed. Each pump after the answer is given a key that a
-// timer pushes 50 ms later and a timeout far beyond that: a pump that waits
-// returns with the key, and one that does not returns with nothing.
+// asks window_refreshed. Each pump is given a key that a timer pushes later
+// and a timeout far beyond that: a pump that waits for the key returns with
+// it, and one that something else ended returns without it. The first pump
+// must end without the key and with the request answered, so the signal and
+// nothing else ended it.
 @(test)
 a_refresh_request_ends_one_pump_and_is_then_gone :: proc(t: ^testing.T) {
 	f: Fixture
@@ -41,24 +43,21 @@ a_refresh_request_ends_one_pump_and_is_then_gone :: proc(t: ^testing.T) {
 	id := sdl.GetWindowID(f.window)
 	signal := platform.window_refresh(&f.p, f.w)
 	if !testing.expect(t, signal != nil) {return}
-	// A pump that delivers nothing ended at the request or at its timeout.
-	answered := false
-	for _ in 0 ..< 8 {
-		clear(&f.out)
-		platform.pump(&f.p, 1000, {signal}, &f.out)
-		if len(f.out) == 0 {
-			answered = true
-			break
-		}
-	}
-	if !testing.expect(t, answered, "a pump waiting on the refresh request ended with nothing delivered") {return}
+	if !testing.expect(t, sdl.AddTimer(1000, release_key, rawptr(uintptr(id))) != 0) {return}
+	clear(&f.out)
+	platform.pump(&f.p, 5000, {signal}, &f.out)
+	keys := count_keys(f.out[:])
+	answered := platform.window_refreshed(&f.p, f.w)
+	// The timer's key still comes, and the pumps below must not meet it.
+	for count_keys(f.out[:]) == 0 {platform.pump(&f.p, 5000, nil, &f.out)}
+	if !testing.expectf(t, keys == 0 && answered, "the first pump given the signal returned with %d keys and the request answered %v, so the signal did not end it", keys, answered) {return}
 
 	for waitables, i in ([2][]rawptr{{signal}, nil}) {
 		clear(&f.out)
 		if !testing.expect(t, sdl.AddTimer(50, release_key, rawptr(uintptr(id))) != 0) {return}
 		platform.pump(&f.p, 5000, waitables, &f.out)
-		keys := count_keys(f.out[:])
-		if !testing.expectf(t, keys == 1, "pump %d after the answer, passing the signal %v: it returned with %d keys, so it did not wait for the timer's key", i + 1, len(waitables) > 0, keys) {return}
+		later := count_keys(f.out[:])
+		if !testing.expectf(t, later == 1, "pump %d after the answer, passing the signal %v: it returned with %d keys, so it did not wait for the timer's key", i + 1, len(waitables) > 0, later) {return}
 	}
 	testing.expect(t, platform.window_refreshed(&f.p, f.w), "the request stays answered")
 }
