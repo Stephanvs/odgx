@@ -10,7 +10,15 @@
 # On NixOS a program finds its OpenGL driver only through the library paths, so
 # the shell points libglvnd at Mesa in the store rather than at the system's
 # /run/opengl-driver.
-{ pkgs ? import <nixpkgs> { } }:
+#
+# nixpkgs is pinned, so that every machine gets the same Mesa, SDL, and LLVM,
+# and the OpenGL goldens come from one known llvmpipe. CONTRIBUTING.md says how
+# to move the pin.
+{ pkgs ? import (builtins.fetchTarball {
+    # NixOS 26.05.20261122, which fiji's <nixpkgs> resolved to on 2026-11-25.
+    url = "https://github.com/NixOS/nixpkgs/archive/0dc498bfe49baeb18b0f9891e800b53bb2603193.tar.gz";
+    sha256 = "09m91kcd36jg2lvvrfy0qwk7frsjn84hfn497bax4rmcrfmj7zdk";
+  }) { } }:
 
 let
   llvm = pkgs.llvmPackages_22;

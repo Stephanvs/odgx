@@ -113,6 +113,7 @@ ODGX_HIDDEN=1 ODGX_SCRIPT=tools/linux/scripts/hello.txt bash tools/linux/headles
 ```
 
 - The OpenGL goldens live in `golden/gl/` and are written on Linux with `-- goldens`. They come from Mesa's llvmpipe, so a golden that changes on another Mesa version is worth a look before it is rewritten.
+- `shell.nix` pins nixpkgs to one revision, so that every machine gets the same Mesa, SDL, and LLVM, and the goldens come from one known llvmpipe. To move the pin, run `nix-prefetch-url --unpack https://github.com/NixOS/nixpkgs/archive/<revision>.tar.gz`, put the revision and the hash it prints into `shell.nix`, and run `test gpu text_render`. Compare every golden that then fails with its `golden/d3d11/` counterpart through `compare`, look at both, and only then rewrite it with `-- goldens`.
 - The device-loss tests run on Linux with the same define, the host's under a display server.
 
 ## Test behavior

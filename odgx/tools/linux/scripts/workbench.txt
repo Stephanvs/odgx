@@ -1,5 +1,5 @@
-# examples/workbench: scroll the symbol list, type into the filter, open the
-# command palette, and capture each state. CONTRIBUTING.md says how to run it.
+# examples/workbench: scroll the symbol list, open the command palette, and
+# capture each state. CONTRIBUTING.md says how to run it.
 wait 300
 capture workbench-start.png
 scroll 200 400 0 2000
