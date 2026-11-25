@@ -3,6 +3,7 @@ package text
 import "core:hash/xxhash"
 import "core:math"
 import "core:mem"
+import "core:unicode/utf8"
 import "odgx:draw"
 
 // Entries in each atlas's glyph table, a power of two. A window shows a few
@@ -145,10 +146,60 @@ glyph :: proc(s: ^System, key: Glyph_Key) -> (Atlas_Slot, Glyph_Status) {
 	if s.raster_spent >= s.desc.raster_budget {return {}, atlas_short(atlas, .Budget, s.frame)}
 
 	s.raster_spent += 1
+	slot, status, room := glyph_make(s, atlas, entry, key)
+	if !room {return {}, atlas_short(atlas, .Room, s.frame)}
+	return slot, status
+}
+
+// Makes the distance-field glyphs of the characters of `str` in `font` before
+// a frame draws them, so that the frame finds them in the cache. Rasterizes at
+// most `count` of those that are not in the cache yet, in the order of `str`,
+// and returns how many are still not in it. Call it once in each frame that
+// runs anyway, until it returns 0: a glyph costs about 0.45 ms to make, and a
+// frame that draws a name whose glyphs were not made ahead pays that for each
+// of them.
+//
+// Each character is shaped on its own, so a ligature in `str` makes the glyphs
+// of its characters, not the ligature. A glyph that a name shapes differently
+// in context is made when that name is drawn.
+//
+// It asks for no frame, takes nothing from the frame's raster budget, and
+// leaves the status of every glyph a frame draws as it was. When the atlas or
+// its glyph table has no room for the next glyph, it stops and returns 0, and
+// leaves the atlas as it was: making room is for the frames that draw.
+prepare_sdf_glyphs :: proc(s: ^System, str: string, font: Font, count: int) -> (missing: int) {
+	made := 0
+	for r, start in str {
+		run := shape_cached(s, str[start:][:utf8.rune_size(r)], font)
+		if run == nil {return 0}
+		for g in run.glyphs {
+			if .Line_Break in g.flags {continue}
+			key, _ := glyph_key_for(g, 0, 0, .Sdf)
+			if _, found := glyph_cache_find(&s.mono.glyphs, key); found {continue}
+			if raster_empty(&s.raster, key) {continue}
+			if made == count {
+				missing += 1
+				continue
+			}
+			if s.mono.glyphs.count >= glyph_cache_limit(&s.mono.glyphs) {return 0}
+			entry, _ := glyph_cache_find(&s.mono.glyphs, key)
+			_, _, room := glyph_make(s, &s.mono, entry, key)
+			if !room {return 0}
+			made += 1
+		}
+	}
+	return missing
+}
+
+// Rasterizes `key`, packs it on a page of `atlas`, and puts it in the table at
+// `entry`, the unused entry where it goes. `room` is false when no page has
+// space for it, and then the atlas is as it was.
+@(private = "file")
+glyph_make :: proc(s: ^System, atlas: ^Atlas, entry: int, key: Glyph_Key) -> (Atlas_Slot, Glyph_Status, bool) {
 	bitmap, status := rasterize(&s.raster, key, s.desc.sdf_ref_px, atlas.page_size - 2)
-	if status != .Ready {return {}, status}
+	if status != .Ready {return {}, status, true}
 	page, origin, ok := atlas_alloc(atlas, bitmap.size + 2, s.frame)
-	if !ok {return {}, atlas_short(atlas, .Room, s.frame)}
+	if !ok {return {}, .Deferred, false}
 	at := origin + 1
 	atlas_write(atlas, page, at, bitmap)
 
@@ -168,5 +219,5 @@ glyph :: proc(s: ^System, key: Glyph_Key) -> (Atlas_Slot, Glyph_Status) {
 	atlas.glyphs.keys[entry] = key
 	atlas.glyphs.slots[entry] = slot
 	atlas.glyphs.count += 1
-	return slot, .Ready
+	return slot, .Ready, true
 }
