@@ -40,7 +40,10 @@ package gpu
 // swap leaves undefined.
 //
 // Every GL error a procedure meets counts as a lost device, the rule the
-// Direct3D backend follows for every failed call.
+// Direct3D backend follows for every failed call. Every GL call goes through
+// the entry points vendor:OpenGL loads (gl.impl_*), not through its wrappers,
+// because the wrappers of a debug build read and clear the error after each
+// call, and the backend must find a failed call the same way in every build.
 
 import "core:fmt"
 import "core:image"
@@ -228,15 +231,15 @@ release_current :: proc(b: ^Gl_Device) {
 
 // Deletes every GL object of the device itself, in its current context.
 delete_device_objects :: proc(b: ^Gl_Device) {
-	for &atlas in b.atlases {if atlas != 0 {gl.DeleteTextures(1, &atlas)}}
+	for &atlas in b.atlases {if atlas != 0 {gl.impl_DeleteTextures(1, &atlas)}}
 	for &table in b.tables {
-		if table.texture != 0 {gl.DeleteTextures(1, &table.texture)}
-		if table.buffer != 0 {gl.DeleteBuffers(1, &table.buffer)}
+		if table.texture != 0 {gl.impl_DeleteTextures(1, &table.texture)}
+		if table.buffer != 0 {gl.impl_DeleteBuffers(1, &table.buffer)}
 		table = {}
 	}
-	if b.instances != 0 {gl.DeleteBuffers(1, &b.instances)}
-	if b.vertex_array != 0 {gl.DeleteVertexArrays(1, &b.vertex_array)}
-	if b.program != 0 {gl.DeleteProgram(b.program)}
+	if b.instances != 0 {gl.impl_DeleteBuffers(1, &b.instances)}
+	if b.vertex_array != 0 {gl.impl_DeleteVertexArrays(1, &b.vertex_array)}
+	if b.program != 0 {gl.impl_DeleteProgram(b.program)}
 	b.atlases, b.instances, b.vertex_array, b.program = {}, 0, 0, 0
 }
 
@@ -308,7 +311,7 @@ unbind :: proc(d: ^Device) {
 	for &state in d.layers {
 		layer := (^Gl_Layer)(state.backend)
 		if layer != nil && layer.buffer != 0 {
-			gl.DeleteBuffers(1, &layer.buffer)
+			gl.impl_DeleteBuffers(1, &layer.buffer)
 			layer.buffer = 0
 		}
 	}
@@ -347,9 +350,9 @@ apply_pending :: proc(d: ^Device) -> Error {
 	for &state in d.layers {
 		layer := (^Gl_Layer)(state.backend)
 		if layer == nil {continue}
-		gl.GenBuffers(1, &layer.buffer)
-		gl.BindBuffer(gl.ARRAY_BUFFER, layer.buffer)
-		gl.BufferData(gl.ARRAY_BUFFER, state.capacity * size_of(draw.Instance), raw_data(layer.pending), gl.STATIC_DRAW)
+		gl.impl_GenBuffers(1, &layer.buffer)
+		gl.impl_BindBuffer(gl.ARRAY_BUFFER, layer.buffer)
+		gl.impl_BufferData(gl.ARRAY_BUFFER, state.capacity * size_of(draw.Instance), raw_data(layer.pending), gl.STATIC_DRAW)
 	}
 	return gl_error(.Device_Failed)
 }
@@ -392,7 +395,7 @@ keep_upload :: proc(b: ^Gl_Device, d: ^Device, u: draw.Texture_Upload) -> Status
 
 // Mesa names its software rasterizers in GL_RENDERER.
 is_software_renderer :: proc() -> bool {
-	renderer := string(gl.GetString(gl.RENDERER))
+	renderer := string(gl.impl_GetString(gl.RENDERER))
 	return strings.contains(renderer, "llvmpipe") || strings.contains(renderer, "softpipe") || strings.contains(renderer, "lavapipe")
 }
 
@@ -507,75 +510,75 @@ release_egl_display :: proc(display: egl.Display) {
 
 create_pipeline :: proc(b: ^Gl_Device) -> Error {
 	vertex := compile_shader(gl.VERTEX_SHADER, "#version 330 core\n#define VERTEX\n#line 1\n") or_return
-	defer gl.DeleteShader(vertex)
+	defer gl.impl_DeleteShader(vertex)
 	fragment := compile_shader(gl.FRAGMENT_SHADER, "#version 330 core\n#define FRAGMENT\n#line 1\n") or_return
-	defer gl.DeleteShader(fragment)
-	b.program = gl.CreateProgram()
-	gl.AttachShader(b.program, vertex)
-	gl.AttachShader(b.program, fragment)
-	gl.LinkProgram(b.program)
+	defer gl.impl_DeleteShader(fragment)
+	b.program = gl.impl_CreateProgram()
+	gl.impl_AttachShader(b.program, vertex)
+	gl.impl_AttachShader(b.program, fragment)
+	gl.impl_LinkProgram(b.program)
 	linked: i32
-	gl.GetProgramiv(b.program, gl.LINK_STATUS, &linked)
+	gl.impl_GetProgramiv(b.program, gl.LINK_STATUS, &linked)
 	if linked == 0 {
 		log: [4096]u8
 		length: i32
-		gl.GetProgramInfoLog(b.program, len(log), &length, &log[0])
+		gl.impl_GetProgramInfoLog(b.program, len(log), &length, &log[0])
 		fmt.eprintfln("gpu: ui.glsl does not link:\n%s", string(log[:length]))
 		return .Shader_Failed
 	}
-	gl.UseProgram(b.program)
-	for name, uniform in UNIFORM_NAME {b.uniforms[uniform] = gl.GetUniformLocation(b.program, name)}
-	for name, table in TABLE_UNIFORM {gl.Uniform1i(gl.GetUniformLocation(b.program, name), i32(table))}
-	for name, kind in ATLAS_UNIFORM {gl.Uniform1i(gl.GetUniformLocation(b.program, name), i32(len(Gl_Table) + int(kind)))}
+	gl.impl_UseProgram(b.program)
+	for name, uniform in UNIFORM_NAME {b.uniforms[uniform] = gl.impl_GetUniformLocation(b.program, name)}
+	for name, table in TABLE_UNIFORM {gl.impl_Uniform1i(gl.impl_GetUniformLocation(b.program, name), i32(table))}
+	for name, kind in ATLAS_UNIFORM {gl.impl_Uniform1i(gl.impl_GetUniformLocation(b.program, name), i32(len(Gl_Table) + int(kind)))}
 
-	gl.GenVertexArrays(1, &b.vertex_array)
-	gl.BindVertexArray(b.vertex_array)
+	gl.impl_GenVertexArrays(1, &b.vertex_array)
+	gl.impl_BindVertexArray(b.vertex_array)
 	for attribute in u32(0) ..< 4 {
-		gl.EnableVertexAttribArray(attribute)
-		gl.VertexAttribDivisor(attribute, 1)
+		gl.impl_EnableVertexAttribArray(attribute)
+		gl.impl_VertexAttribDivisor(attribute, 1)
 	}
-	gl.Disable(gl.DEPTH_TEST)
-	gl.Disable(gl.CULL_FACE)
-	gl.Enable(gl.BLEND)
-	gl.BlendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
-	gl.BlendEquation(gl.FUNC_ADD)
+	gl.impl_Disable(gl.DEPTH_TEST)
+	gl.impl_Disable(gl.CULL_FACE)
+	gl.impl_Enable(gl.BLEND)
+	gl.impl_BlendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
+	gl.impl_BlendEquation(gl.FUNC_ADD)
 	return .None
 }
 
 compile_shader :: proc(stage: u32, prelude: cstring) -> (u32, Error) {
-	shader := gl.CreateShader(stage)
+	shader := gl.impl_CreateShader(stage)
 	sources := [2]cstring{prelude, cstring(raw_data(SHADER_SOURCE))}
 	lengths := [2]i32{-1, i32(len(SHADER_SOURCE))}
-	gl.ShaderSource(shader, len(sources), &sources[0], &lengths[0])
-	gl.CompileShader(shader)
+	gl.impl_ShaderSource(shader, len(sources), &sources[0], &lengths[0])
+	gl.impl_CompileShader(shader)
 	compiled: i32
-	gl.GetShaderiv(shader, gl.COMPILE_STATUS, &compiled)
+	gl.impl_GetShaderiv(shader, gl.COMPILE_STATUS, &compiled)
 	if compiled == 0 {
 		log: [4096]u8
 		length: i32
-		gl.GetShaderInfoLog(shader, len(log), &length, &log[0])
+		gl.impl_GetShaderInfoLog(shader, len(log), &length, &log[0])
 		fmt.eprintfln("gpu: ui.glsl does not compile for %s:\n%s", "VERTEX" if stage == gl.VERTEX_SHADER else "FRAGMENT", string(log[:length]))
-		gl.DeleteShader(shader)
+		gl.impl_DeleteShader(shader)
 		return 0, .Shader_Failed
 	}
 	return shader, .None
 }
 
 create_buffers :: proc(b: ^Gl_Device, max_instances: int) -> Error {
-	gl.GenBuffers(1, &b.instances)
-	gl.BindBuffer(gl.ARRAY_BUFFER, b.instances)
-	gl.BufferData(gl.ARRAY_BUFFER, max_instances * size_of(draw.Instance), nil, gl.STREAM_DRAW)
+	gl.impl_GenBuffers(1, &b.instances)
+	gl.impl_BindBuffer(gl.ARRAY_BUFFER, b.instances)
+	gl.impl_BufferData(gl.ARRAY_BUFFER, max_instances * size_of(draw.Instance), nil, gl.STREAM_DRAW)
 	limit: i32
-	gl.GetIntegerv(gl.MAX_TEXTURE_BUFFER_SIZE, &limit)
+	gl.impl_GetIntegerv(gl.MAX_TEXTURE_BUFFER_SIZE, &limit)
 	for &table, kind in b.tables {
 		table.capacity = min(TABLE_ENTRY_LIMIT, int(limit))
-		gl.GenBuffers(1, &table.buffer)
-		gl.BindBuffer(gl.TEXTURE_BUFFER, table.buffer)
-		gl.BufferData(gl.TEXTURE_BUFFER, table.capacity * size_of([4]f32), nil, gl.STREAM_DRAW)
-		gl.GenTextures(1, &table.texture)
-		gl.ActiveTexture(gl.TEXTURE0 + u32(kind))
-		gl.BindTexture(gl.TEXTURE_BUFFER, table.texture)
-		gl.TexBuffer(gl.TEXTURE_BUFFER, gl.RGBA32F, table.buffer)
+		gl.impl_GenBuffers(1, &table.buffer)
+		gl.impl_BindBuffer(gl.TEXTURE_BUFFER, table.buffer)
+		gl.impl_BufferData(gl.TEXTURE_BUFFER, table.capacity * size_of([4]f32), nil, gl.STREAM_DRAW)
+		gl.impl_GenTextures(1, &table.texture)
+		gl.impl_ActiveTexture(gl.TEXTURE0 + u32(kind))
+		gl.impl_BindTexture(gl.TEXTURE_BUFFER, table.texture)
+		gl.impl_TexBuffer(gl.TEXTURE_BUFFER, gl.RGBA32F, table.buffer)
 	}
 	return gl_error(.Device_Failed)
 }
@@ -583,15 +586,15 @@ create_buffers :: proc(b: ^Gl_Device, max_instances: int) -> Error {
 create_atlas :: proc(b: ^Gl_Device, d: ^Device, kind: draw.Atlas_Kind) -> Error {
 	page_size, pages := atlas_shape(d.desc, kind)
 	format := ATLAS_FORMAT[kind]
-	gl.GenTextures(1, &b.atlases[kind])
-	gl.ActiveTexture(gl.TEXTURE0 + u32(len(Gl_Table) + int(kind)))
-	gl.BindTexture(gl.TEXTURE_2D_ARRAY, b.atlases[kind])
-	gl.TexParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
-	gl.TexParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
-	gl.TexParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
-	gl.TexParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
-	gl.TexParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAX_LEVEL, 0)
-	gl.TexImage3D(gl.TEXTURE_2D_ARRAY, 0, format.internal, page_size, page_size, i32(pages), 0, format.format, gl.UNSIGNED_BYTE, nil)
+	gl.impl_GenTextures(1, &b.atlases[kind])
+	gl.impl_ActiveTexture(gl.TEXTURE0 + u32(len(Gl_Table) + int(kind)))
+	gl.impl_BindTexture(gl.TEXTURE_2D_ARRAY, b.atlases[kind])
+	gl.impl_TexParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
+	gl.impl_TexParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+	gl.impl_TexParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
+	gl.impl_TexParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+	gl.impl_TexParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAX_LEVEL, 0)
+	gl.impl_TexImage3D(gl.TEXTURE_2D_ARRAY, 0, format.internal, page_size, page_size, i32(pages), 0, format.format, gl.UNSIGNED_BYTE, nil)
 	return gl_error(.Device_Failed)
 }
 
@@ -608,8 +611,8 @@ _surface_create_impl :: proc(d: ^Device, state: ^Surface_State) -> Error {
 	sb := new(Gl_Surface)
 	err := Error.Out_Of_Memory
 	if sb != nil {
-		gl.GenFramebuffers(1, &sb.framebuffer)
-		gl.GenTextures(1, &sb.color)
+		gl.impl_GenFramebuffers(1, &sb.framebuffer)
+		gl.impl_GenTextures(1, &sb.color)
 		err = size_framebuffer(sb, state.size_px)
 		if err != .None {
 			delete_surface_objects(sb)
@@ -633,21 +636,21 @@ _surface_create_impl :: proc(d: ^Device, state: ^Surface_State) -> Error {
 }
 
 delete_surface_objects :: proc(sb: ^Gl_Surface) {
-	if sb.framebuffer != 0 {gl.DeleteFramebuffers(1, &sb.framebuffer)}
-	if sb.color != 0 {gl.DeleteTextures(1, &sb.color)}
+	if sb.framebuffer != 0 {gl.impl_DeleteFramebuffers(1, &sb.framebuffer)}
+	if sb.color != 0 {gl.impl_DeleteTextures(1, &sb.color)}
 }
 
 // Gives the surface's color texture the size and attaches it.
 size_framebuffer :: proc(sb: ^Gl_Surface, size_px: [2]i32) -> Error {
-	gl.ActiveTexture(gl.TEXTURE0 + u32(len(Gl_Table) + len(draw.Atlas_Kind)))
-	gl.BindTexture(gl.TEXTURE_2D, sb.color)
-	gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST)
-	gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST)
-	gl.TexImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, size_px.x, size_px.y, 0, gl.RGBA, gl.UNSIGNED_BYTE, nil)
-	gl.BindFramebuffer(gl.FRAMEBUFFER, sb.framebuffer)
-	gl.FramebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, sb.color, 0)
-	complete := gl.CheckFramebufferStatus(gl.FRAMEBUFFER) == gl.FRAMEBUFFER_COMPLETE
-	gl.BindFramebuffer(gl.FRAMEBUFFER, 0)
+	gl.impl_ActiveTexture(gl.TEXTURE0 + u32(len(Gl_Table) + len(draw.Atlas_Kind)))
+	gl.impl_BindTexture(gl.TEXTURE_2D, sb.color)
+	gl.impl_TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST)
+	gl.impl_TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST)
+	gl.impl_TexImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, size_px.x, size_px.y, 0, gl.RGBA, gl.UNSIGNED_BYTE, nil)
+	gl.impl_BindFramebuffer(gl.FRAMEBUFFER, sb.framebuffer)
+	gl.impl_FramebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, sb.color, 0)
+	complete := gl.impl_CheckFramebufferStatus(gl.FRAMEBUFFER) == gl.FRAMEBUFFER_COMPLETE
+	gl.impl_BindFramebuffer(gl.FRAMEBUFFER, 0)
 	if err := gl_error(.Surface_Failed); err != .None {return err}
 	return .None if complete else .Surface_Failed
 }
@@ -695,17 +698,17 @@ write_atlas :: proc(b: ^Gl_Device, u: draw.Texture_Upload) {
 	if u.rect.z == 0 || u.rect.w == 0 {return}
 	format := ATLAS_FORMAT[u.atlas]
 	texel := ATLAS_TEXEL_BYTES[u.atlas]
-	gl.ActiveTexture(gl.TEXTURE0 + u32(len(Gl_Table) + int(u.atlas)))
-	gl.BindTexture(gl.TEXTURE_2D_ARRAY, b.atlases[u.atlas])
-	gl.PixelStorei(gl.UNPACK_ALIGNMENT, 1)
+	gl.impl_ActiveTexture(gl.TEXTURE0 + u32(len(Gl_Table) + int(u.atlas)))
+	gl.impl_BindTexture(gl.TEXTURE_2D_ARRAY, b.atlases[u.atlas])
+	gl.impl_PixelStorei(gl.UNPACK_ALIGNMENT, 1)
 	if u.stride % texel == 0 {
-		gl.PixelStorei(gl.UNPACK_ROW_LENGTH, i32(u.stride / texel))
-		gl.TexSubImage3D(gl.TEXTURE_2D_ARRAY, 0, u.rect.x, u.rect.y, i32(u.page), u.rect.z, u.rect.w, 1, format.format, gl.UNSIGNED_BYTE, raw_data(u.pixels))
-		gl.PixelStorei(gl.UNPACK_ROW_LENGTH, 0)
+		gl.impl_PixelStorei(gl.UNPACK_ROW_LENGTH, i32(u.stride / texel))
+		gl.impl_TexSubImage3D(gl.TEXTURE_2D_ARRAY, 0, u.rect.x, u.rect.y, i32(u.page), u.rect.z, u.rect.w, 1, format.format, gl.UNSIGNED_BYTE, raw_data(u.pixels))
+		gl.impl_PixelStorei(gl.UNPACK_ROW_LENGTH, 0)
 		return
 	}
 	for row in 0 ..< int(u.rect.w) {
-		gl.TexSubImage3D(gl.TEXTURE_2D_ARRAY, 0, u.rect.x, u.rect.y + i32(row), i32(u.page), u.rect.z, 1, 1, format.format, gl.UNSIGNED_BYTE, raw_data(u.pixels[row * u.stride:]))
+		gl.impl_TexSubImage3D(gl.TEXTURE_2D_ARRAY, 0, u.rect.x, u.rect.y + i32(row), i32(u.page), u.rect.z, 1, 1, format.format, gl.UNSIGNED_BYTE, raw_data(u.pixels[row * u.stride:]))
 	}
 }
 
@@ -722,9 +725,9 @@ _layer_create_impl :: proc(d: ^Device, state: ^Layer_State) -> Status {
 	}
 	if !make_current(b) {return .Device_Lost}
 	defer release_current(b)
-	gl.GenBuffers(1, &layer.buffer)
-	gl.BindBuffer(gl.ARRAY_BUFFER, layer.buffer)
-	gl.BufferData(gl.ARRAY_BUFFER, state.capacity * size_of(draw.Instance), nil, gl.STATIC_DRAW)
+	gl.impl_GenBuffers(1, &layer.buffer)
+	gl.impl_BindBuffer(gl.ARRAY_BUFFER, layer.buffer)
+	gl.impl_BufferData(gl.ARRAY_BUFFER, state.capacity * size_of(draw.Instance), nil, gl.STATIC_DRAW)
 	return gl_status()
 }
 
@@ -733,7 +736,7 @@ _layer_destroy_impl :: proc(d: ^Device, state: ^Layer_State) {
 	layer := (^Gl_Layer)(state.backend)
 	if layer == nil {return}
 	if layer.buffer != 0 && b.owner != nil && make_current(b) {
-		gl.DeleteBuffers(1, &layer.buffer)
+		gl.impl_DeleteBuffers(1, &layer.buffer)
 		release_current(b)
 	}
 	delete(layer.pending)
@@ -750,8 +753,8 @@ _layer_write_impl :: proc(d: ^Device, state: ^Layer_State, first: int, instances
 	}
 	if !make_current(b) {return .Device_Lost}
 	defer release_current(b)
-	gl.BindBuffer(gl.ARRAY_BUFFER, layer.buffer)
-	gl.BufferSubData(gl.ARRAY_BUFFER, first * size_of(draw.Instance), len(instances) * size_of(draw.Instance), raw_data(instances))
+	gl.impl_BindBuffer(gl.ARRAY_BUFFER, layer.buffer)
+	gl.impl_BufferSubData(gl.ARRAY_BUFFER, first * size_of(draw.Instance), len(instances) * size_of(draw.Instance), raw_data(instances))
 	return gl_status()
 }
 
@@ -763,10 +766,10 @@ _render_impl :: proc(d: ^Device, state: ^Surface_State, list: ^draw.List) -> Sta
 	defer release_current(b)
 
 	instance_count := min(len(list.instances), d.desc.max_instances)
-	gl.BindBuffer(gl.ARRAY_BUFFER, b.instances)
-	gl.BufferData(gl.ARRAY_BUFFER, d.desc.max_instances * size_of(draw.Instance), nil, gl.STREAM_DRAW)
+	gl.impl_BindBuffer(gl.ARRAY_BUFFER, b.instances)
+	gl.impl_BufferData(gl.ARRAY_BUFFER, d.desc.max_instances * size_of(draw.Instance), nil, gl.STREAM_DRAW)
 	if instance_count > 0 {
-		gl.BufferSubData(gl.ARRAY_BUFFER, 0, instance_count * size_of(draw.Instance), raw_data(list.instances))
+		gl.impl_BufferSubData(gl.ARRAY_BUFFER, 0, instance_count * size_of(draw.Instance), raw_data(list.instances))
 	}
 	clip_count := min(len(list.clips), b.tables[.Clips].capacity)
 	write_table(b.tables[.Clips], mem.slice_to_bytes(list.clips[:clip_count]))
@@ -774,56 +777,56 @@ _render_impl :: proc(d: ^Device, state: ^Surface_State, list: ^draw.List) -> Sta
 	for xform, i in list.xforms[:xform_count] {b.xforms[i] = {xform.scale, xform.offset.x, xform.offset.y, 0}}
 	write_table(b.tables[.Xforms], mem.slice_to_bytes(b.xforms[:xform_count]))
 
-	gl.BindFramebuffer(gl.FRAMEBUFFER, sb.framebuffer)
-	gl.Viewport(0, 0, state.size_px.x, state.size_px.y)
+	gl.impl_BindFramebuffer(gl.FRAMEBUFFER, sb.framebuffer)
+	gl.impl_Viewport(0, 0, state.size_px.x, state.size_px.y)
 	clear := [4]f32{f32(list.clear.r), f32(list.clear.g), f32(list.clear.b), 255} * (f32(list.clear.a) / (255 * 255))
-	gl.ClearColor(clear.r, clear.g, clear.b, clear.a)
-	gl.Clear(gl.COLOR_BUFFER_BIT)
-	gl.UseProgram(b.program)
-	gl.BindVertexArray(b.vertex_array)
+	gl.impl_ClearColor(clear.r, clear.g, clear.b, clear.a)
+	gl.impl_Clear(gl.COLOR_BUFFER_BIT)
+	gl.impl_UseProgram(b.program)
+	gl.impl_BindVertexArray(b.vertex_array)
 	for table, kind in b.tables {
-		gl.ActiveTexture(gl.TEXTURE0 + u32(kind))
-		gl.BindTexture(gl.TEXTURE_BUFFER, table.texture)
+		gl.impl_ActiveTexture(gl.TEXTURE0 + u32(kind))
+		gl.impl_BindTexture(gl.TEXTURE_BUFFER, table.texture)
 	}
 	for atlas, kind in b.atlases {
-		gl.ActiveTexture(gl.TEXTURE0 + u32(len(Gl_Table) + int(kind)))
-		gl.BindTexture(gl.TEXTURE_2D_ARRAY, atlas)
+		gl.impl_ActiveTexture(gl.TEXTURE0 + u32(len(Gl_Table) + int(kind)))
+		gl.impl_BindTexture(gl.TEXTURE_2D_ARRAY, atlas)
 	}
-	gl.Uniform2f(b.uniforms[.Target_Size], f32(state.size_px.x), f32(state.size_px.y))
+	gl.impl_Uniform2f(b.uniforms[.Target_Size], f32(state.size_px.x), f32(state.size_px.y))
 
 	for cmd in list.cmds {
 		switch c in cmd {
 		case draw.Cmd_Instances:
 			count := min(int(c.count), instance_count - int(c.first))
 			if count <= 0 {continue}
-			gl.Uniform1ui(b.uniforms[.Retained], 0)
+			gl.impl_Uniform1ui(b.uniforms[.Retained], 0)
 			point_instances(b.instances, int(c.first))
-			gl.DrawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, i32(count))
+			gl.impl_DrawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, i32(count))
 		case draw.Cmd_Retained:
 			layer := synced_layer(d, c.layer)
 			if layer == nil {continue}
 			count := min(int(c.count), layer.capacity - int(c.first))
 			if count <= 0 {continue}
-			gl.Uniform1ui(b.uniforms[.Retained], 1)
-			gl.Uniform1ui(b.uniforms[.Retained_Clip_Xform], u32(c.clip) | u32(c.xform) << 16)
-			gl.Uniform1f(b.uniforms[.Retained_Opacity], c.opacity)
+			gl.impl_Uniform1ui(b.uniforms[.Retained], 1)
+			gl.impl_Uniform1ui(b.uniforms[.Retained_Clip_Xform], u32(c.clip) | u32(c.xform) << 16)
+			gl.impl_Uniform1f(b.uniforms[.Retained_Opacity], c.opacity)
 			point_instances((^Gl_Layer)(layer.backend).buffer, int(c.first))
-			gl.DrawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, i32(count))
+			gl.impl_DrawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, i32(count))
 		}
 	}
 
 	if sb.window != nil {
-		gl.BindFramebuffer(gl.READ_FRAMEBUFFER, sb.framebuffer)
-		gl.BindFramebuffer(gl.DRAW_FRAMEBUFFER, 0)
+		gl.impl_BindFramebuffer(gl.READ_FRAMEBUFFER, sb.framebuffer)
+		gl.impl_BindFramebuffer(gl.DRAW_FRAMEBUFFER, 0)
 		w, h := state.size_px.x, state.size_px.y
 		// Row 0 of the frame is the top of the window, which GL stores last.
-		gl.BlitFramebuffer(0, 0, w, h, 0, h, w, 0, gl.COLOR_BUFFER_BIT, gl.NEAREST)
-		gl.BindFramebuffer(gl.FRAMEBUFFER, 0)
+		gl.impl_BlitFramebuffer(0, 0, w, h, 0, h, w, 0, gl.COLOR_BUFFER_BIT, gl.NEAREST)
+		gl.impl_BindFramebuffer(gl.FRAMEBUFFER, 0)
 		if status := gl_status(); status != .Ok {return status}
 		// A failed swap is a failed present, which Direct3D reports as a lost device.
 		return .Ok if b.owner.(Gl_Target).swap(sb.window) else .Device_Lost
 	}
-	gl.BindFramebuffer(gl.FRAMEBUFFER, 0)
+	gl.impl_BindFramebuffer(gl.FRAMEBUFFER, 0)
 	return gl_status()
 }
 
@@ -832,17 +835,17 @@ _render_impl :: proc(d: ^Device, state: ^Surface_State, list: ^draw.List) -> Sta
 point_instances :: proc(buffer: u32, first: int) {
 	STRIDE :: i32(size_of(draw.Instance))
 	base := uintptr(first * size_of(draw.Instance))
-	gl.BindBuffer(gl.ARRAY_BUFFER, buffer)
-	gl.VertexAttribPointer(0, 4, gl.FLOAT, false, STRIDE, base + offset_of(draw.Instance, rect))
-	gl.VertexAttribPointer(1, 4, gl.FLOAT, false, STRIDE, base + offset_of(draw.Instance, data))
-	gl.VertexAttribIPointer(2, 4, gl.UNSIGNED_INT, STRIDE, base + offset_of(draw.Instance, color))
-	gl.VertexAttribIPointer(3, 4, gl.UNSIGNED_INT, STRIDE, base + offset_of(draw.Instance, clip))
+	gl.impl_BindBuffer(gl.ARRAY_BUFFER, buffer)
+	gl.impl_VertexAttribPointer(0, 4, gl.FLOAT, false, STRIDE, base + offset_of(draw.Instance, rect))
+	gl.impl_VertexAttribPointer(1, 4, gl.FLOAT, false, STRIDE, base + offset_of(draw.Instance, data))
+	gl.impl_VertexAttribIPointer(2, 4, gl.UNSIGNED_INT, STRIDE, base + offset_of(draw.Instance, color))
+	gl.impl_VertexAttribIPointer(3, 4, gl.UNSIGNED_INT, STRIDE, base + offset_of(draw.Instance, clip))
 }
 
 write_table :: proc(table: Gl_Buffer_Texture, bytes: []u8) {
-	gl.BindBuffer(gl.TEXTURE_BUFFER, table.buffer)
-	gl.BufferData(gl.TEXTURE_BUFFER, table.capacity * size_of([4]f32), nil, gl.STREAM_DRAW)
-	if len(bytes) > 0 {gl.BufferSubData(gl.TEXTURE_BUFFER, 0, len(bytes), raw_data(bytes))}
+	gl.impl_BindBuffer(gl.TEXTURE_BUFFER, table.buffer)
+	gl.impl_BufferData(gl.TEXTURE_BUFFER, table.capacity * size_of([4]f32), nil, gl.STREAM_DRAW)
+	if len(bytes) > 0 {gl.impl_BufferSubData(gl.TEXTURE_BUFFER, 0, len(bytes), raw_data(bytes))}
 }
 
 _capture_impl :: proc(d: ^Device, state: ^Surface_State, allocator := context.allocator) -> (image.Image, Error) {
@@ -853,10 +856,10 @@ _capture_impl :: proc(d: ^Device, state: ^Surface_State, allocator := context.al
 	width, height := int(state.size_px.x), int(state.size_px.y)
 	pixels, alloc_err := make([dynamic]u8, width * height * 4, allocator)
 	if alloc_err != nil {return {}, .Out_Of_Memory}
-	gl.BindFramebuffer(gl.READ_FRAMEBUFFER, sb.framebuffer)
-	gl.PixelStorei(gl.PACK_ALIGNMENT, 1)
-	gl.ReadPixels(0, 0, i32(width), i32(height), gl.RGBA, gl.UNSIGNED_BYTE, raw_data(pixels))
-	gl.BindFramebuffer(gl.READ_FRAMEBUFFER, 0)
+	gl.impl_BindFramebuffer(gl.READ_FRAMEBUFFER, sb.framebuffer)
+	gl.impl_PixelStorei(gl.PACK_ALIGNMENT, 1)
+	gl.impl_ReadPixels(0, 0, i32(width), i32(height), gl.RGBA, gl.UNSIGNED_BYTE, raw_data(pixels))
+	gl.impl_BindFramebuffer(gl.READ_FRAMEBUFFER, 0)
 	if err := gl_error(.Device_Failed); err != .None {
 		delete(pixels)
 		return {}, err
@@ -875,7 +878,7 @@ gl_status :: proc() -> Status {
 gl_error :: proc(otherwise: Error) -> Error {
 	result := Error.None
 	for _ in 0 ..< 16 {
-		code := gl.GetError()
+		code := gl.impl_GetError()
 		if code == gl.NO_ERROR {break}
 		switch code {
 		case gl.OUT_OF_MEMORY:
