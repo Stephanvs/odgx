@@ -556,6 +556,7 @@ route :: proc(prev: ^Routing_Snapshot, ix: ^Interaction, km: ^Keymap, input: Fra
 		}
 	}
 	if r.text != "" || r.ime != nil {r.text_target = text_target}
+	// Every event taken counts, whether or not a field applies its text.
 	for event in input.events[:taken] {
 		#partial switch e in event {
 		case Key_Event: ix.text_serial = max(ix.text_serial, e.serial)

@@ -702,7 +702,10 @@ Ime_State :: struct {
 	field:           Id, // the focused field, equal across frames for the same field; 0 = none
 	// The largest Key_Event, Text_Event, or Ime_Event serial this frame and the
 	// frames before it routed. A platform that numbers those events knows a
-	// frame older than its last one by a smaller number here.
+	// frame older than its last one by a smaller number here. It is the last
+	// such event the frame took from the queue, whether or not a field applied
+	// it, so it rises also with no field focused, under a modal, and for a field
+	// disabled during the build.
 	handled_serial:  u64,
 }
 
