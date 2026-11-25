@@ -62,6 +62,8 @@ odin test tests/host -collection:odgx=. -define:ODGX_SIMULATE_DEVICE_LOSS=true -
 odin test tests/gpu -collection:odgx=. -define:ODGX_SIMULATE_DEVICE_LOSS=true -out:build/test-gpu-loss.exe
 ```
 
+On macOS the same define adds `gpu.simulate_failed_command_buffers`, because Metal reports a failed frame only when the CPU next waits for it, and `tests/gpu` uses it to check that a capture of such a frame reports the loss.
+
 ### On macOS
 
 The same commands run on macOS on Apple silicon. Odin needs to be built from source there, with the Xcode command line tools and LLVM:
@@ -76,7 +78,15 @@ sh vendor/kb_text_shape/src/build_unix.sh && sh vendor/stb/src/build_stb.sh
 
 - The repository keeps some prebuilt libraries in Git LFS. Without `git-lfs` a clone stops at its checkout, so the filter is turned off. The library of `kb_text_shape` is then a pointer file, which is why both vendor scripts run.
 - `git clean -fdx` after the checkout matters when a first checkout of another commit failed halfway: files it left behind make `core:os` fail to compile.
-- Put the `Odin` folder on `PATH`, then build the task runner once with `odin build tools/task -collection:odgx=. -out:build/task` and run `build/task check` and `build/task test`.
+- Put the `Odin` folder on `PATH`, then build the task runner once and run it. Odin does not create the `build/` folder, and on a fresh clone the linker fails without it.
+
+```
+mkdir -p build
+odin build tools/task -collection:odgx=. -out:build/task
+build/task check
+build/task test
+```
+
 - `build/task shaders` needs Xcode's Metal toolchain: `xcrun -f metal` must print a path. A build of the library from the same source gives the same bytes, so its hash stays put.
 - `build/task examples` writes each example to `build/` with no extension. A scripted run that nobody should see is `ODGX_HIDDEN=1 ODGX_SCRIPT=<file> build/hello`, with `ODGX_SCALE=1` for a capture at 100 percent.
 

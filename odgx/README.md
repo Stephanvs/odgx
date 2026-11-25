@@ -11,7 +11,12 @@ New-Item -ItemType Directory -Force build | Out-Null
 odin run examples/gallery -collection:odgx=. -out:build/gallery.exe
 ```
 
-On macOS on Apple silicon, build Odin as [CONTRIBUTING.md](CONTRIBUTING.md) describes, then run `odin run examples/gallery -collection:odgx=. -out:build/gallery` from `odgx/` in a terminal.
+On macOS on Apple silicon, build Odin as [CONTRIBUTING.md](CONTRIBUTING.md) describes, then run these commands from `odgx/` in a terminal.
+
+```sh
+mkdir -p build
+odin run examples/gallery -collection:odgx=. -out:build/gallery
+```
 
 The Type room gallery is a print specimen editor. Use its Type, Ink, and Glyphs tabs to edit the title, change the ink and paper, and mark glyphs as reviewed. The gallery supplies its own typography, colors, and control faces. The workbench uses the same controls for an editor with a different appearance. [Gallery source](examples/gallery) · [Gallery interaction tests](examples/gallery_test/headless_test.odin) · [Workbench](examples/workbench)
 
