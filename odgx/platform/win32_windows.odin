@@ -63,8 +63,6 @@ Win32 :: struct {
 	// The window being created, so WM_NCCREATE can record its HWND.
 	creating:          int,
 	windows:           [MAX_WINDOWS]Win32_Window,
-	// Closed windows that a dialog's thread may still use; see dialog_windows.odin.
-	parked:            [MAX_WINDOWS]^Dialog_Job,
 	// Set only while pump dispatches messages.
 	out:               ^[dynamic]Event_Out,
 	event_allocator:   runtime.Allocator,
@@ -94,7 +92,6 @@ Win32_Window :: struct {
 	in_size_move:   bool, // between WM_ENTERSIZEMOVE and WM_EXITSIZEMOVE
 	composing:      bool, // an input method shows a composition that is neither committed nor cancelled
 	refresh:        ^Refresh_Clock, // started by the first window_refresh
-	dialog:         ^Dialog_Job, // the open file or folder dialog; nil = none
 }
 
 Tracking :: enum u8 {
@@ -136,8 +133,7 @@ _init_impl :: proc(p: ^Platform) -> Error {
 		hCursor       = win32.LoadCursorW(nil, win32.LPCWSTR(win32._IDC_ARROW)),
 		lpszClassName = win32.L(WINDOW_CLASS),
 	}
-	// A window that destroy left to a dialog's thread keeps the class registered.
-	if win32.RegisterClassExW(&class) == 0 && win32.GetLastError() != ERROR_CLASS_ALREADY_EXISTS {
+	if win32.RegisterClassExW(&class) == 0 {
 		win32.CloseHandle(b.wake_event)
 		if b.timer != nil {win32.CloseHandle(b.timer)}
 		free(b)
@@ -151,7 +147,6 @@ _init_impl :: proc(p: ^Platform) -> Error {
 _destroy_impl :: proc(p: ^Platform) {
 	b := (^Win32)(p.backend)
 	discard_pending_input(b)
-	abandon_parked(b)
 	if b.clipboard_owner != nil {win32.DestroyWindow(b.clipboard_owner)}
 	win32.UnregisterClassW(win32.L(WINDOW_CLASS), b.instance)
 	win32.CloseHandle(b.wake_event)
@@ -456,8 +451,7 @@ HIT_CODES := [ui.Hit_Zone]win32.LRESULT {
 _window_close_impl :: proc(p: ^Platform, closed: Window) {
 	b := (^Win32)(p.backend)
 	if clock := b.windows[closed - 1].refresh; clock != nil {stop_refresh_clock(clock)}
-	hwnd := win32.HWND(p.windows[closed - 1].native)
-	if !cancel_dialog(b, &b.windows[closed - 1], hwnd) {win32.DestroyWindow(hwnd)}
+	win32.DestroyWindow(win32.HWND(p.windows[closed - 1].native))
 	b.pending[closed - 1] = {}
 	kept := 0
 	for event in b.pending_input[:b.pending_input_len] {
@@ -488,7 +482,6 @@ _pump_impl :: proc(p: ^Platform, timeout_ms: i64, waitables: []rawptr, out: ^[dy
 		append(out, Event_Out{window = event.window, event = event_with_text_in(event.event, event_allocator, b.allocator)})
 	}
 	b.pending_input_len = 0
-	deliver_dialogs(b, out, event_allocator)
 	for &kinds, i in b.pending {
 		for kind in kinds {append(out, Event_Out{window = Window(i + 1), event = ui.Window_Event{kind = kind}})}
 		kinds = {}
@@ -520,7 +513,6 @@ _pump_impl :: proc(p: ^Platform, timeout_ms: i64, waitables: []rawptr, out: ^[dy
 		win32.TranslateMessage(&msg)
 		win32.DispatchMessageW(&msg)
 	}
-	deliver_dialogs(b, out, event_allocator)
 }
 
 // Lets the host run due frames while Windows holds the thread in a loop of its

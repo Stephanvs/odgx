@@ -39,11 +39,7 @@
 //                            of the window's display (D3DKMTWaitForVerticalBlankEvent, bound here)
 //                            each time it is asked, and signals an event that pump waits on when
 //                            the wait gave evidence of a refresh
-//   dialog_windows.odin      dialog_open: IFileOpenDialog on a thread of its own in a single-threaded
-//                            apartment, owned by the window; pump delivers its answer; closing the
-//                            window sends the dialog WM_CLOSE and keeps the window, hidden, until
-//                            the thread is done with it
-//   dialog_hold_windows.odin only in a test build: where a test holds the dialog's thread
+//   dialog_windows.odin      dialog_open: answers Failed until the dialog runs on the window's thread
 //   dialog_darwin.odin, dialog_linux.odin  stubs of dialog_open, like the rest of those ports
 //   win32_imm_windows.odin   imm32 bindings Odin does not ship: ImmGetContext, ImmReleaseContext,
 //                            ImmGetCompositionStringW, ImmSetCompositionWindow, ImmSetCandidateWindow,
