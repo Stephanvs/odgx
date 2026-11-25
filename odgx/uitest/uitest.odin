@@ -10,6 +10,7 @@
 // gpu.reference_render, which needs no GPU at all.
 package uitest
 
+import "base:runtime"
 import "core:fmt"
 import "core:math"
 import "core:mem/virtual"
@@ -169,21 +170,31 @@ dialog_request :: proc(h: ^Harness) -> (request: ui.Dialog_Open, open: bool) {
 	return h.dialog.?
 }
 
-// Answers the waiting dialog request as a person who chose `paths`. A relative
-// path is made absolute against the working directory, as ui.Dialog_Event
-// requires. Of more than ui.MAX_DIALOG_PATHS paths the answer carries the
-// first ones, as a platform's does. The next `run` delivers the answer. No
-// request waiting ends the test: the test is wrong.
+// Answers the waiting dialog request as a person who chose `paths`. Each path
+// arrives absolute, as ui.Dialog_Event requires: a path that is absolute on
+// this system is kept, any other is joined to the working directory, and both
+// are cleaned of `.` and `..` by this system's rules. The file system is not
+// asked, so the path need not exist, and a path in another system's form is
+// relative here: `C:\code` on macOS is a name in the working directory. Of
+// more than ui.MAX_DIALOG_PATHS paths the answer carries the first ones, as a
+// platform's does. The next `run` delivers the answer. No request waiting ends
+// the test: the test is wrong.
 dialog_choose :: proc(h: ^Harness, paths: ..string) {
 	request, open := h.dialog.?
 	ensure(open, "uitest.dialog_choose: no dialog request is waiting")
 	ensure(len(paths) > 0, "uitest.dialog_choose: a choice holds one path or more")
 	kept := paths[:min(len(paths), ui.MAX_DIALOG_PATHS)]
+	working, working_err := os.get_working_directory(context.temp_allocator)
+	ensure(working_err == nil, "uitest.dialog_choose: the working directory cannot be read")
 	absolute := make([]string, len(kept), context.temp_allocator)
 	for path, i in kept {
-		made, err := os.get_absolute_path(path, context.temp_allocator)
-		ensure(err == nil, "uitest.dialog_choose: the path cannot be made absolute")
-		absolute[i] = made
+		err: runtime.Allocator_Error
+		if os.is_absolute_path(path) {
+			absolute[i], err = os.clean_path(path, context.temp_allocator)
+		} else {
+			absolute[i], err = os.join_path({working, path}, context.temp_allocator)
+		}
+		ensure(err == nil, "uitest.dialog_choose: the temporary allocator is full")
 	}
 	send(h, ui.Dialog_Event{id = request.id, outcome = .Chosen, paths = absolute})
 	forget_dialog(h)

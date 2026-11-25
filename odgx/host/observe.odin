@@ -257,8 +257,11 @@ script_step :: proc(h: ^Host, now_ns: i64) {
 }
 
 // Answers the window's open dialog request from the script, with the path made
-// absolute against the working directory, as ui.Dialog_Event requires. A
-// command with no request open says so on stderr and does nothing else.
+// absolute as ui.Dialog_Event requires: a path that is absolute on this system
+// is kept, any other is joined to the working directory, and both are cleaned
+// of `.` and `..` by this system's rules. The file system is not asked, so the
+// path need not exist. A command with no request open says so on stderr and
+// does nothing else.
 @(private)
 answer_dialog :: proc(h: ^Host, slot: ^Window_Slot, c: Script_Command) {
 	if slot.dialog == 0 {
@@ -267,7 +270,15 @@ answer_dialog :: proc(h: ^Host, slot: ^Window_Slot, c: Script_Command) {
 	}
 	answer := ui.Dialog_Event{id = slot.dialog, outcome = .Cancelled}
 	if c.op == .Dialog {
-		path, err := os.get_absolute_path(c.text, event_allocator(h))
+		path: string
+		err: os.Error
+		if os.is_absolute_path(c.text) {
+			path, err = os.clean_path(c.text, event_allocator(h))
+		} else {
+			working: string
+			working, err = os.get_working_directory(context.temp_allocator)
+			if err == nil {path, err = os.join_path({working, c.text}, event_allocator(h))}
+		}
 		if err == nil {
 			answer.outcome = .Chosen
 			answer.paths = make([]string, 1, event_allocator(h))
