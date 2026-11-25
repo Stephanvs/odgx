@@ -1,6 +1,7 @@
 package ui_test
 
 import "core:fmt"
+import "core:os"
 import "core:strings"
 import "core:testing"
 import "odgx:ui"
@@ -104,6 +105,23 @@ a_second_request_while_one_is_open_is_answered_busy :: proc(t: ^testing.T) {
 	uitest.run(&h, &picker, picker_build)
 	testing.expect_value(t, picker.answers, 2)
 	testing.expect_value(t, picker.shown, "Chosen D:\\first")
+}
+
+// A test that chooses a relative path gets it absolute, as the OS's dialog
+// would give it: made absolute against the working directory.
+@(test)
+a_relative_path_chosen_in_a_test_arrives_absolute :: proc(t: ^testing.T) {
+	h: uitest.Harness
+	fixtures.init(&h)
+	defer uitest.destroy(&h)
+	picker: Picker
+	defer delete(picker.shown)
+	uitest.run(&h, &picker, picker_build)
+	click_open(&h, &picker)
+	uitest.dialog_choose(&h, "repo\\sub")
+	uitest.run(&h, &picker, picker_build)
+	working, _ := os.get_working_directory(context.temp_allocator)
+	testing.expect_value(t, picker.shown, fmt.tprintf("Chosen %s\\repo\\sub", working))
 }
 
 @(test)
