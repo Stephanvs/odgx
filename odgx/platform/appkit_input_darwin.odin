@@ -11,19 +11,41 @@ import "odgx:ui"
 // What a wheel line scrolls, in logical pixels, for a wheel that sends lines.
 SCROLL_LINE :: 20
 
-// The text input client's state while one key press is interpreted, and the
-// composition in progress.
+// The text input client's one record, which its window's view owns. Every
+// question AppKit asks (hasMarkedText, markedRange, selectedRange,
+// firstRectForCharacterRange) is answered from it alone, so the answers agree
+// at any moment, also right after a call and before the next frame. Ranges
+// count UTF-16 units of the focused field's text as it shows, with the
+// composition in place of the selection.
+//
+// Which calls change which field:
+//   focused, caret     window_publish, from what the UI published when a frame
+//                      ended. Nothing else reads the published state.
+//   selection          window_publish, while neither this record nor the frame
+//                      shows a composition. insertText and unmarkText, which put
+//                      the caret after the text they commit.
+//   marked,            setMarkedText starts or changes the composition, and ends
+//   marked_selection   it when its text is empty. insertText, unmarkText, and a
+//                      frame with no focused field end it.
+//   interpreting,      view_key_down, for the one press it interprets; insertText
+//   typed, taken       appends to typed, and setMarkedText and a commit set taken.
 Text_Input :: struct {
+	focused:          bool, // a text field has focus
+	caret:            ui.Rect, // window space: where the candidate window goes
+	selection:        [2]int, // lo <= hi; the composition, if any, starts at lo
+	// The composition, in the platform's allocator; "" when there is none.
+	marked:           string,
+	marked_selection: [2]int, // lo <= hi, within marked: its caret or selection
 	// Inside interpretKeyEvents for a key press: what insertText adds is the
 	// text that press types.
-	interpreting: bool,
-	typed:        strings.Builder,
-	// An input method shows a composition that is neither committed nor
-	// cancelled. Its text, in the platform's allocator.
-	composing:    bool,
-	marked:       string,
+	interpreting:     bool,
+	typed:            strings.Builder,
 	// The press began or ended a composition, so the input method took it.
-	taken:        bool,
+	taken:            bool,
+}
+
+composing :: proc "contextless" (input: ^Text_Input) -> bool {
+	return input.marked != ""
 }
 
 // Each OdgxView method that turns AppKit input into ui events, by selector.
@@ -52,7 +74,7 @@ add_input_methods :: proc(cls: ObjC.Class) {
 	method(cls, intrinsics.objc_find_selector("keyUp:"), rawptr(view_key_up), "v@:@")
 	method(cls, intrinsics.objc_find_selector("flagsChanged:"), rawptr(view_flags_changed), "v@:@")
 
-	// NSTextInputClient, answered from the published Ime_State.
+	// NSTextInputClient, answered from the window's Text_Input record.
 	ObjC.class_addProtocol(cls, ObjC.objc_getProtocol("NSTextInputClient"))
 	RANGE :: "{_NSRange=QQ}"
 	RECT :: "{CGRect={CGPoint=dd}{CGSize=dd}}"
@@ -175,11 +197,11 @@ view_key_down :: proc "c" (self: NS.id, cmd: ObjC.SEL, event: ^NS.Event) {
 	text: string
 	if p.windows[w - 1].published.ime.active {
 		input := &win.input
-		input.interpreting, input.taken = true, input.composing
+		input.interpreting, input.taken = true, composing(input)
 		strings.builder_reset(&input.typed)
 		win.view->interpretKeyEvents(NS.Array.arrayWithObject(NS.id(event)))
 		input.interpreting = false
-		if input.taken || input.composing {return}
+		if input.taken || composing(input) {return}
 		text = strings.clone(strings.to_string(input.typed), text_allocator(b))
 	} else if flags & {.Command, .Control} == {} {
 		text = typed_text(event->characters(), text_allocator(b))
@@ -190,7 +212,7 @@ view_key_down :: proc "c" (self: NS.id, cmd: ObjC.SEL, event: ^NS.Event) {
 
 view_key_up :: proc "c" (self: NS.id, cmd: ObjC.SEL, event: ^NS.Event) {
 	_, b, w, win, ok := input_target(self)
-	if !ok || win.input.composing {return}
+	if !ok || composing(&win.input) {return}
 	context = b.ctx
 	if key := key_of(event); key != .None {
 		emit_input(b, w, ui.Key_Event{key = key, mods = mods_of(event->modifierFlags()), time_ns = _now_ns_impl()})
@@ -325,15 +347,17 @@ input_insert_text :: proc "c" (self: NS.id, cmd: ObjC.SEL, value: NS.id, replace
 	text := plain_string(value)
 	input := &win.input
 	switch {
-	case input.composing:
+	case composing(input):
 		emit_input(b, w, ui.Ime_Event{kind = .Commit, text = strings.clone(text, text_allocator(b))})
-		end_composition(b, input)
+		commit_text(b, input, text)
 		input.taken = true
 	case input.interpreting:
 		strings.write_string(&input.typed, text)
+		commit_text(b, input, text)
 	case:
 		if typed := typed_text(NS.String.alloc()->initWithOdinString(text)->autorelease(), text_allocator(b)); typed != "" {
 			emit_input(b, w, ui.Text_Event{text = typed})
+			commit_text(b, input, typed)
 		}
 	}
 }
@@ -346,53 +370,67 @@ input_set_marked_text :: proc "c" (self: NS.id, cmd: ObjC.SEL, value: NS.id, sel
 	context = b.ctx
 	text := plain_string(value)
 	input := &win.input
+	input.taken = true
 	if text == "" {
-		if input.composing {emit_input(b, w, ui.Ime_Event{kind = .Cancel})}
+		// The field keeps its text and its selection, as before the composition.
+		if composing(input) {emit_input(b, w, ui.Ime_Event{kind = .Cancel})}
 		end_composition(b, input)
-		input.taken = true
 		return
 	}
 	delete(input.marked, b.allocator)
 	input.marked = strings.clone(text, b.allocator)
-	input.composing, input.taken = true, true
-	emit_input(b, w, ui.Ime_Event{kind = .Compose, text = strings.clone(text, text_allocator(b)), caret = utf16_offset_to_byte(text, int(selected.location))})
+	length := utf16_length(text)
+	lo := clamp(int(selected.location), 0, length)
+	input.marked_selection = {lo, clamp(lo + int(selected.length), lo, length)}
+	emit_input(b, w, ui.Ime_Event{kind = .Compose, text = strings.clone(text, text_allocator(b)), caret = utf16_offset_to_byte(text, lo)})
 }
 
 // The composition is accepted as it stands.
 input_unmark_text :: proc "c" (self: NS.id, cmd: ObjC.SEL) {
 	_, b, w, win, ok := input_target(self)
-	if !ok || !win.input.composing {return}
+	if !ok || !composing(&win.input) {return}
 	context = b.ctx
 	emit_input(b, w, ui.Ime_Event{kind = .Commit, text = strings.clone(win.input.marked, text_allocator(b))})
-	end_composition(b, &win.input)
+	commit_text(b, &win.input, win.input.marked)
+}
+
+// `text` replaces the selection, or the composition shown in its place, and
+// the caret follows it. With no focused field there is no selection to move.
+commit_text :: proc(b: ^AppKit, input: ^Text_Input, text: string) {
+	if input.focused {
+		end := input.selection[0] + utf16_length(text)
+		input.selection = {end, end}
+	}
+	end_composition(b, input)
 }
 
 end_composition :: proc(b: ^AppKit, input: ^Text_Input) {
 	delete(input.marked, b.allocator)
 	input.marked = ""
-	input.composing = false
+	input.marked_selection = {}
 }
 
 input_has_marked_text :: proc "c" (self: NS.id, cmd: ObjC.SEL) -> bool {
 	_, _, _, win, ok := input_target(self)
-	return ok && win.input.composing
+	return ok && composing(&win.input)
 }
 
 NOT_FOUND :: NS.Range{location = NS.NotFound}
 
 input_marked_range :: proc "c" (self: NS.id, cmd: ObjC.SEL) -> NS.Range {
-	p, _, w, win, ok := input_target(self)
-	if !ok || !win.input.composing {return NOT_FOUND}
-	marked := p.windows[w - 1].published.ime.marked_utf16
-	if marked[1] <= marked[0] {return NOT_FOUND}
-	return {NS.UInteger(marked[0]), NS.UInteger(marked[1] - marked[0])}
+	_, _, _, win, ok := input_target(self)
+	if !ok || !composing(&win.input) {return NOT_FOUND}
+	return {NS.UInteger(win.input.selection[0]), NS.UInteger(utf16_length(win.input.marked))}
 }
 
 input_selected_range :: proc "c" (self: NS.id, cmd: ObjC.SEL) -> NS.Range {
-	p, _, w, _, ok := input_target(self)
-	if !ok || !p.windows[w - 1].published.ime.active {return NOT_FOUND}
-	selection := p.windows[w - 1].published.ime.selection_utf16
-	lo, hi := min(selection[0], selection[1]), max(selection[0], selection[1])
+	_, _, _, win, ok := input_target(self)
+	if !ok || !win.input.focused {return NOT_FOUND}
+	input := &win.input
+	lo, hi := input.selection[0], input.selection[1]
+	if composing(input) {
+		lo, hi = input.selection[0] + input.marked_selection[0], input.selection[0] + input.marked_selection[1]
+	}
 	return {NS.UInteger(lo), NS.UInteger(hi - lo)}
 }
 
@@ -409,13 +447,13 @@ input_character_index :: proc "c" (self: NS.id, cmd: ObjC.SEL, point: NS.Point) 
 	return NS.NotFound
 }
 
-// Where the candidate window goes: the published caret, on the screen.
+// Where the candidate window goes: the caret of the last frame, on the screen.
 input_first_rect :: proc "c" (self: NS.id, cmd: ObjC.SEL, range: NS.Range, actual: ^NS.Range) -> NS.Rect {
-	p, b, w, win, ok := input_target(self)
+	_, b, _, win, ok := input_target(self)
 	if !ok {return {}}
 	context = b.ctx
 	if actual != nil {actual^ = range}
-	caret := p.windows[w - 1].published.ime.caret
+	caret := win.input.caret
 	height := win.view->bounds().size.height
 	in_window := NS.Rect{{f64(caret.min.x), height - f64(caret.max.y)}, {f64(caret.max.x - caret.min.x), f64(caret.max.y - caret.min.y)}}
 	return win.window->convertRectToScreen(in_window)
@@ -425,14 +463,32 @@ input_first_rect :: proc "c" (self: NS.id, cmd: ObjC.SEL, range: NS.Range, actua
 // types nothing. Its Key_Event, with no text, carries it to the UI.
 input_do_command :: proc "c" (self: NS.id, cmd: ObjC.SEL, selector: ObjC.SEL) {}
 
-// Text input follows the published state. A composition the UI no longer shows,
-// because its field lost focus, is over.
+// A frame ended: what the UI published feeds the record. A composition the UI
+// no longer shows, because its field lost focus, is over. While the record or
+// the frame shows a composition, the record keeps its selection, because the
+// frame shows the caret inside the composition and not the field's selection.
 publish_text_input :: proc(p: ^Platform, index: int, out: ui.Window_Out) {
 	b := (^AppKit)(p.backend)
 	w := &b.windows[index]
-	if out.ime.active || !w.input.composing {return}
-	if context_ := w.view->inputContext(); context_ != nil {context_->discardMarkedText()}
-	end_composition(b, &w.input)
+	input := &w.input
+	input.focused, input.caret = out.ime.active, out.ime.caret
+	if !out.ime.active {
+		if composing(input) {
+			if context_ := w.view->inputContext(); context_ != nil {context_->discardMarkedText()}
+			end_composition(b, input)
+		}
+		input.selection = {}
+		return
+	}
+	if composing(input) || out.ime.marked_utf16[1] > out.ime.marked_utf16[0] {return}
+	selection := out.ime.selection_utf16
+	input.selection = {min(selection[0], selection[1]), max(selection[0], selection[1])}
+}
+
+utf16_length :: proc "contextless" (text: string) -> int {
+	units := 0
+	for r in text {units += 1 if r < 0x10000 else 2}
+	return units
 }
 
 // The byte offset in `text` of a position counted in UTF-16 code units.
