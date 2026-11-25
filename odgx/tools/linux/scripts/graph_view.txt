@@ -1,0 +1,13 @@
+# examples/graph_view: let the loader stream the graph in, then zoom in with the
+# wheel and pan by dragging, capturing each state.
+wait 3000
+capture graph-loaded.png
+scroll 700 450 0 -600
+wait 500
+capture graph-zoomed.png
+down 700 450
+move 600 400
+up 500 350
+wait 300
+capture graph-panned.png
+quit

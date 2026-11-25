@@ -1,0 +1,12 @@
+# examples/workbench: scroll the symbol list, type into the filter, open the
+# command palette, and capture each state. CONTRIBUTING.md says how to run it.
+wait 300
+capture workbench-start.png
+scroll 200 400 0 2000
+wait 300
+capture workbench-scrolled.png
+key ctrl-shift-p
+wait 2000
+capture workbench-palette.png
+key escape
+quit
