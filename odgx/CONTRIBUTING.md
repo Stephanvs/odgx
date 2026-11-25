@@ -62,6 +62,22 @@ odin test tests/host -collection:odgx=. -define:ODGX_SIMULATE_DEVICE_LOSS=true -
 odin test tests/gpu -collection:odgx=. -define:ODGX_SIMULATE_DEVICE_LOSS=true -out:build/test-gpu-loss.exe
 ```
 
+### On macOS
+
+The same commands run on macOS on Apple silicon. Odin needs to be built from source there, with the Xcode command line tools and LLVM:
+
+```
+git clone https://github.com/odin-lang/Odin && cd Odin
+git config filter.lfs.process "" && git config filter.lfs.smudge "" && git config filter.lfs.required false
+git checkout -f <the commit the Windows build uses> && git clean -fdx
+LLVM_CONFIG=/opt/homebrew/opt/llvm@22/bin/llvm-config ./build_odin.sh release
+sh vendor/kb_text_shape/src/build_unix.sh && sh vendor/stb/src/build_stb.sh
+```
+
+- The repository keeps some prebuilt libraries in Git LFS. Without `git-lfs` a clone stops at its checkout, so the filter is turned off. The library of `kb_text_shape` is then a pointer file, which is why both vendor scripts run.
+- `git clean -fdx` after the checkout matters when a first checkout of another commit failed halfway: files it left behind make `core:os` fail to compile.
+- Put the `Odin` folder on `PATH`, then build the task runner once with `odin build tools/task -collection:odgx=. -out:build/task` and run `build/task check` and `build/task test`.
+
 ## Test behavior
 
 - Put the tests of a package in `tests/<package>/`. A test calls the package the way an application does and compares the result with a literal expected value.
