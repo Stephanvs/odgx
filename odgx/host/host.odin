@@ -506,7 +506,8 @@ modal_tick :: proc(user: rawptr) {
 }
 
 // One step of the loop, also called from platform's on_modal_tick while the OS
-// holds the thread in a resize or move loop.
+// holds the thread in a resize or move loop or in a file dialog. A quit ends
+// such a dialog, so the pump that shows it returns and `run` can stop.
 @(private)
 tick :: proc(h: ^Host) {
 	if h.in_tick {
@@ -532,6 +533,7 @@ tick :: proc(h: ^Host) {
 		if slot.alive && !h.quit {run_due(h, &slot, now)}
 	}
 	script_step(h, platform.now_ns())
+	if h.quit {platform.dialog_close(&h.platform_layer)}
 	if !any_event_queued(h) {free_all(event_allocator(h))}
 	free_all(context.temp_allocator)
 }
@@ -690,10 +692,10 @@ run_frame :: proc(h: ^Host, slot: ^Window_Slot, reasons: Frame_Reasons) {
 // queues its answer, so the window stays due and the answer runs next. A
 // scripted run keeps its clipboard in the host and never touches the system's.
 //
-// A dialog request is answered at once when the window has one open (Busy) or
-// the OS cannot show one (Failed). Otherwise it waits for the platform's
-// answer, or in a scripted or hidden run for the script's `dialog` command:
-// such a run never shows a dialog.
+// A dialog request is answered at once when the window has one open, or the
+// platform has one of any window (Busy), or the OS cannot show one (Failed).
+// Otherwise it waits for the platform's answer, or in a scripted or hidden run
+// for the script's `dialog` command: such a run never shows a dialog.
 @(private)
 apply_actions :: proc(h: ^Host, slot: ^Window_Slot, actions: []ui.Window_Action) {
 	for action in actions {
