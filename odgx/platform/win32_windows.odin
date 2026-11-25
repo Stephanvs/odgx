@@ -40,7 +40,8 @@ MAX_WAITABLES :: 61
 // then does not block.
 MAX_MESSAGES_PER_PUMP :: 4096
 
-// The timer that keeps frames coming while Windows runs its size or move loop.
+// The timer that keeps frames coming while Windows runs its size or move loop,
+// or the loop of a file dialog.
 MODAL_TIMER :: 1
 
 // Input events from messages handled outside pump, kept for the next pump. In
@@ -63,6 +64,13 @@ Win32 :: struct {
 	// The window being created, so WM_NCCREATE can record its HWND.
 	creating:          int,
 	windows:           [MAX_WINDOWS]Win32_Window,
+	// The one file dialog, of any window; see dialog_windows.odin.
+	dialog:            Dialog,
+	// This thread is in the single-threaded COM apartment the dialog entered.
+	com:               bool,
+	// destroy ran in a frame inside the dialog's loop: pump frees the rest once
+	// Show has returned.
+	destroyed:         bool,
 	// Set only while pump dispatches messages.
 	out:               ^[dynamic]Event_Out,
 	event_allocator:   runtime.Allocator,
@@ -134,6 +142,9 @@ _init_impl :: proc(p: ^Platform) -> Error {
 		lpszClassName = win32.L(WINDOW_CLASS),
 	}
 	if win32.RegisterClassExW(&class) == 0 {
+		// A class of the same name that is still registered is not ours to use:
+		// its window procedure is another one.
+		fmt.eprintfln("odgx: platform: cannot register the window class %s (error %d)", WINDOW_CLASS, win32.GetLastError())
 		win32.CloseHandle(b.wake_event)
 		if b.timer != nil {win32.CloseHandle(b.timer)}
 		free(b)
@@ -144,14 +155,24 @@ _init_impl :: proc(p: ^Platform) -> Error {
 	return .None
 }
 
+// destroy has closed every window, which ended the dialog if one was open.
 _destroy_impl :: proc(p: ^Platform) {
 	b := (^Win32)(p.backend)
+	if b.dialog.stage == .Showing {
+		b.destroyed = true
+		return
+	}
+	free_backend(b)
+}
+
+free_backend :: proc(b: ^Win32) {
 	discard_pending_input(b)
 	if b.clipboard_owner != nil {win32.DestroyWindow(b.clipboard_owner)}
 	win32.UnregisterClassW(win32.L(WINDOW_CLASS), b.instance)
 	win32.CloseHandle(b.wake_event)
 	if b.timer != nil {win32.CloseHandle(b.timer)}
-	free(b)
+	if b.com {win32.CoUninitialize()}
+	free(b, b.allocator)
 }
 
 _window_info_impl :: proc(state: ^Window_State) -> Window_Info {
@@ -451,7 +472,8 @@ HIT_CODES := [ui.Hit_Zone]win32.LRESULT {
 _window_close_impl :: proc(p: ^Platform, closed: Window) {
 	b := (^Win32)(p.backend)
 	if clock := b.windows[closed - 1].refresh; clock != nil {stop_refresh_clock(clock)}
-	win32.DestroyWindow(win32.HWND(p.windows[closed - 1].native))
+	hwnd := win32.HWND(p.windows[closed - 1].native)
+	if !keep_dialog_owner(b, closed, hwnd) {win32.DestroyWindow(hwnd)}
 	b.pending[closed - 1] = {}
 	kept := 0
 	for event in b.pending_input[:b.pending_input_len] {
@@ -476,12 +498,20 @@ _pump_impl :: proc(p: ^Platform, timeout_ms: i64, waitables: []rawptr, out: ^[dy
 	b.out = out
 	b.event_allocator = event_allocator
 	b.ctx = context
-	defer b.out = nil
 	start := len(out)
 	for event in b.pending_input[:b.pending_input_len] {
 		append(out, Event_Out{window = event.window, event = event_with_text_in(event.event, event_allocator, b.allocator)})
 	}
 	b.pending_input_len = 0
+	// Between frames, and never inside a frame: frames run inside the dialog's loop.
+	showed := b.dialog.stage == .Requested
+	if showed {
+		run_dialog(b)
+		if b.destroyed {
+			free_backend(b)
+			return
+		}
+	}
 	for &kinds, i in b.pending {
 		for kind in kinds {append(out, Event_Out{window = Window(i + 1), event = ui.Window_Event{kind = kind}})}
 		kinds = {}
@@ -495,9 +525,10 @@ _pump_impl :: proc(p: ^Platform, timeout_ms: i64, waitables: []rawptr, out: ^[dy
 	// The wait only reports messages that arrived after the queue was last
 	// looked at, so a message already queued must skip it. The look itself
 	// delivers what other threads sent, even when it finds nothing posted, and
-	// an event that delivery emitted must skip it too.
+	// an event that delivery emitted must skip it too. So must a pump that
+	// showed a dialog: frames inside it may have changed what the caller waits for.
 	queued := win32.PeekMessageW(&msg, nil, 0, 0, win32.PM_NOREMOVE)
-	if !queued && len(out) == start {
+	if !queued && len(out) == start && !showed {
 		timeout := win32.INFINITE if timeout_ms < 0 else win32.DWORD(min(timeout_ms, i64(win32.INFINITE - 1)))
 		// Setting the timer also clears a signal left from a wait that ended sooner.
 		due := win32.LARGE_INTEGER(-i64(timeout) * 10_000) // relative, in 100 ns units
@@ -513,6 +544,7 @@ _pump_impl :: proc(p: ^Platform, timeout_ms: i64, waitables: []rawptr, out: ^[dy
 		win32.TranslateMessage(&msg)
 		win32.DispatchMessageW(&msg)
 	}
+	b.out = nil
 }
 
 // Lets the host run due frames while Windows holds the thread in a loop of its

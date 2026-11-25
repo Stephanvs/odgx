@@ -18,8 +18,8 @@ foreign user32 {
 }
 
 // The platform is one per process, and the test runner runs tests on several
-// threads, so the tests take turns.
-@(private = "file")
+// threads, so the tests take turns. A test that makes its platform without
+// fixture_open takes its turn here itself.
 one_platform_at_a_time: sync.Mutex
 
 // The scale every fixture window runs at: not 1, and not the scale of the

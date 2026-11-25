@@ -39,7 +39,9 @@
 //                            of the window's display (D3DKMTWaitForVerticalBlankEvent, bound here)
 //                            each time it is asked, and signals an event that pump waits on when
 //                            the wait gave evidence of a refresh
-//   dialog_windows.odin      dialog_open: answers Failed until the dialog runs on the window's thread
+//   dialog_windows.odin      dialog_open and dialog_close: IFileOpenDialog on the window's own thread,
+//                            shown by pump between frames; MODAL_TIMER runs frames inside its loop;
+//                            in a test build, a loop a test controls stands in for it
 //   dialog_darwin.odin, dialog_linux.odin  stubs of dialog_open, like the rest of those ports
 //   win32_imm_windows.odin   imm32 bindings Odin does not ship: ImmGetContext, ImmReleaseContext,
 //                            ImmGetCompositionStringW, ImmSetCompositionWindow, ImmSetCandidateWindow,
@@ -85,9 +87,10 @@ Window :: distinct u32 // 0 = invalid
 Desc :: struct {
 	app_name:      string,
 	// Called only from inside pump, while the OS runs a loop of its own (Windows
-	// size and move loops, WM_PAINT, macOS live resize). The host runs due frames
-	// from here, so a window keeps rendering while it is dragged. Since pump is
-	// never called from a frame, a frame never nests inside a frame.
+	// size and move loops, WM_PAINT, the loop of a file dialog, macOS live
+	// resize). The host runs due frames from here, so a window keeps rendering
+	// while it is dragged or a dialog is open. Since pump is never called from a
+	// frame, a frame never nests inside a frame.
 	on_modal_tick: proc(user: rawptr),
 	user:          rawptr,
 	// No window is ever shown, raised, or activated, whichever procedure asks:
@@ -254,17 +257,31 @@ clipboard_write :: proc(p: ^Platform, s: string) {
 	_clipboard_write_impl(p, s)
 }
 
-// Shows the OS's file or folder dialog for window `w` and returns at once:
-// the dialog runs on a thread of its own, so pump and the window's frames go
-// on while it is open. A later pump delivers the answer as a ui.Dialog_Event
-// for `w`. Returns nil when the dialog started, or else the outcome to answer
-// with at once: Busy while `w` has a dialog open, Failed when the OS cannot
-// start one or Desc.hidden is set. Closing `w` cancels its dialog, and no
-// answer comes for it then. The request's strings are copied.
+// Asks for the OS's file or folder dialog for window `w` and returns at once.
+// Returns nil when the request is taken, or else the outcome to answer with at
+// once: Busy while a dialog of this platform is asked for or open, whichever
+// window asked; Failed when the OS cannot show one or Desc.hidden is set. The
+// request's strings are copied.
+//
+// The next pump shows the dialog between frames and returns once it has
+// ended, with the answer as a ui.Dialog_Event for `w`. Meanwhile that pump
+// calls Desc.on_modal_tick, as in live resize, so frames go on. Closing `w`
+// ends its dialog, and no answer comes for it then. A test build on Windows
+// shows nothing (see Dialog_Stand_In), so there Desc.hidden refuses nothing.
 dialog_open :: proc(p: ^Platform, w: Window, request: ui.Dialog_Open) -> Maybe(ui.Dialog_Outcome) {
 	window_state(p, w)
-	if p.desc.hidden {return .Failed}
+	if p.desc.hidden && !(ODIN_TEST && ODIN_OS == .Windows) {return .Failed}
 	return _dialog_open_impl(p, w, request)
+}
+
+// Ends the dialog that dialog_open asked for, as if the person cancelled it:
+// one not shown yet is never shown, and an open one closes. Called from a
+// frame, which runs inside the dialog's loop while it is open: the dialog
+// closes once that frame is done, and its pump returns. The answer, Cancelled,
+// comes as usual unless the window closed. Does nothing when there is no
+// dialog. A host calls it when it quits.
+dialog_close :: proc(p: ^Platform) {
+	_dialog_close_impl(p)
 }
 
 // Double-click time, caret blink rate, and drag threshold from the OS.
