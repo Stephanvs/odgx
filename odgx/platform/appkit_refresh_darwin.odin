@@ -12,10 +12,6 @@ foreign core_video {
 	CVDisplayLinkSetCurrentCGDisplay :: proc(link: CV.DisplayLinkRef, display: u32) -> CV.Return ---
 }
 
-// A display link callback that found no request this many times in a row lets
-// pump stop the link, so a window that stopped animating costs nothing.
-REFRESH_IDLE_CALLBACKS :: 8
-
 // One window's refresh signal. A CVDisplayLink of the window's display calls
 // back on a thread of its own at each refresh. What counts as evidence: a
 // callback that runs after a request answers it, because the link calls back
@@ -67,11 +63,11 @@ _window_refreshed_impl :: proc(p: ^Platform, w: Window) -> bool {
 refresh_callback :: proc "c" (link: CV.DisplayLinkRef, now: CV.TimeStamp, output: CV.TimeStamp, flags_in: CV.OptionFlags, flags_out: ^CV.OptionFlags, data: rawptr) -> CV.Return {
 	clock := (^Refresh_Clock)(data)
 	requested := sync.atomic_load(&clock.requested)
-	if requested > sync.atomic_load(&clock.answered) {
+	rule := refresh_callback_rule(requested, sync.atomic_load(&clock.answered), sync.atomic_load(&clock.idle))
+	sync.atomic_store(&clock.idle, rule.unused)
+	if rule.answer {
 		sync.atomic_store(&clock.answered, requested)
 		_wake_impl(clock.platform)
-	} else {
-		sync.atomic_add(&clock.idle, 1)
 	}
 	return 0
 }
