@@ -475,8 +475,12 @@ input_marked_range :: proc "c" (self: NS.id, cmd: ObjC.SEL) -> NS.Range {
 
 input_selected_range :: proc "c" (self: NS.id, cmd: ObjC.SEL) -> NS.Range {
 	_, _, _, win, ok := input_target(self)
-	if !ok || !win.input.focused {return NOT_FOUND}
-	input := &win.input
+	if !ok {return NOT_FOUND}
+	return selected_range(&win.input)
+}
+
+selected_range :: proc "contextless" (input: ^Text_Input) -> NS.Range {
+	if !input.focused {return NOT_FOUND}
 	lo, hi := input.selection[0], input.selection[1]
 	if composing(input) {
 		lo, hi = input.selection[0] + input.marked_selection[0], input.selection[0] + input.marked_selection[1]
@@ -498,11 +502,17 @@ input_character_index :: proc "c" (self: NS.id, cmd: ObjC.SEL, point: NS.Point) 
 }
 
 // Where the candidate window goes: the caret of the last frame, on the screen.
+// The record has no other rectangle, so whatever range is asked, the answer is
+// the caret's, and the actual range says so: the empty range at the end of the
+// selection, or none when no field has focus.
 input_first_rect :: proc "c" (self: NS.id, cmd: ObjC.SEL, range: NS.Range, actual: ^NS.Range) -> NS.Rect {
 	_, b, _, win, ok := input_target(self)
 	if !ok {return {}}
 	context = b.ctx
-	if actual != nil {actual^ = range}
+	if actual != nil {
+		selected := selected_range(&win.input)
+		actual^ = NOT_FOUND if selected == NOT_FOUND else {selected.location + selected.length, 0}
+	}
 	caret := win.input.caret
 	height := win.view->bounds().size.height
 	in_window := NS.Rect{{f64(caret.min.x), height - f64(caret.max.y)}, {f64(caret.max.x - caret.min.x), f64(caret.max.y - caret.min.y)}}
