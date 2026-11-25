@@ -230,7 +230,7 @@ Windows first. Each milestone ends in something a person or an agent can run and
 - Not met:
   - M8 on the hardware device until the run above is made. Two cases are known to miss it even then: a start with no input, above, and the software device, below.
   - M8 on the software device. A load on a busy machine finishes before the hardware device is there, about 310 ms after start, so its frames are drawn by WARP. Each frame that writes to the atlas or to a retained layer first waits for WARP to finish drawing the previous frame, 28 to 50 ms once the layers hold the graph. An event query measured that wait. A frame that writes nothing waits as long in `present=` instead. In five runs of an optimized `graph_view` with its default software-first start, panned and zoomed by script while the loader streams, alternated with the same build of 7b2c5b3, the worst frames took 52.53, 51.45, 52.68, 51.97, and 54.46 ms, against 53.90, 51.19, 54.60, 51.85, and 53.33 ms before, every one of them drawn by the software device while the graph streamed in. A frame that makes glyphs ahead writes to the atlas, so on the software device it waits too: each run had 6 or 7 frames over 10 ms, against 5 or 6 before. Whether M8's limit must hold there is item 10 of section 6. These runs were taken on 2026-11-25 with other programs running on the same machine.
-  - M10: a Japanese input method has not been seen to work. The text input client passes the probe in `tests/platform`, which sends the calls an input method makes, and a real input method needs a person (check 1 below).
+  - M10: a Japanese input method has not been seen to work. The text input client passes the table of steps in `tests/platform`, which makes the calls an input method makes and publishes frames between them, and a real input method needs a person (check 1 below).
   - M10: animation paced by a Mac display's refresh has not been seen. The test Mac's display slept throughout, no display link can be made then, and the host's 50 ms timeout paced every animation, as it should.
 - Checks that only a person can make, not made yet:
   - M7: a visible window starts, and nothing flashes when it moves to the hardware device, about 0.2 s after it appears. The tests watch a cloaked window only.
@@ -247,6 +247,7 @@ Windows first. Each milestone ends in something a person or an agent can run and
 **Checks that only a person at a Mac can make, not made yet.** Build first, from `odgx/`, with Odin on `PATH` as [CONTRIBUTING.md](../CONTRIBUTING.md) describes:
 
 ```
+mkdir -p build
 odin build examples/workbench -collection:odgx=. -out:build/workbench
 odin build examples/graph_view -collection:odgx=. -out:build/graph_view
 odin build examples/hello -collection:odgx=. -out:build/hello
@@ -260,6 +261,7 @@ odin build examples/hello -collection:odgx=. -out:build/hello
 6. A visible start. Run `build/hello`: the window appears with its Dock icon and takes the focus, without a white or black frame first, and moves to the hardware device about 0.35 s later with no flash.
 7. The cursor of a window that is not key. Run `build/workbench`, then click a window of another program so that the workbench is not key. Move the pointer over the "Filter symbols" field: the I-beam shows. Move it onto the other program's window and back: the I-beam shows again.
 8. An idle display link. With the display awake, run `build/hello` and note its process id with `pgrep -n hello`. Rest the pointer on the button and take it away, so the fade runs and ends. Then run `top -l 5 -s 1 -pid <id> -stats pid,cpu,idlew`: after the fade, the `IDLEW` column grows by no more than a few per second, where a link that kept firing would add about one per refresh.
+9. A held key. Run `build/workbench`, click "Filter symbols", and hold the E key for two seconds: `e` repeats in the field, and no menu of accented letters opens. In another program the same key still opens the menu, unless the system's own setting turns it off. `defaults read -g ApplePressAndHoldEnabled` prints the same before and after the run.
 
 **Known limits.** These hold for the code described above.
 - Text that mixes directions in one line is laid out wrong. A right-to-left label is drawn from the left edge of its box. The arrow keys in a `Text_Field` move the caret in byte order, so in right-to-left text the left arrow moves it to the right.
@@ -293,7 +295,9 @@ On macOS these hold as well:
 - The refresh signal is a `CVDisplayLink` per window. `CAMetalDisplayLink` is not used. With no active display no link can be made, and the host's timeout paces animation. After eight refreshes in a row that answer no request, the link asks to stop, and a run loop source stops it on the main thread while the loop waits. No test runs a real link over SSH, so check 8 above is for a person.
 - The program has no menu. Cmd+Q, Cmd+H, and Cmd+W do nothing unless the application binds them. AppKit sends the release of a key pressed with Cmd to nobody, so the platform sends it to the key window itself.
 - The text input client publishes no text, so an input method cannot reconvert text that was committed, and `characterIndexForPoint:` answers that no character is under the point.
-- The text input client answers from one record per window, which its calls change at once and each frame's published state feeds. A frame that runs before the UI has handled a typed character can move the selection it reports back by that character until the next frame.
+- The text input client answers from one record per window, which its calls change at once and each frame's published state feeds. It takes a frame's selection only once the frame has handled the last text or composition event the platform sent, as `Ime_State.handled_serial` says, and a frame that names another field ends the composition.
+- The text input client cannot replace a range of a field's text, because `ui` has no event that does. When an input method asks to replace a range that is neither the composition nor the selection, its text goes in at the selection, so a person would see the new letter next to the one they meant to replace. The accent menu of a held key asks that, so the platform registers `ApplePressAndHoldEnabled` as false for its process at start, and a held key repeats instead of opening the menu. Nothing is written to the system's defaults (check 9 above).
+- The text input client knows only the caret's rectangle. `firstRectForCharacterRange:` answers it for any range and gives the caret's own range, the empty range at the end of the selection, as the range it answered for. So the candidate window sits at the caret and not under the clause being converted.
 - A click in a region the application published as a close button gives ordinary pointer events, because a Mac window closes through its own traffic lights.
 - The double-click interval comes from the system's setting, while the drag threshold and the caret's blink come from the UI's defaults.
 - A hidden window keeps its minimized and maximized state itself. Its maximize takes the visible frame of the main display.
@@ -329,6 +333,7 @@ Canopy's own work (tree-sitter parsing, graph layout) can run alongside from M8.
 - *A helper for latest-wins background requests,* such as a filter box that searches 100,000 symbols off the main thread: a debounce on `ui.request_frame_at`, one request in flight, stale answers dropped, one wake per answer. It needs only the timer and the waker, so it can be an optional package or stay in the application.
 - *Hot reload* of the application as a DLL. The host owns the loop and all application state lives in application memory, so a reload only resets visual leftovers.
 - *Native Wayland,* replacing SDL3 on Linux behind the same `platform` interface.
+- *A text event that replaces a range* of a field's text. With it the macOS text input client could honor the replacement range an input method sends, which would let the accent menu of a held key stay on and let an input method reconvert text that was committed.
 
 ---
 
