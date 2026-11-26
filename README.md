@@ -23,3 +23,7 @@ odin build src -collection:odgx=vendor/odgx/odgx
 ```
 
 The application then imports packages such as `"odgx:ui"` and `"odgx:host"`.
+
+## License
+
+odgx is released under the [MIT license](LICENSE).
