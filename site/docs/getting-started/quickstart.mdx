@@ -1,0 +1,237 @@
+---
+title: Quickstart
+description: Build a window with a label and a button that counts clicks, from an empty folder, and learn the shape every odgx program has.
+---
+
+This page builds a small program from an empty folder: one window, a label, and a button that counts its clicks. It is the `hello` example of the repository with its own colors, and it has the shape every odgx program has.
+
+![The finished window: the label Hello from Odgx above a button that reads Clicked 2 times.](./quickstart-window.png)
+
+You need Odin and the tools for your OS first. [Installation](/getting-started/installation) lists them.
+
+## Create the project
+
+```sh
+mkdir hello && cd hello
+git init
+git submodule add git@github.com:Stephanvs/odgx.git vendor/odgx
+mkdir src build
+```
+
+The program is one file, `src/main.odin`. The sections below build it up, and the [complete file](#the-complete-program) follows them.
+
+## Own the state
+
+An odgx program keeps its state in its own structs. This one has a single number.
+
+```odin
+// Everything the window shows comes from this struct.
+App :: struct {
+	clicks: int,
+}
+```
+
+Odgx never copies this struct and never holds on to it. Each frame, the host hands your build procedure a pointer to it.
+
+## Start the host and open a window
+
+`main` does three things: it starts a host, opens a window, and gives the loop to the host.
+
+```odin
+main :: proc() {
+	theme := ui.Theme {
+		colors = {
+			background = BACKGROUND, text = TEXT, icon = TEXT, border = BORDER,
+		},
+		metrics = {text_base = 14, icon_size = 14, hover_fade_ms = 60},
+	}
+
+	h: host.Host
+	if err := host.init(&h, {app_name = "hello", theme = &theme}); err != nil {
+		fmt.eprintln("hello: cannot start:", err)
+		return
+	}
+	defer host.destroy(&h)
+
+	app: App
+	desc := ui.Window_Desc{title = "Hello", size = {420, 260}, chrome = .System}
+	if _, err := host.open_window(&h, desc, &app, build); err != nil {
+		fmt.eprintln("hello: cannot open a window:", err)
+		return
+	}
+	if err := host.run(&h); err != nil {
+		fmt.eprintln("hello: stopped:", err)
+	}
+}
+```
+
+- **`ui.Theme`** holds the color the window is cleared with, the fallback colors for text, icons, and borders, and the base text size. It is not a widget theme: each control gets its look from the style you pass it. Without a theme the host uses zero values, which are a transparent color and a text size of zero, so no text shows.
+- **`host.init`** starts the platform layer, the text system, and the GPU device. It returns an error as a value. The host keeps the pointer to `theme`, so the theme must live as long as the host.
+- **`host.open_window`** takes the window's description, a pointer to your state, and the build procedure. The two are typed together: `build` must take a `^App` because `&app` is one. The window's first frame is drawn before the window is shown.
+- **`chrome = .System`** asks for the title bar and borders of the OS. The default is `.Custom`, where the application draws its own title bar. The [window chrome guide](/guides/window-chrome) covers that.
+- **`host.run`** owns the loop. It returns when the last window has closed, or with an error it could not recover from.
+
+## Describe the window
+
+The build procedure describes the whole window from `app`. The host calls it only when the window needs a frame.
+
+```odin
+build :: proc(cx: ^ui.Context, app: ^App) {
+	if ui.v_flex(cx, {
+		w = ui.grow(), h = ui.grow(),
+		align = .Center, justify = .Center, gap = 12,
+	}) {
+		ui.label(cx, "Hello from Odgx", {text_size = 16})
+
+		caption := fmt.tprintf("Clicked %d times", app.clicks)
+		button: ui.Signal
+		if ui.button(cx, caption, &button, {
+			h = ui.px(28), pad = ui.pad_xy(12, 0), align = .Center,
+			radius = 4, cursor = .Pointer,
+			bg = BUTTON, border_w = 1, border = BORDER,
+			hover = {bg = BUTTON_HOVER}, active = {bg = BUTTON_ACTIVE},
+			focused = {border = FOCUS},
+		}) {
+			ui.label(cx, caption)
+		}
+		if button.clicked {
+			app.clicks += 1
+		}
+	}
+}
+```
+
+### The context
+
+`cx` is this window's UI context. Every `ui` procedure takes it as its first argument. There is no global and no thread local state behind it.
+
+### A container is an `if`
+
+`ui.v_flex` opens a column, and the block of the `if` holds its children. The box closes itself when the block ends, so an open without a close cannot be written. `ui.h_flex` opens a row, and `ui.div` a plain box.
+
+### A style is one struct literal
+
+The second argument is a `ui.Style`. You write only the fields you need, and a field you leave out keeps its zero value, which is always the default. Here the column grows to fill the window, centers its children on both axes, and puts 12 logical pixels between them.
+
+### A label
+
+`ui.label` draws text, on one line unless its style sets `wrap`. It has no identity and takes no input.
+
+### A button and its signal
+
+`ui.button` provides the behavior of a button: hover, press, focus, and activation by the keyboard. It has no look of its own, so the style gives it a height, a background, a border, and the colors for its hovered, pressed, and focused states. Its content is whatever you build inside its `if`, here a label.
+
+The button writes what happened to it this frame into the `ui.Signal` you pass by pointer. `button.clicked` is true in the frame of a click, so the reaction sits on the next line and changes `app` directly.
+
+The name `caption` is also the button's accessible name, which a test uses to find it. The button's identity comes from its call site, not from its text, so it stays the same control while its caption counts up.
+
+`fmt.tprintf` allocates the caption from the temporary allocator. That is the right place for a string that lives for one frame: the host frees it after each pass of its loop.
+
+## The complete program
+
+```odin src/main.odin
+package main
+
+import "core:fmt"
+import "odgx:host"
+import "odgx:ui"
+
+// Everything the window shows comes from this struct.
+App :: struct {
+	clicks: int,
+}
+
+BACKGROUND    :: ui.Color{24, 24, 27, 255}
+TEXT          :: ui.Color{244, 244, 245, 255}
+BORDER        :: ui.Color{63, 63, 70, 255}
+BUTTON        :: ui.Color{39, 39, 42, 255}
+BUTTON_HOVER  :: ui.Color{52, 52, 56, 255}
+BUTTON_ACTIVE :: ui.Color{63, 63, 70, 255}
+FOCUS         :: ui.Color{255, 106, 43, 255}
+
+main :: proc() {
+	theme := ui.Theme {
+		colors = {
+			background = BACKGROUND, text = TEXT, icon = TEXT, border = BORDER,
+		},
+		metrics = {text_base = 14, icon_size = 14, hover_fade_ms = 60},
+	}
+
+	h: host.Host
+	if err := host.init(&h, {app_name = "hello", theme = &theme}); err != nil {
+		fmt.eprintln("hello: cannot start:", err)
+		return
+	}
+	defer host.destroy(&h)
+
+	app: App
+	desc := ui.Window_Desc{title = "Hello", size = {420, 260}, chrome = .System}
+	if _, err := host.open_window(&h, desc, &app, build); err != nil {
+		fmt.eprintln("hello: cannot open a window:", err)
+		return
+	}
+	if err := host.run(&h); err != nil {
+		fmt.eprintln("hello: stopped:", err)
+	}
+}
+
+build :: proc(cx: ^ui.Context, app: ^App) {
+	if ui.v_flex(cx, {
+		w = ui.grow(), h = ui.grow(),
+		align = .Center, justify = .Center, gap = 12,
+	}) {
+		ui.label(cx, "Hello from Odgx", {text_size = 16})
+
+		caption := fmt.tprintf("Clicked %d times", app.clicks)
+		button: ui.Signal
+		if ui.button(cx, caption, &button, {
+			h = ui.px(28), pad = ui.pad_xy(12, 0), align = .Center,
+			radius = 4, cursor = .Pointer,
+			bg = BUTTON, border_w = 1, border = BORDER,
+			hover = {bg = BUTTON_HOVER}, active = {bg = BUTTON_ACTIVE},
+			focused = {border = FOCUS},
+		}) {
+			ui.label(cx, caption)
+		}
+		if button.clicked {
+			app.clicks += 1
+		}
+	}
+}
+```
+
+A `ui.Color` is four bytes: red, green, blue, and alpha.
+
+## Run it
+
+```sh
+odin run src -collection:odgx=vendor/odgx/odgx -out:build/hello
+```
+
+On Windows, write `-out:build/hello.exe`.
+
+Click the button and the count goes up. Press Tab to move the focus to the button, and Enter or Space to activate it.
+
+## Watch the frames
+
+Set `ODGX_TRACE=1` and run the program again. The host prints one line for every frame it runs, with the reason.
+
+```text
+odgx: frame window=1 n=1 at=25.6ms why=First passes=2 cpu=0.76ms present=1.79ms asap=false findings=0
+odgx: frame window=1 n=4 at=363.8ms why=Input passes=2 cpu=0.10ms present=no asap=true findings=0
+odgx: frame window=1 n=8 at=364.5ms why=Input passes=1 cpu=0.04ms present=2.36ms asap=false findings=0
+```
+
+Move the pointer over the button and lines appear. Take your hands off the mouse and they stop: an idle window runs no frame. Two things in these lines matter from the first day:
+
+- **`passes=2`** means the build procedure ran twice in that frame. A frame that consumed input is built once more before it is shown, so the window never shows a half updated state. Your build procedure must be safe to run twice. Reactions to signals are, because a signal reports its click in the first pass only.
+- **`present=no`** means nothing was presented. Either the frame drew the same pixels as the one on screen, or more input was already queued and only the last frame of that burst was shown.
+
+[Frames](/concepts/frames) explains both in full.
+
+## Where to go next
+
+- [Examples](/getting-started/examples) shows what larger programs look like.
+- [State and identity](/concepts/state-and-identity) explains signals, borrowed values, and what to do in a loop.
+- [Layout](/guides/layout) and [Styling](/guides/styling) cover the two halves of a `ui.Style`.
+- [Testing](/guides/testing) drives this same `build` procedure from a test, with no window.

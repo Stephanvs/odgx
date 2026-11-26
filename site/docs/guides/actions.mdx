@@ -1,0 +1,256 @@
+---
+title: Actions and keys
+description: Bind key chords to commands with a keymap, handle them where they apply with ui.action, and move keyboard focus between controls.
+---
+
+An action is a command with a name: save, toggle the palette, select the next row. A keymap binds key chords to actions, and a build procedure asks whether an action arrived with `ui.action`. This guide covers both, and how focus decides which part of the window an action reaches.
+
+```odin
+build :: proc(cx: ^ui.Context, app: ^App) {
+	if ui.action(cx, Command.Save) {app.saved += 1}
+	if ui.action(cx, Command.Toggle_Palette) {
+		if ui.popup_is_open(app.palette) {
+			ui.popup_close(cx, &app.palette)
+		} else {
+			ui.popup_open(cx, &app.palette)
+		}
+	}
+
+	if ui.v_flex(cx, {w = ui.grow(), h = ui.grow(), pad = ui.pad_all(16), gap = 8}) {
+		ui.label(cx, fmt.tprintf("Saved %d times", app.saved))
+		ui.label(cx, fmt.tprintf("Save with %s", ui.binding_label(cx, Command.Save)))
+	}
+}
+```
+
+## Define the commands
+
+Any enum value is an action. Define an enum for your commands.
+
+```odin
+Command :: enum u8 {
+	Save,
+	Toggle_Palette,
+	Close_Tab,
+	Copy_Name,
+	Remove_Item,
+}
+```
+
+The enum's type is part of an action's identity, so two enums with the same numbers never collide. Odgx has an enum of its own, `ui.Std`, for what its controls handle: activation, confirm and cancel, selection moves, and text editing.
+
+## Bind the keys
+
+Build a `ui.Keymap` and pass it to the host. Add the defaults first: they hold Tab, Escape, Enter, the arrow keys, and the editing keys of a text field. Bindings added later win over earlier ones.
+
+```odin
+keymap_build :: proc(km: ^ui.Keymap) -> ui.Keymap_Error {
+	ui.keymap_add_defaults(km)
+	ui.keymap_bind(km, "mod-s", Command.Save) or_return
+	ui.keymap_bind(km, "mod-shift-p", Command.Toggle_Palette) or_return
+	ui.keymap_bind(km, "ctrl-k ctrl-w", Command.Close_Tab) or_return
+	ui.keymap_bind(km, "mod-c", Command.Copy_Name, ui.CTX_LIST) or_return
+	ui.keymap_bind(km, "delete", Command.Remove_Item, "Outline") or_return
+	return .None
+}
+```
+
+```odin
+main :: proc() {
+	km: ui.Keymap
+	ui.keymap_init(&km)
+	defer ui.keymap_destroy(&km)
+	if err := keymap_build(&km); err != .None {
+		fmt.eprintln("a key binding does not parse:", err)
+		return
+	}
+
+	theme := ui.Theme{colors = {background = SURFACE, text = INK}, metrics = {text_base = 14}}
+	h: host.Host
+	if err := host.init(&h, {app_name = "notes", theme = &theme, keymap = &km}); err != nil {
+		fmt.eprintln("cannot start:", err)
+		return
+	}
+	defer host.destroy(&h)
+
+	app: App
+	if _, err := host.open_window(&h, {title = "Notes"}, &app, build); err != nil {
+		fmt.eprintln("cannot open a window:", err)
+		return
+	}
+	if err := host.run(&h); err != nil {
+		fmt.eprintln("stopped:", err)
+	}
+}
+```
+
+A host with no keymap of yours uses the defaults alone.
+
+:::warning
+A keymap you pass replaces the host's. Without `ui.keymap_add_defaults`, Tab moves no focus and text fields have no editing keys.
+:::
+
+### Chord syntax
+
+A chord is one keystroke or more, separated by spaces. A keystroke is its modifiers and then its key, joined by dashes. Names ignore case.
+
+| Part | Names |
+| --- | --- |
+| Modifiers | `ctrl` or `control`, `shift`, `alt` or `option`, `cmd` or `super` or `win`, and `mod` |
+| Letters and digits | `a` to `z`, `0` to `9` |
+| Function keys | `f1` to `f12` |
+| Named keys | `enter`, `escape` or `esc`, `backspace`, `tab`, `space`, `delete`, `insert`, `left`, `right`, `up`, `down`, `home`, `end`, `pageup`, `pagedown`, `menu` |
+| Punctuation | `-` `=` `[` `]` `\` `;` `'` `,` `.` `/` and the backtick |
+
+`mod` is Cmd on macOS and Ctrl elsewhere, so `mod-s` is the save chord of each OS. The minus key is written as itself: `ctrl--`.
+
+A chord holds up to four keystrokes. After the first keystroke of `ctrl-k ctrl-w`, odgx waits up to a second for the next. When a shorter binding is already complete, it runs if the wait ends.
+
+`keymap_bind` returns an error value instead of stopping the program, because chords can come from a person's settings file.
+
+```odin
+bind_from_config :: proc(km: ^ui.Keymap, chord: string) -> bool {
+	err := ui.keymap_bind(km, chord, Command.Save)
+	if err != .None {
+		fmt.eprintfln("cannot bind %q: %v", chord, err)
+		return false
+	}
+	return true
+}
+```
+
+A key is named by the character it types on the active layout. `ctrl-z` is the key marked Z on QWERTY, QWERTZ, and AZERTY alike. On a layout whose keys type other letters, such as Cyrillic, a key is named by its position on a US keyboard, so shortcuts keep working.
+
+## Read an action
+
+`ui.action(cx, a)` does two things. It declares that the current scope handles `a`, and it returns whether `a` was routed to that scope in this frame. Each routed action is reported once.
+
+The scope is the nearest open box that is on the action path: a box with a key context, a control that takes focus, a dialog, or a menu. Outside all of those, the scope is the window.
+
+So where you call `ui.action` decides when the command applies.
+
+- Called at the top of the build procedure, it reads a command for the whole window.
+- Called inside a list, it reads a command that applies while the list has focus.
+
+```odin
+name_list :: proc(cx: ^ui.Context, app: ^App) {
+	if ui.uniform_list(cx, &app.list, len(app.names), 24, style = {w = ui.grow(), h = ui.grow()}) {
+		if ui.action(cx, Command.Copy_Name) && len(app.names) > 0 {
+			ui.clipboard_set(cx, app.names[app.list.selected])
+		}
+		for row in app.list.visible.first ..< app.list.visible.end {
+			if ui.list_item(cx, selected = row == app.list.selected, style = {w = ui.grow(), align = .Center}, id = row) {
+				ui.label(cx, app.names[row])
+			}
+		}
+	}
+}
+```
+
+## How a key finds its action
+
+The focus path is the chain of scopes from the focused box up to the window. A key press travels it in three steps.
+
+1. A press that types a character into a focused text field is typing. It matches no binding.
+2. Otherwise the keymap is searched along the focus path, innermost key context first, and the bindings with no context last. That is why Enter confirms in a text field and activates a button elsewhere.
+3. The action goes to the innermost scope on the focus path that asked for it with `ui.action`. When none did, it goes to the window.
+
+Routing happens before the build, from what the last frame declared. The order in which you build things cannot change which scope gets an action.
+
+While a modal dialog is open, no key reaches what is under it.
+
+## Key contexts
+
+A binding's third argument limits it to a key context. The controls declare these.
+
+| Constant | Declared by | Default keys |
+| --- | --- | --- |
+| `ui.CTX_TEXT_INPUT` | `text_field` | Moves, selection, deletion, clipboard, undo and redo, and Enter to submit. |
+| `ui.CTX_LIST` | `uniform_list` | Up, Down, Page Up, Page Down, Home, End, and Enter to confirm. |
+| `ui.CTX_MENU` | `context_menu` | The same as a list. |
+| `ui.CTX_CHOICE` | `radio_group`, `listbox`, `select` | Arrows, Home, End, and Enter. |
+| `ui.CTX_SLIDER` | `slider` | Arrows, Page Up, Page Down, Home, End. |
+| `ui.CTX_TAB_BAR` | A `tab_bar` that is a row | Left, Right, Home, End, and Delete to close. |
+| `ui.CTX_VERTICAL_TAB_BAR` | A `tab_bar` that is a column | Up, Down, Home, End, and Delete to close. |
+| `ui.CTX_PICKER` | Your own palette | The same as a list. |
+
+With no context, the defaults bind Tab and Shift+Tab to focus moves, Escape to `ui.Std.Cancel`, and Space and Enter to `ui.Std.Activate`.
+
+### A context of your own
+
+`ui.key_context` names the current box as a context. Bindings in that context apply while focus is inside the box.
+
+```odin
+outline :: proc(cx: ^ui.Context, app: ^App) {
+	if ui.v_flex(cx, {w = ui.px(240), h = ui.grow(), gap = 2}) {
+		ui.key_context(cx, "Outline")
+		remove := ui.action(cx, Command.Remove_Item)
+		for name, i in app.outline {
+			row: ui.Signal
+			if ui.button(cx, name, &row, {w = ui.grow(), h = ui.px(26), pad = ui.pad_xy(8, 0), align = .Center}, id = i) {
+				ui.label(cx, name)
+			}
+			if remove && row.focused {
+				ordered_remove(&app.outline, i)
+				break
+			}
+		}
+	}
+}
+```
+
+Delete removes the focused row here, and does nothing when focus is elsewhere in the window.
+
+### A picker
+
+A palette keeps focus in its text field while the arrow keys move a list under it. Declare `ui.CTX_PICKER` on the container and read the selection actions there. The text field binds no arrow up or down, so those keys travel on to the picker's scope.
+
+```odin
+picker :: proc(cx: ^ui.Context, app: ^App) {
+	if ui.modal(cx, &app.palette, ui.Float_Window_Top_Center{}, {}, {dir = .Column, w = ui.px(480), gap = 4}) {
+		ui.set_accessible_name(cx, "Command palette")
+		ui.key_context(cx, ui.CTX_PICKER)
+
+		query := ui.text_field(cx, &app.query, "Run a command", style = {w = ui.grow(), h = ui.px(32)})
+		if ui.action(cx, ui.Std.Select_Next) {ui.list_move(&app.picks, +1, len(app.matches))}
+		if ui.action(cx, ui.Std.Select_Prev) {ui.list_move(&app.picks, -1, len(app.matches))}
+		if query.submitted && len(app.matches) > 0 {
+			app.chosen = app.picks.selected
+			ui.popup_close(cx, &app.palette)
+		}
+
+		if ui.uniform_list(cx, &app.picks, len(app.matches), 24, style = {w = ui.grow(), h = ui.fit(max = 360)}) {
+			for row in app.picks.visible.first ..< app.picks.visible.end {
+				if ui.list_item(cx, selected = row == app.picks.selected, style = {w = ui.grow(), align = .Center}, id = row) {
+					ui.label(cx, app.matches[row])
+				}
+			}
+		}
+	}
+}
+```
+
+## Show a binding
+
+`ui.binding_label` formats the chord bound to an action for the OS: `Ctrl+Shift+P`, or `⇧⌘P` on macOS. It returns an empty string when nothing is bound. Use it in tooltips and menu items, so the label follows the keymap.
+
+To draw each key as a cap of its own, read the keystrokes with `ui.bound_keys` and split one with `ui.keystroke_parts`. [`examples/keycaps.odin`](https://github.com/Stephanvs/odgx/blob/main/odgx/examples/keycaps.odin) does that.
+
+## Focus
+
+One box has keyboard focus at a time.
+
+- **Tab and Shift+Tab** move focus through the tab stops in the order they are built, and wrap. Inside a dialog or a menu they stay inside.
+- **A click** on a control gives it focus.
+- **`take_focus = true`** on a control gives it focus in this frame. Pass it for one frame, for example in the frame a panel opens.
+- **Closing a popup** gives focus back to the box that had it before. A `take_focus` in the same frame wins over that.
+
+A radio group, a listbox, a tab bar, and a list are each one tab stop. Tab enters and leaves them in one step, and the arrow keys move inside.
+
+The `focused` look of a style shows for focus that the keyboard moved. [Styling](/guides/styling#when-the-focused-look-shows) has the detail.
+
+## Next
+
+- [Controls](/guides/controls) lists the keys each control handles.
+- [`examples/workbench`](https://github.com/Stephanvs/odgx/blob/main/odgx/examples/workbench/workbench.odin) binds its commands, reads them at the root and in its list, and builds a command palette.
+- [`ui/keymap.odin`](https://github.com/Stephanvs/odgx/blob/main/odgx/ui/keymap.odin) holds the default bindings.

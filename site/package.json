@@ -1,0 +1,21 @@
+{
+  "name": "odgx-site",
+  "version": "1.0.0",
+  "description": "The odgx website and documentation",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "blume dev",
+    "build": "blume build",
+    "preview": "blume preview",
+    "doctor": "blume doctor"
+  },
+  "dependencies": {
+    "@phosphor-icons/core": "^2.1.1",
+    "blume": "^2.2.7",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.187.0"
+  }
+}

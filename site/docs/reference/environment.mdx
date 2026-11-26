@@ -1,0 +1,162 @@
+---
+title: Environment variables
+description: The ODGX environment variables that trace, capture, script, record, and hide a running program, and the format of a script.
+---
+
+A program built on the host can be watched and driven from outside, with no change to its code. The host reads these variables once, in `host.init`.
+
+| Variable | Value | What the host does |
+| --- | --- | --- |
+| `ODGX_TRACE` | `1` | Prints one line per frame on stderr, then the startup trace. |
+| `ODGX_TRACE` | `startup` | Prints only the startup trace. |
+| `ODGX_CAPTURE` | A folder | Writes every presented frame of each window there as a PNG. |
+| `ODGX_SCRIPT` | A file | Injects the events of a script into the first open window. |
+| `ODGX_RECORD` | A file | Writes the real input it receives, in the script format. |
+| `ODGX_HIDDEN` | `1` | Never shows a window. Windows still run frames and draw. |
+| `ODGX_SCALE` | A number | On macOS only: every window reports and draws at this scale. |
+
+An empty value, and `0` for `ODGX_TRACE` and `ODGX_HIDDEN`, count as not set.
+
+## Trace frames
+
+```sh
+ODGX_TRACE=1 build/hello
+```
+
+In PowerShell, set the variable first: `$env:ODGX_TRACE = "1"`.
+
+Each frame prints one line:
+
+```text
+odgx: frame window=1 n=4 at=363.8ms why=Input passes=2 cpu=0.10ms present=no asap=true findings=0
+```
+
+| Field | Meaning |
+| --- | --- |
+| `window` | Which window ran the frame, counted from 1 |
+| `n` | The frame's number in that window |
+| `at` | When the frame started, in milliseconds since `host.init` |
+| `why` | The reasons the frame ran, joined with `+`: `First`, `Input`, `Window`, `Device`, `Wake`, `Animation`, `Timer` |
+| `passes` | How many times the build procedure ran: 1, or 2 when the frame had to settle |
+| `cpu` | The time from the start of the frame until it was built, laid out, and painted |
+| `present` | How long the draw and the present took, or `no` when nothing was presented |
+| `asap` | Whether the frame asked for another one at the next refresh |
+| `findings` | How many findings the frame's checks reported |
+| `over_limit` | Present only when the frame ran into a limit, and names it |
+
+[Frames](/concepts/frames) explains the reasons and the passes. While a script plays, each of its commands prints a line too.
+
+The startup trace says where the time from the start of the process to the first presented frame went, which device drew that frame, when the windows moved to the hardware device, and how each window presents:
+
+```text
+odgx: startup  process start to host.init            24.38 ms
+odgx: startup  platform.init                          1.99 ms
+odgx: startup  text system                           11.56 ms
+odgx: startup  first present after process start     48.40 ms, from the Software device
+```
+
+## Capture frames
+
+```sh
+ODGX_CAPTURE=build/captures build/hello
+```
+
+Every presented frame of each window is written as `<folder>/<window>-<frame>.png`, read back from what the window shows. The host creates the folder.
+
+While a capture folder is set, F12 writes the window's current frame there and does not reach your application. A program can set the folder itself with `host.Desc.capture_dir`, which enables F12 without writing every frame.
+
+Writing a PNG takes time inside the loop, so fades and waits stretch while capturing. Do not measure a run that sets `ODGX_CAPTURE`.
+
+## Script a run
+
+```sh
+ODGX_SCRIPT=script.txt build/hello
+```
+
+A script is a text file with one command per line. The host injects the events itself, on the real platform and the real GPU.
+
+```text
+# Two clicks on the button, then the pointer leaves it
+# and the hover fade ends before the capture.
+wait 300
+click 210 146
+click 210 146
+move 10 10
+wait 500
+capture hello.png
+quit
+```
+
+| Command | What it does |
+| --- | --- |
+| `wait <ms>` | Lets time pass. |
+| `move <x> <y>` | Moves the pointer. |
+| `click <x> <y>` | Moves there, then presses and releases the left button. |
+| `down <x> <y>` | Moves there, then presses the left button. |
+| `up <x> <y>` | Moves there, then releases the left button. |
+| `scroll <x> <y> <dx> <dy>` | Scrolls the wheel at that position. A positive `dy` scrolls the content up. |
+| `type <text>` | Types the rest of the line, as a US keyboard would. |
+| `key <chord>` | Presses and releases each keystroke of a chord: `enter`, `ctrl-s`, `ctrl-k ctrl-o`. |
+| `capture <file>` | Writes the window's presented frame as a PNG, once its queued events have run. A relative path is taken from the `ODGX_CAPTURE` folder when that is set. |
+| `dialog <path>` | Answers the window's open file or folder dialog request with this path, as if a person chose it. |
+| `dialog-cancel` | Answers the request as if a person cancelled. |
+| `quit` | Stops the loop once the window's queued events have run, so `host.run` returns. |
+
+Positions are logical pixels in the window. Blank lines and lines that start with `#` are ignored. A script that cannot be read or parsed stops `host.init`, which prints the line at fault and returns the error.
+
+While a script plays, it is the only input. The host ignores the real pointer and keyboard, keeps the clipboard to itself, shows the window without taking the focus, and never shows a file dialog.
+
+What a script cannot do:
+
+- It drives only the first open window.
+- It has no right or middle button, no modifier keys on pointer and scroll commands, no pinch, no resize, and no input method commands.
+- It cannot wait for the window to become idle. Use `wait`.
+- On Windows a scripted click on a caption button does nothing, because those clicks belong to the OS. A script cannot minimize, maximize, or close a window through its title bar.
+- Commands that fall due at the same moment share one frame.
+
+## Record input
+
+```sh
+ODGX_RECORD=session.txt build/workbench
+```
+
+The host writes the input it receives from a person, in the script format, with the waits between the events. Play the file back with `ODGX_SCRIPT` to repeat the session.
+
+## Run hidden
+
+```sh
+ODGX_HIDDEN=1 ODGX_SCRIPT=script.txt ODGX_CAPTURE=build/captures build/hello
+```
+
+With `ODGX_HIDDEN=1` no window is ever shown, whatever asks to show it. The windows still run frames and draw, so a script can drive a real program and capture it on a desktop that someone is using. In PowerShell:
+
+```powershell
+$env:ODGX_HIDDEN = "1"
+$env:ODGX_SCRIPT = "script.txt"
+$env:ODGX_CAPTURE = "build\captures"
+build\hello.exe
+```
+
+Two things to know about a hidden run:
+
+- A hidden window that is minimized stays minimized, and a minimized window runs no frame. A script that minimizes its window never reaches its `quit`.
+- A hidden run with no script never answers a file dialog request, so the request waits forever.
+
+The `rects` and `text` examples open their window without the host, and read `ODGX_HIDDEN` too.
+
+## Set the scale on macOS
+
+`ODGX_SCALE=1.5` makes every window report and draw at that scale instead of its display's. It exists so that a capture can be taken at a set scale on a Retina display, and it does nothing on Windows and Linux.
+
+## Build time settings
+
+Two values are set when you compile, with `-define:`:
+
+| Define | Default | What it changes |
+| --- | --- | --- |
+| `ODGX_MAX_BUILD_PASSES` | `2` | The most times a build procedure runs in one frame. `1` turns the second pass off. |
+| `ODGX_RETAINED_MAX_LAYERS` | `64` | How many retained layers a store can hold. |
+
+```sh
+odin build src -collection:odgx=vendor/odgx/odgx -define:ODGX_MAX_BUILD_PASSES=1
+```

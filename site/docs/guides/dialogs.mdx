@@ -1,0 +1,167 @@
+---
+title: File dialogs
+description: Ask the OS for a file or a folder with a request and a later answer, so no frame waits for the person. Dialogs work on Windows only.
+---
+
+A file or folder dialog in odgx is a request and a later answer. One frame asks, the window keeps drawing while the dialog is open, and a later frame reads what the person chose. No frame blocks.
+
+```odin
+FOLDER_DIALOG :: ui.Id(1)
+
+Project :: struct {
+	folder: string, // owned by the application
+	status: string,
+}
+
+open_bar :: proc(cx: ^ui.Context, project: ^Project) {
+	if answer, ok := ui.dialog_answer(cx, FOLDER_DIALOG); ok {
+		switch answer.outcome {
+		case .Chosen:
+			delete(project.folder)
+			project.folder = strings.clone(answer.paths[0])
+			project.status = ""
+		case .Cancelled:
+			project.status = ""
+		case .Busy:
+			project.status = "A dialog is already open"
+		case .Failed:
+			project.status = "The folder dialog could not open"
+		}
+	}
+
+	if ui.h_flex(cx, {w = ui.grow(), pad = ui.pad_all(12), gap = 12}) {
+		open: ui.Signal
+		if ui.button(cx, "Open folder", &open, {
+			h = ui.px(28), pad = ui.pad_xy(10, 0), align = .Center, cursor = .Pointer,
+			bg = SURFACE, border = RULE, border_w = 1,
+		}) {
+			ui.label(cx, "Open folder")
+		}
+		if open.clicked {
+			ui.dialog_open(cx, {id = FOLDER_DIALOG, pick = .Folder, title = "Open folder"})
+		}
+		ui.label(cx, project.folder if project.folder != "" else "No folder chosen yet")
+		ui.label(cx, project.status)
+	}
+}
+```
+
+:::warning
+File and folder dialogs run on Windows only. The macOS and Linux ports do not have them yet, and a request there ends the program. Until they do, ask only where the dialog exists.
+:::
+
+```odin
+ask_for_folder :: proc(cx: ^ui.Context, project: ^Project) {
+	if cx.desc.os == .Windows {
+		ui.dialog_open(cx, {id = FOLDER_DIALOG, pick = .Folder})
+	} else {
+		project.status = "Type the folder's path instead"
+	}
+}
+```
+
+## Ask
+
+`ui.dialog_open` takes a `ui.Dialog_Open`.
+
+| Field | Meaning |
+| --- | --- |
+| `id` | Any `ui.Id` but 0, chosen by you. The answer carries it back. |
+| `pick` | `.Folder` for one folder, `.File` for one file, `.Files` for one file or more. |
+| `title` | The dialog's title. Empty uses the title of the OS. |
+| `start` | The folder the dialog opens in. Empty leaves the choice to the OS. |
+
+The dialog opens after the frame, between frames. Both strings are copied, so temporaries are fine.
+
+## Read the answer
+
+`ui.dialog_answer(cx, id)` returns the answer in the one frame it arrives, and `false` in every other frame. Call it in every build, near the top.
+
+| Outcome | Meaning |
+| --- | --- |
+| `.Chosen` | The person chose. `paths` holds one path or more. |
+| `.Cancelled` | The person closed the dialog without choosing. |
+| `.Busy` | Another dialog was open, so this one was never shown. |
+| `.Failed` | The OS could not show a dialog. |
+
+Paths are absolute and in the form of the OS. They live until the frame ends, so clone the ones you keep.
+
+Reading an answer counts as input. The frame is built once more before it is shown, so what the answer changed is on screen at once.
+
+```odin
+IMPORT_DIALOG :: ui.Id(2)
+
+Importer :: struct {
+	folder:  string,
+	imports: [dynamic]string, // owned
+}
+
+import_files :: proc(cx: ^ui.Context, app: ^Importer, asked: bool) {
+	if answer, ok := ui.dialog_answer(cx, IMPORT_DIALOG); ok && answer.outcome == .Chosen {
+		for path in answer.paths {
+			append(&app.imports, strings.clone(path))
+		}
+	}
+	if asked {
+		ui.dialog_open(cx, {id = IMPORT_DIALOG, pick = .Files, title = "Import notes", start = app.folder})
+	}
+}
+```
+
+## One dialog at a time
+
+One dialog can be open for all the windows of a host. A request made while one is open is not shown. It is answered `.Busy` in the next frame, so a second click on the button does no harm.
+
+While the dialog is open, the windows keep running frames: animations move, and a background thread can still wake a window.
+
+Closing the window that asked closes its dialog, and no answer arrives.
+
+## What is not there yet
+
+- Dialogs on macOS and Linux.
+- A save dialog.
+- A file type filter, and a default file name.
+
+## Test a dialog
+
+A [test](/guides/testing) never shows a dialog. The harness holds the request, and the test answers it as the person would.
+
+| Procedure | Does |
+| --- | --- |
+| `uitest.dialog_request(&h)` | The request that waits, and whether one does. |
+| `uitest.dialog_choose(&h, paths)` | Answers `.Chosen` with one path or more. |
+| `uitest.dialog_cancel(&h)` | Answers `.Cancelled`. |
+
+```odin
+@(test)
+choosing_a_folder_shows_it :: proc(t: ^testing.T) {
+	theme := ui.Theme{colors = {background = SURFACE, text = INK}, metrics = {text_base = 14}}
+	h: uitest.Harness
+	uitest.init(&h, {theme = &theme})
+	defer uitest.destroy(&h)
+	project: Project
+	defer delete(project.folder)
+	uitest.run(&h, &project, open_bar)
+
+	button, _ := uitest.find(&h, {role = .Button, name = "Open folder"})
+	uitest.click(&h, button)
+	uitest.run(&h, &project, open_bar)
+
+	request, waiting := uitest.dialog_request(&h)
+	testing.expect(t, waiting)
+	testing.expect_value(t, request.pick, ui.Dialog_Pick.Folder)
+
+	uitest.dialog_choose(&h, "notes")
+	uitest.run(&h, &project, open_bar)
+	testing.expect(t, strings.has_suffix(project.folder, "notes"))
+}
+```
+
+A relative path is made absolute against the working directory, as the dialog of the OS would give it. The file system is not asked, so the path need not exist.
+
+A scripted run of the whole program answers the same way, with the script commands `dialog <path>` and `dialog-cancel`. See [Testing](/guides/testing#script-a-whole-program).
+
+## Next
+
+- [`examples/open_folder`](https://github.com/Stephanvs/odgx/blob/main/odgx/examples/open_folder/open_folder.odin) is a complete program with a key binding for the dialog.
+- [Background work](/guides/background-work) covers the other things a build procedure must not wait for.

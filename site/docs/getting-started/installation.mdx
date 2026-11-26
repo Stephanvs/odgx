@@ -1,0 +1,108 @@
+---
+title: Installation
+description: What odgx needs on Windows, macOS, and Linux, and how to add it to an Odin project as a git submodule with one collection flag.
+---
+
+Odgx has no installer and no package. It is a folder of Odin packages that your project holds as a git submodule, and one compiler flag tells Odin where that folder is.
+
+## Requirements
+
+Every platform needs **Odin `dev-2026-11` or later**. The rest depends on the OS.
+
+| OS | You also need | Odgx draws with |
+| --- | --- | --- |
+| Windows | The MSVC C++ build tools | Direct3D 11 |
+| macOS on Apple silicon | The Xcode command line tools, and an Odin built from source | Metal |
+| Linux | SDL3 and Mesa, and two libraries built from Odin's `vendor` folder | OpenGL 3.3, on Wayland or X11 |
+
+### Windows
+
+Install Odin and the MSVC C++ build tools. The build tools are the "Desktop development with C++" workload of Visual Studio, or the standalone Build Tools. Odin links with them, so a build fails without them.
+
+### macOS
+
+Odgx runs on Apple silicon. Build Odin from source there, with the Xcode command line tools and LLVM. Then build the two libraries odgx uses from Odin's `vendor` folder:
+
+```sh
+git clone https://github.com/odin-lang/Odin && cd Odin
+git config filter.lfs.process "" && git config filter.lfs.smudge "" && git config filter.lfs.required false
+git checkout -f 9a6991685ddf663956d9836602eb421e141fc443 && git clean -fdx
+LLVM_CONFIG=/opt/homebrew/opt/llvm@22/bin/llvm-config ./build_odin.sh release
+sh vendor/kb_text_shape/src/build_unix.sh && sh vendor/stb/src/build_stb.sh
+```
+
+The Odin repository keeps some prebuilt libraries in Git LFS. The second line turns the LFS filter off, so a clone works without `git-lfs`. The commit is the one odgx is developed against, and the `LLVM_CONFIG` path is where Homebrew puts LLVM 22. Put the `Odin` folder on your `PATH` afterwards.
+
+The Metal shader library that ships with odgx is built for macOS 13 and later.
+
+### Linux
+
+Install SDL3 and Mesa from your distribution's packages and put Odin on your `PATH`. The Odin release ships no Linux build of two libraries odgx needs, so build them once, from the folder Odin is installed in:
+
+```sh
+sh vendor/stb/src/build_stb.sh unix
+sh vendor/kb_text_shape/src/build_unix.sh
+```
+
+On NixOS, or on any machine with Nix, the repository has a shell with the whole toolchain: clang, SDL3, Mesa, Xvfb, and weston. Its script clones Odin, builds it, and builds the two libraries:
+
+```sh
+nix-shell vendor/odgx/odgx/tools/linux/shell.nix --run 'bash vendor/odgx/odgx/tools/linux/build-odin.sh ~/odin'
+nix-shell vendor/odgx/odgx/tools/linux/shell.nix
+```
+
+The second command opens the shell, with the Odin in `~/odin` on its path. The shell draws on Mesa's software renderer by default. On a machine with a GPU, run `unset LIBGL_ALWAYS_SOFTWARE GALLIUM_DRIVER` in it first.
+
+## Add odgx to a project
+
+Add the repository as a git submodule. The library itself is the `odgx/` folder inside it.
+
+```sh
+git submodule add git@github.com:Stephanvs/odgx.git vendor/odgx
+```
+
+Use the repository's HTTPS address in place of the SSH one if that is how you clone.
+
+Your project then looks like this:
+
+```text
+my-app/
+├─ src/
+│  └─ main.odin
+└─ vendor/
+   └─ odgx/          the repository
+      └─ odgx/       the library: ui, host, draw, text, and the rest
+```
+
+## Point the collection at it
+
+Odin finds a library through a collection. Name the collection `odgx` and point it at the library folder, in every command that compiles your code:
+
+```sh
+odin build src -collection:odgx=vendor/odgx/odgx
+```
+
+A file in your project then imports the packages by that name:
+
+```odin
+import "odgx:host"
+import "odgx:ui"
+```
+
+Most applications import only these two. [Packages](/concepts/packages) says when you need another one.
+
+:::note
+`odin build`, `odin run`, and `odin test` write their executable to the current folder unless you pass `-out:`. Odin does not create the folder of an `-out:` path, so create `build/` once before you use `-out:build/my-app`.
+:::
+
+## Check that it works
+
+The [Quickstart](/getting-started/quickstart) builds a window from an empty folder. To see odgx run before you write anything, build one of its own [examples](/getting-started/examples) from the library folder:
+
+```sh
+cd vendor/odgx/odgx
+mkdir -p build
+odin run examples/hello -collection:odgx=. -out:build/hello
+```
+
+On Windows, write `-out:build/hello.exe`, and create the folder with `New-Item -ItemType Directory -Force build` in PowerShell.

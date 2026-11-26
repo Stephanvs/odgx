@@ -1,0 +1,393 @@
+---
+title: Controls
+description: Buttons, text fields, checkboxes, toggles, radio groups, selects, sliders, progress bars, and tabs, with the value each borrows and the signal it reports.
+---
+
+A control handles input, focus, the keyboard, and its role. You supply its size, its paint, and the content inside it. This guide goes through the controls by task.
+
+```odin
+apply: ui.Signal
+if ui.button(cx, "Apply title", &apply, {
+	h = ui.px(34), pad = ui.pad_xy(12, 0), align = .Center, cursor = .Pointer,
+	bg = INK, hover = {bg = FERN}, active = {bg = MUTED},
+}) {
+	ui.label(cx, "Apply title", {font = .Ui_Semibold, text_color = PAPER})
+}
+if apply.clicked {
+	apply_title(state)
+}
+```
+
+## The shape of a control
+
+Most controls are scopes, like containers. The call opens the control's box, the block builds what is inside it, and the box closes when the block ends. A control takes these arguments.
+
+| Argument | Meaning |
+| --- | --- |
+| `name` | The accessible name. A test finds the control by it. The native accessibility adapter, which is not built yet, will hand it to a screen reader. |
+| A pointer to your value | `^bool`, `^int`, `^f32`, or a state struct. The control reads and writes it during the call and keeps no pointer afterwards. |
+| `signal` | A `^ui.Signal` the control fills in before your block runs. |
+| `style` | The box of the control. See [Styling](/guides/styling). |
+| `disabled` | The control shows, and takes no input and no focus. |
+| `take_focus` | Moves keyboard focus to the control in this frame. |
+| `id` | The identity of a control built in a loop. See [Layout](/guides/layout#boxes-built-in-a-loop). |
+
+Because the signal is ready when the block starts, the content can depend on it. And because a checkbox flips your value before its block runs, the check mark you draw is already the new state.
+
+### Signals
+
+| Field | True or set when |
+| --- | --- |
+| `hovered` | The pointer is over the box and nothing above blocks it. |
+| `pressed` | The primary button went down on the box in this frame. |
+| `held` | The primary button is down and the box took the press. |
+| `clicked` | A press and a release landed on the box, or the keyboard activated it. |
+| `double_clicked` | The click was the second of a double click. |
+| `right_clicked` | The secondary button clicked the box. |
+| `dragging` | The press moved past the drag threshold. A drag is not a click. |
+| `drag_delta` | How far the pointer moved in this frame while dragging. |
+| `scroll`, `pinch` | A scroll or a pinch was routed to the box in this frame. |
+| `focused` | The box has keyboard focus. |
+| `mods` | The modifier keys held now. |
+| `pointer` | Where the pointer is, in window coordinates. |
+| `rect` | Where the last layout put the box. |
+| `id` | The identity of the box. |
+
+`clicked`, `pressed`, the scroll, and the other input fields are reported once per event. [Frames](/concepts/frames) explains why a build procedure can rely on that.
+
+### Signals on plain boxes
+
+Any container gives a signal when you ask for it with `ui.interact`. That is how you make a control of your own.
+
+```odin
+swatch :: proc(cx: ^ui.Context, color: ui.Color, id: ui.Id_Source) -> bool {
+	chosen := false
+	if ui.div(cx, {w = ui.px(24), h = ui.px(24), bg = color, radius = 12, cursor = .Pointer}, id = id) {
+		chosen = ui.interact(cx).clicked
+	}
+	return chosen
+}
+```
+
+A container that never asks is invisible to the pointer, so it does not swallow clicks meant for what is under it.
+
+## The controls by task
+
+| Task | Procedures |
+| --- | --- |
+| Run an action | [`button`](#button) |
+| Edit one line of text | [`text_field`](#text-field) |
+| Switch a value on or off | [`checkbox`, `toggle`](#checkbox-and-toggle) |
+| Reveal a panel | [`disclosure`](#disclosure) |
+| Choose one of a few values | [`radio_group` and `radio_option`](#radio-group), [`listbox` and `option`](#listbox) |
+| Choose one value from a popup | [`select` and `select_listbox`](#select) |
+| Adjust a number | [`slider`](#slider) |
+| Show progress | [`progress`](#progress) |
+| Switch documents | [`tab_bar`, `tab`, and `tab_close`](#tabs) |
+| Browse many rows | `uniform_list`, in [Lists](/guides/lists) |
+| Open a menu, a dialog, or a tooltip | [Overlays](/guides/overlays) |
+
+## Button
+
+`ui.button` reports a click through `signal.clicked`. Space and Enter click a focused button. The button's identity comes from its call site, so a caption that changes does not make it a different button.
+
+```odin
+changed := ui.text_field_string(&state.draft) != string(state.title[:state.title_len])
+apply: ui.Signal
+if ui.button(cx, "Apply title", &apply, {
+	h = ui.px(34), pad = ui.pad_xy(12, 0), align = .Center, bg = INK if changed else RULE,
+}, disabled = !changed) {
+	ui.label(cx, "Apply title", {text_color = PAPER if changed else INK})
+}
+```
+
+## Text field
+
+`ui.text_field` edits one line of text in a `ui.Text_Field` you own. It is not a scope: it returns a `ui.Field_Signal`, which is a signal with two more fields.
+
+| Field | True when |
+| --- | --- |
+| `changed` | The text changed in this frame. |
+| `submitted` | Enter was pressed while the field had focus. |
+
+```odin
+field := ui.text_field(cx, &state.draft, "Enter a title", "Specimen title", style = {
+	w = ui.grow(), h = ui.px(38), pad = ui.pad_xy(10, 0), align = .Center, cursor = .Text,
+	bg = PAPER, text_color = INK, border_w = 1, border = RULE, focused = {border = FERN},
+}, paint = {
+	placeholder = MUTED, selection = LIME, caret = INK, caret_width = 2,
+	composition = FERN, underline_width = 1,
+})
+if field.submitted {
+	apply_title(state)
+}
+```
+
+The second argument is the placeholder and the third is the name. A field with no name takes its placeholder as its name.
+
+The field handles pointer selection, a double click on a word, moves by character and by word, the clipboard, undo and redo, and the composition of an input method. On macOS the word and line keys follow the Mac conventions.
+
+`paint` is a `ui.Field_Paint`: the colors of the placeholder, the selection, the caret, and the composition underline, and the widths of the caret and the underline. A width of 0 hides that mark, so a field with no `paint` has no visible caret.
+
+### The field's state
+
+A `ui.Text_Field` holds the bytes, the caret, the selection, and a short undo history. Its zero value is an empty field. It has a fixed capacity of 512 bytes, so it needs no allocator and nothing to destroy.
+
+| Procedure | Does |
+| --- | --- |
+| `ui.text_field_string(&f)` | The text, as a string that points into the field. |
+| `ui.text_field_set(&f, s)` | Replaces the text and puts the caret at the end. |
+| `ui.text_field_clear(&f)` | Empties the field. |
+
+The string from `text_field_string` changes as the person types. Copy it when you keep it.
+
+```odin
+apply_title :: proc(state: ^State) {
+	state.title_len = copy(state.title[:], ui.text_field_string(&state.draft))
+}
+```
+
+## Checkbox and toggle
+
+Both borrow a `^bool` and flip it on a click, Space, or Enter. They differ in role: `ui.checkbox` is a checkbox and `ui.toggle` is a switch. You draw the box and the check mark, or the track and the thumb.
+
+```odin
+check: ui.Signal
+if ui.checkbox(cx, "Character set", &state.alphabet, &check, {
+	h = ui.px(30), gap = 8, align = .Center, cursor = .Pointer,
+}) {
+	if ui.div(cx, {
+		w = ui.px(16), h = ui.px(16), align = .Center, justify = .Center,
+		border_w = 1, border = FERN, bg = FERN if state.alphabet else PAPER,
+	}) {
+		if state.alphabet {ui.label(cx, "✓", {text_size = 13, text_color = PAPER})}
+	}
+	ui.label(cx, "Character set")
+}
+```
+
+```odin
+reverse: ui.Signal
+if ui.toggle(cx, "Reverse print", &state.reverse, &reverse, {
+	h = ui.px(36), gap = 10, align = .Center, cursor = .Pointer,
+}) {
+	if ui.h_flex(cx, {
+		w = ui.px(32), h = ui.px(18), pad = ui.pad_xy(3, 0), radius = 9,
+		justify = .End if state.reverse else .Start, bg = FERN if state.reverse else MUTED,
+	}) {
+		ui.divider(cx, {w = ui.px(12), h = ui.px(12), bg = PAPER, radius = 6})
+	}
+	ui.label(cx, "Reverse print")
+}
+```
+
+## Disclosure
+
+`ui.disclosure` is the trigger of a panel that opens and closes. It borrows a `^bool` and flips it. Build the trigger's face inside the scope, and build the panel after it when the value is true.
+
+```odin
+trigger: ui.Signal
+if ui.disclosure(cx, "Pair details", &state.details, &trigger, {
+	h = ui.px(32), gap = 8, align = .Center, cursor = .Pointer,
+}) {
+	ui.label(cx, "−" if state.details else "+", {font = .Mono, text_color = FERN})
+	ui.label(cx, "Pair details", {font = .Ui_Semibold})
+}
+if state.details {
+	ui.label(cx, "U+0041  U+0067", {font = .Mono, text_size = 13})
+}
+```
+
+For an accordion, give each trigger a value of its own.
+
+## Radio group
+
+`ui.radio_group` borrows a `^int` that holds the chosen option's value. Each `ui.radio_option` inside it names one value. The group is one tab stop. The arrow keys move focus and selection together and wrap at either end, and Home and End choose the first and the last option.
+
+```odin
+if ui.radio_group(cx, "Typeface", &state.typeface, {w = ui.grow(), gap = 6}) {
+	for name, i in ([?]string{"Sans", "Mono"}) {
+		selected := state.typeface == i
+		radio: ui.Signal
+		if ui.radio_option(cx, name, i, &radio, {
+			w = ui.grow(), h = ui.px(32), align = .Center, justify = .Center, cursor = .Pointer,
+			bg = INK if selected else PAPER, border_w = 2, border = INK if selected else RULE,
+			focused = {border = RUST},
+		}) {
+			ui.label(cx, name, {text_color = PAPER if selected else INK})
+		}
+	}
+}
+```
+
+An option's value is also its identity, so options built in a loop need no `id`. A value that matches no option leaves every radio unchecked.
+
+## Listbox
+
+`ui.listbox` and `ui.option` have the same shape as a radio group, with the roles of a listbox. Selection follows the arrow keys and stops at the ends. Tab enters at the selected option and leaves the list in one step.
+
+```odin
+INKS := [?]string{"Fern", "Burnt sienna", "Midnight blue"}
+
+ink_list :: proc(cx: ^ui.Context, state: ^State) {
+	if ui.listbox(cx, "Printing ink", &state.ink, {dir = .Column, w = ui.grow(), gap = 4}) {
+		for name, i in INKS {
+			selected := state.ink == i
+			row: ui.Signal
+			if ui.option(cx, name, i, &row, {
+				w = ui.grow(), h = ui.px(34), pad = ui.pad_xy(10, 0), align = .Center, cursor = .Pointer,
+				bg = PAPER if selected else SURFACE, border_w = 1, border = INK if selected else RULE,
+				focused = {border = RUST},
+			}) {
+				ui.label(cx, name)
+			}
+		}
+	}
+}
+```
+
+A disabled option can be the selected one and shows as such. The keyboard skips it and a click does not choose it.
+
+A listbox builds every option. For more than a screenful of rows, use [`ui.uniform_list`](/guides/lists).
+
+## Select
+
+A select is a trigger that opens a listbox in a popup. Its state is a `ui.Select_State`: the committed `value`, and the popup's open state.
+
+Open the trigger with `ui.select`, build its face, and call `ui.select_listbox` inside the same scope with the same state. The options go inside that.
+
+```odin
+STOCK := [?]string{"Ivory", "Bright white", "Buff"}
+
+stock_select :: proc(cx: ^ui.Context, state: ^State) {
+	trigger: ui.Signal
+	if ui.select(cx, "Paper stock", &state.stock, &trigger, {
+		w = ui.px(198), h = ui.px(34), pad = ui.pad_xy(10, 0), align = .Center, cursor = .Pointer,
+		bg = PAPER, border_w = 1, border = RULE, focused = {border = RUST},
+	}) {
+		ui.label(cx, STOCK[state.stock.value])
+		ui.spacer(cx)
+		ui.label(cx, "▾", {text_color = MUTED})
+		if ui.select_listbox(cx, &state.stock, {
+			dir = .Column, w = ui.px(198), pad = ui.pad_all(3), bg = PAPER, border_w = 1, border = INK,
+		}) {
+			for name, i in STOCK {
+				highlighted := false
+				if open, is_open := state.stock.open.?; is_open {highlighted = open.highlighted == i}
+				row: ui.Signal
+				if ui.option(cx, name, i, &row, {
+					w = ui.grow(), h = ui.px(32), pad = ui.pad_xy(8, 0), align = .Center, cursor = .Pointer,
+					bg = LIME if highlighted else PAPER,
+				}) {
+					ui.label(cx, name)
+				}
+			}
+		}
+	}
+}
+```
+
+| Input | Effect |
+| --- | --- |
+| Click, Space, Enter, or an arrow on the trigger | Opens the list. |
+| Arrows, Home, End, or the pointer over an option | Moves the highlight. |
+| Space, Enter, or a click on an option | Commits the highlighted option to `value` and closes. |
+| Escape, Tab, or a press outside | Closes and keeps `value`. |
+
+While the list is open, the highlight moves without changing `value`. Read it from `state.open` to paint the highlighted row. The list opens under the trigger. Pass `placement` to `select_listbox` to put it elsewhere.
+
+## Slider
+
+`ui.slider` borrows a `^f32` and a `ui.Slider_Range`: `min`, `max`, and a positive `step`. A press or a drag maps the width of the control onto the range. The arrow keys move one step, Page Up and Page Down move ten, and Home and End go to the ends.
+
+You draw the track and the thumb as children. The sample uses two growing rules around a fixed thumb.
+
+```odin
+bounds := ui.Slider_Range{min = 24, max = 60, step = 2}
+slider: ui.Signal
+if ui.slider(cx, "Title size", &state.title_size, bounds, &slider, {
+	w = ui.grow(), h = ui.px(22), align = .Center, cursor = .Pointer,
+}) {
+	remaining := (bounds.max - state.title_size) / (bounds.max - bounds.min)
+	if remaining < 1 {ui.divider(cx, {w = ui.grow(1 - remaining), h = ui.px(3), bg = FERN})}
+	ui.divider(cx, {w = ui.px(12), h = ui.px(12), bg = FERN, radius = 6})
+	if remaining > 0 {ui.divider(cx, {w = ui.grow(remaining), h = ui.px(3), bg = RULE})}
+}
+ui.label(cx, fmt.tprintf("%d px", int(state.title_size)), {font = .Mono, text_color = MUTED})
+```
+
+The value you pass must lie inside the range, so set it before the first frame. Pass `orientation = .Vertical` for a slider whose value rises from bottom to top.
+
+## Progress
+
+`ui.progress` shows an amount and takes no input. Pass the value, and `min_value` and `max_value` when the range is not 0 to 1. You draw the fill.
+
+```odin
+REVIEW_TOTAL :: 27
+
+review_progress :: proc(cx: ^ui.Context, state: ^State) {
+	if ui.progress(cx, "Glyphs reviewed", f32(state.reviewed), {
+		w = ui.grow(), h = ui.px(6), bg = RULE,
+	}, max_value = REVIEW_TOTAL) {
+		if state.reviewed > 0 {
+			ui.divider(cx, {w = ui.pct(f32(state.reviewed) / REVIEW_TOTAL), h = ui.grow(), bg = FERN})
+		}
+	}
+}
+```
+
+Pass `nil` as the value while the amount is unknown. The bar then reports that it is indeterminate.
+
+## Tabs
+
+`ui.tab_bar` opens a strip of tabs, and `ui.tab` opens one tab in it. You own which tab is active: pass it as `active`, and set it when a tab reports `clicked`.
+
+```odin
+names := [Page]string{.Type = "Type", .Ink = "Ink", .Glyphs = "Glyphs"}
+if ui.tab_bar(cx, {w = ui.grow(), h = ui.px(42), pad = ui.pad_xy(24, 0), gap = 4, bg = PAPER}) {
+	for page in Page {
+		active := page == state.page
+		tab: ui.Signal
+		if ui.tab(cx, names[page], active, &tab, {
+			h = ui.grow(), pad = ui.pad_xy(13, 0), align = .Center, cursor = .Pointer,
+			border_w = 3, border = FERN if active else PAPER, sides = {.Bottom},
+			hover = {bg = SURFACE}, focused = {border = RUST},
+		}, id = int(page)) {
+			if tab.clicked {state.page = page}
+			ui.label(cx, names[page], {font = .Ui_Semibold, text_color = INK if active else MUTED})
+		}
+	}
+}
+```
+
+The strip is one tab stop. Left and Right move along it and wrap, and Home and End choose the first and the last tab. A tab reached that way reports `clicked`, the same as a tab the pointer clicked. A strip with `dir = .Column` uses Up and Down.
+
+When the tabs do not fit, they keep their size and the strip scrolls with the wheel. A newly selected tab scrolls into view.
+
+Give each tab an `id` that stays with its document, so a tab keeps its state when another one closes.
+
+### A close control
+
+`ui.tab_close` opens a close control inside a tab. It reports `clicked` on a click, and when Delete is pressed on the focused tab.
+
+```odin
+close: ui.Signal
+if ui.tab_close(cx, "Close summary", &close, {
+	w = ui.px(26), h = ui.px(24), align = .Center, justify = .Center, hover = {bg = RULE},
+}) {
+	ui.label(cx, "×", {text_size = 17})
+}
+if close.clicked {state.summary = false}
+```
+
+## Names and roles
+
+Every control records its name, its role, and its state in each frame: checked, selected, expanded, disabled, and the value and range of a slider or a progress bar. A [test](/guides/testing) queries them, and they are what a native accessibility adapter will read once it is built.
+
+A control that can be focused and clicked needs a name. A debug build reports a control without one, with its call site, and a test stops at it.
+
+## Next
+
+- [Lists](/guides/lists) covers rows by the thousand.
+- [Actions and keys](/guides/actions) covers key bindings and commands.
+- [`examples/gallery`](https://github.com/Stephanvs/odgx/tree/main/odgx/examples/gallery) uses every control on this page.

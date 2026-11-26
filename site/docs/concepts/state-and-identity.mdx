@@ -1,0 +1,197 @@
+---
+title: State and identity
+description: Your application owns every value a control reads or writes. Controls borrow them for one call, report through signals, and are identified by their call site.
+---
+
+Odgx keeps no widget objects. Your build procedure describes the window again in every frame, from values that live in your own structs. This page explains who owns what, how a control tells you what happened, and how a control stays the same control from one frame to the next.
+
+## Who owns what
+
+| What | Owner | Examples |
+| --- | --- | --- |
+| Application state | You | Whether a box is checked, the text of a field, a scroll position, a selection, whether a menu is open, a camera |
+| Visual leftovers | The core, keyed by identity | Hover and press fades, tooltip timers, the caret's blink, the last rectangle of a box |
+| Interaction state | The core | The pointer position, which control holds a press, which control has the focus |
+| Frame records | The core | The previous frame's hit boxes, focus order, and key bindings in scope, which route the next frame's input |
+
+Everything the core keeps can be lost without harm. A visual leftover that belongs to a box you stop building is dropped in the first frame it is not built, and if it comes back the worst a person sees is a fade that starts over.
+
+## Controls borrow your values
+
+A control that edits a value takes a pointer to it, uses it during that one call, and does not keep it. Here a toggle borrows a `bool`:
+
+```odin
+Settings :: struct {
+	show_marks: bool,
+}
+
+settings_build :: proc(cx: ^ui.Context, settings: ^Settings) {
+	marks: ui.Signal
+	if ui.toggle(cx, "Proof marks", &settings.show_marks, &marks, {
+		h = ui.px(32), pad = ui.pad_xy(10, 0), gap = 8, align = .Center,
+		bg = SURFACE, border_w = 1,
+		hover = {bg = HOVER}, focused = {border = ACCENT},
+	}) {
+		// The toggle has already written the new value, so this label
+		// is right in the same frame.
+		mark := "On" if settings.show_marks else "Off"
+		ui.label(cx, mark, {font = .Ui_Semibold})
+		ui.label(cx, "Proof marks")
+	}
+	if marks.clicked {
+		fmt.println("proof marks:", settings.show_marks)
+	}
+}
+```
+
+The toggle writes `settings.show_marks` when it opens, before its children are built. That is why the label inside it can show the new value in the frame of the click.
+
+The same holds for larger values. Each is a plain struct that you declare as a field of your state:
+
+| Control | The value you own |
+| --- | --- |
+| `checkbox`, `toggle`, `disclosure` | A `bool` |
+| `slider` | An `f32` |
+| `radio_group`, `listbox` | An `int`, the selected index |
+| `text_field` | A `ui.Text_Field`: the bytes, the caret, the selection, and the undo history |
+| `uniform_list` | A `ui.List_State`: the scroll position, the selection, and the rows to build |
+| `select` | A `ui.Select_State`: the chosen value and whether the list is open |
+| `context_menu`, `modal` | A `ui.Popup`: whether the overlay is open |
+
+Because these are your fields, you can read and change them anywhere. To clear a field, write to its `Text_Field`. To close a menu from a key binding, close its `Popup`. There is no hidden copy to keep in step.
+
+This costs a few more fields in your structs. In exchange nothing is retained behind your back, and the core never holds a pointer of yours across frames.
+
+## Signals
+
+A `ui.Signal` says what happened to one box in this frame.
+
+| Field | Meaning |
+| --- | --- |
+| `hovered` | The pointer is over the box and nothing blocks it |
+| `pressed` | A primary press landed here in this frame |
+| `held` | The primary button is down and this box took the press |
+| `clicked` | A press and a release here, or activation from the keyboard |
+| `double_clicked`, `right_clicked` | As their names say |
+| `dragging`, `drag_delta` | The press moved past the drag threshold, and how far the pointer moved in this frame |
+| `scroll`, `pinch` | A scroll or a pinch routed to this box in this frame |
+| `focused` | The box has the keyboard focus |
+| `mods` | The modifier keys held now |
+| `pointer`, `rect` | Where the pointer is, and where the last layout put the box |
+
+A control such as `ui.button` writes the signal you pass by pointer. A plain container reads its own with `ui.interact(cx)`:
+
+```odin
+Files :: struct {
+	names:    []string,
+	selected: int,
+}
+
+files_build :: proc(cx: ^ui.Context, files: ^Files) {
+	if ui.v_flex(cx, {w = ui.px(240), gap = 2}) {
+		for name, i in files.names {
+			// One call site runs once per row, so each row passes its own id.
+			if ui.h_flex(cx, {
+				w = ui.grow(), h = ui.px(28), pad = ui.pad_xy(8, 0), gap = 8,
+				bg = ACTIVE if i == files.selected else SURFACE,
+				hover = {bg = HOVER},
+			}, id = i) {
+				row := ui.interact(cx)
+				if row.clicked {files.selected = i}
+				ui.label(cx, name)
+				if row.hovered {
+					ui.spacer(cx)
+					ui.label(cx, "Open", {text_color = ACCENT})
+				}
+			}
+		}
+	}
+}
+```
+
+Two things in this example are worth a second look.
+
+A signal is ready as soon as its box is open, because input was routed before the build started. So the row can decide what to build inside itself from `row.hovered`.
+
+A box that never calls `ui.interact`, and has no hover or pressed look in its style, does not exist for the pointer. A plain container never swallows a click meant for what lies under it.
+
+### A reaction runs once
+
+A frame that consumed input is built a second time before it is shown. In that second pass `pressed`, `clicked`, `double_clicked`, `right_clicked`, `drag_delta`, `scroll`, and `pinch` are all zero, so the line after `if row.clicked` never runs twice for one click. The fields that describe a state, such as `held`, `dragging`, and `focused`, are the same in both passes. [Frames](/concepts/frames#a-build-procedure-may-run-twice) explains the second pass.
+
+## Identity
+
+The core has to know that the button it built this frame is the button it built last frame, or a fade would restart and the focus would jump. Every container and every control gets a 64 bit identity, derived from the identity of the box it sits in and one of two things:
+
+- **its call site**, the file, line, and column of the call that built it, or
+- **an explicit `id`** that you pass.
+
+Display text never takes part. A button whose caption counts clicks stays one button.
+
+### Pass `id` in a loop
+
+A loop runs one call site many times under one parent, so every box it builds would get the same identity. Pass `id` to tell them apart, as the rows above do with `id = i`. An `id` is one of three things:
+
+| Kind | Use it for |
+| --- | --- |
+| An `int` | A loop index, or a stable number from your data: `id = int(symbol.id)` |
+| A `string` | A name: `id = "save"` |
+| A `rawptr` | An address that outlives the frame: `id = rawptr(&node)` |
+
+When rows can move, prefer a number from your data to the loop index. The identity then follows the item, and so do its fades and its focus.
+
+Forgetting an `id` is caught. Two boxes with one identity in a frame fail an assertion in a debug build, and the message names both call sites. A release build keeps going: it tells the two apart by the order they were built in, so if that order changes, the boxes trade their fades and their focus.
+
+### Forward the call site from a helper
+
+A helper that builds a control has one call site inside it, which every caller would share. Take `loc := #caller_location` and pass it on, and each call of the helper is a control of its own:
+
+```odin
+pill :: proc(
+	cx: ^ui.Context, caption: string, loc := #caller_location,
+) -> bool {
+	signal: ui.Signal
+	if ui.button(cx, caption, &signal, {
+		h = ui.px(24), pad = ui.pad_xy(10, 0), align = .Center, radius = 12,
+		bg = SURFACE, hover = {bg = HOVER}, active = {bg = ACTIVE},
+	}, loc = loc) {
+		ui.label(cx, caption)
+	}
+	return signal.clicked
+}
+
+Counter :: struct {
+	value: int,
+}
+
+counter_build :: proc(cx: ^ui.Context, counter: ^Counter) {
+	if ui.h_flex(cx, {gap = 8, pad = ui.pad_all(12)}) {
+		// Two call sites, so two identities, although both run the
+		// same helper.
+		if pill(cx, "Less") {counter.value -= 1}
+		if pill(cx, "More") {counter.value += 1}
+		ui.label(cx, fmt.tprintf("%d", counter.value))
+	}
+}
+```
+
+Every `ui` procedure that builds a box takes `loc` for this reason.
+
+### What has no identity
+
+Labels, icons, spacers, and dividers have none. They hold no state, cannot be clicked, and cost nothing between frames, so a loop can build them freely.
+
+## Names and roles
+
+Apart from its identity, every control carries a name and a role: a `Button` called "Save", a `Switch` called "Proof marks". They are recorded in every frame together with the focus and with states such as checked, expanded, and selected.
+
+A [headless test](/guides/testing) finds a control by them. A control that can be focused and activated but has no name is reported as an `Unnamed_Control` finding in debug builds and in tests. A native accessibility adapter that hands the same record to the OS is planned and not built yet.
+
+The samples on this page use these colors:
+
+```odin
+SURFACE :: ui.Color{39, 39, 42, 255}
+HOVER   :: ui.Color{52, 52, 56, 255}
+ACTIVE  :: ui.Color{63, 63, 70, 255}
+ACCENT  :: ui.Color{255, 106, 43, 255}
+```

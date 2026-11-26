@@ -1,0 +1,65 @@
+---
+title: Packages
+description: The seven packages of odgx, what each one knows, which ones an application imports, and how they depend on one another without a cycle.
+---
+
+Odgx is seven Odin packages. Each one is named for the knowledge it holds, and an application imports only a few of them.
+
+## The map
+
+Arrows point at what a package imports. There are no cycles.
+
+```text
+host ──► platform ──► ui ──► text ──► draw
+  │          │                         ▲
+  │          └──► gpu ─────────────────┘
+  └──► gpu, ui, text, draw
+uitest ──► ui, text, draw
+```
+
+| Package | What it knows |
+| --- | --- |
+| `draw` | Pixels: geometry, units, color, the 64 byte instance every primitive is drawn as, the draw list of a frame, retained layers, and the camera. |
+| `text` | Fonts, shaping, the glyph cache, the atlas, and rasterizing. |
+| `ui` | Boxes, layout, input routing, focus, paint, and the controls. |
+| `platform` | OS windows, events, the display's refresh signal, the clipboard, file and folder dialogs, input methods, scale, and the hit tests of a title bar. |
+| `gpu` | Drawing a draw list with Direct3D 11, Metal, or OpenGL 3.3, and a CPU reference renderer to compare them with. |
+| `host` | The loop: when frames run, the wiring between the other packages, and recovery from a lost GPU device. |
+| `uitest` | Driving frames with synthetic input, with no window and no GPU. |
+
+## What an application imports
+
+| You are writing | Import |
+| --- | --- |
+| `main` | `odgx:host`, for `init`, `open_window`, `run`, `waker`, `window_of`, and `destroy` |
+| A build procedure | `odgx:ui` |
+| Drawing on a canvas | `odgx:draw` as well, for the instances and the camera |
+| Shaping text on another thread | `odgx:text` as well |
+| A test | `odgx:uitest`, with `odgx:ui` |
+
+An application never imports `platform` or `gpu`. No OS type and no GPU type reaches your code. The host connects the two to the rest.
+
+```odin
+import "odgx:host"
+import "odgx:ui"
+```
+
+The names resolve through the `odgx` collection. [Installation](/getting-started/installation#point-the-collection-at-it) shows the flag.
+
+## What the fences give you
+
+**The UI core runs without a window.** `ui` imports neither `platform` nor `gpu` and never calls an OS or a GPU API. That is what lets `uitest` run your real build procedure in a test: the same routing, layout, and paint, with synthetic input and a clock the test moves. The [testing guide](/guides/testing) builds on this.
+
+**Text is the same everywhere.** One shaper and one rasterizer run on every OS and in every test. Two fonts are embedded in the library, IBM Plex Sans for the UI and Lilex for code, and a test uses only those. So a layout measured in a test on one machine is the layout on another.
+
+**The frame is plain data.** A frame leaves `ui` as a `draw.List`: a list of 64 byte instances in paint order. The GPU backends read it, tests can dump it, and the reference renderer can draw it on a machine with no GPU.
+
+## Units
+
+Layout, input, and styles use **logical pixels**. One logical pixel is one physical pixel at 100 percent scale and one and a half at 150 percent. Logical values have a type of their own, `ui.Logical` for a point or a size and `ui.Rect` for a rectangle, and the compiler refuses one where physical pixels are expected. The conversion happens in one place, when a frame is painted, so your code never multiplies by the scale of the display.
+
+Sizes in a style are plain numbers of logical pixels: `ui.px(28)`, `gap = 12`, `text_size = 16`.
+
+## Read the source
+
+Every package starts with a header comment that says what it owns. The best first file is [`ui/context.odin`](https://github.com/Stephanvs/odgx/blob/main/odgx/ui/context.odin), and the [examples](/getting-started/examples) show the packages in use. The repository also holds the design documents: [`docs/plan.md`](https://github.com/Stephanvs/odgx/blob/main/odgx/docs/plan.md) for the decisions and the milestones, and [`docs/rationale.md`](https://github.com/Stephanvs/odgx/blob/main/odgx/docs/rationale.md) for why the library has this shape and what it trades away.

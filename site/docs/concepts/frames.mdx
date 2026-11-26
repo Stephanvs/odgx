@@ -1,0 +1,170 @@
+---
+title: Frames
+description: When odgx runs a frame, what happens inside one, why a build procedure may run twice, and how to ask for a frame yourself.
+---
+
+A frame is one trip from your state to pixels: the host calls your build procedure, lays the result out, and paints it. The host owns the loop and decides when a window gets a frame. With nothing to do, it waits in the OS and draws nothing.
+
+## When a frame runs
+
+A window runs a frame when at least one of these holds. The name in the second column is what [`ODGX_TRACE=1`](/reference/environment) prints as the reason.
+
+| Cause | Trace | What it means |
+| --- | --- | --- |
+| Input | `Input` | Events are queued for the window: a pointer move, a press, a key, a scroll, text. |
+| A wake | `Wake` | A background thread rang the window's waker. |
+| An animation | `Animation` | The last frame asked for another one, and the window's display has refreshed since. |
+| A timer | `Timer` | A deadline has passed: a caret blink, a tooltip delay, a key chord timeout, or a time your application asked for. |
+| The window | `Window` | It was resized, exposed, or moved to a display with another scale. |
+| The first frame | `First` | The window has opened. The host draws this frame before it shows the window. |
+| The device | `Device` | The GPU device is new: the window moved from the software device to the hardware one, or a lost device was recreated. |
+
+Causes often coincide, so a trace line can name several, such as `Input+Window`.
+
+Nothing else runs a frame. An idle window sits in the OS wait with no timeout. A window that cannot be seen is never due. A focused text field would blink its caret forever, so the caret stops after the time your theme sets in `caret_blink_timeout_ms`, and the window goes quiet again.
+
+## Inside a frame
+
+1. **Route.** The frame's input is resolved against the layout of the previous frame, in paint order, before your code runs. Hover, presses, clicks, scroll targets, focus moves, and key bindings are all decided here.
+2. **Build.** Your build procedure runs. Containers open boxes, and controls report what routing decided for them through their signals.
+3. **Lay out.** Styles become rectangles.
+4. **Settle.** If the build changed something the frame was built against, the build runs once more with no input, and only that second result is shown.
+5. **Paint.** Each box becomes instances in a draw list. The GPU backend draws that list.
+
+Routing before the build has two consequences that you can rely on. A container's signal is ready the moment the container opens, so its children can depend on it. And the order you build things in never decides which control gets a click: paint order does, so a menu drawn over a list wins without any special case.
+
+## A build procedure may run twice
+
+A click changes your state partway through a build. Everything built before that line saw the old state. To never show such a half updated window, the frame is built a second time when the first pass:
+
+- consumed input, such as a click, a drag, or a scroll,
+- moved the focus,
+- produced a layout where the pointer hovers something else, or
+- produced a size that a control had assumed differently, such as the height of a list.
+
+The second pass gets no input. That gives a build procedure two rules:
+
+1. **React to input through signals and actions.** They report a press, a click, or a scroll in the first pass only, so each reaction runs once.
+2. **Put other work under `if !ui.settling(cx)`.** Draining a channel or stepping a simulation is not a reaction to input, and it must not happen twice in one frame.
+
+Everything else a build does is reading your state and describing boxes, which is safe to repeat.
+
+```odin
+Feed :: struct {
+	pending: [dynamic]string, // filled by the application
+	lines:   [dynamic]string,
+}
+
+feed_build :: proc(cx: ^ui.Context, feed: ^Feed) {
+	if !ui.settling(cx) {
+		// Take a bounded amount each frame, so a long queue cannot stall
+		// the window.
+		for _ in 0 ..< 64 {
+			if len(feed.pending) == 0 {break}
+			append(&feed.lines, pop_front(&feed.pending))
+		}
+		// More is waiting: come back at the next refresh, not at the
+		// next input.
+		if len(feed.pending) > 0 {ui.request_frame(cx)}
+	}
+
+	if ui.v_flex(cx, {w = ui.grow(), h = ui.grow(), pad = ui.pad_all(12)}) {
+		ui.label(cx, fmt.tprintf("%d lines", len(feed.lines)))
+	}
+}
+```
+
+Debug builds and every [headless test](/guides/testing) check this rule. After a pass that settled, the frame is built once more and the two results are compared. The first box that differs is reported as an `Unsettled` finding with the call site that built it. The host prints a finding once per call site, and in a test a finding fails the test.
+
+:::note
+`-define:ODGX_MAX_BUILD_PASSES=1` turns the second pass off. A frame is then shown as it was first built, and a frame that needed to settle asks for a follow up frame instead.
+:::
+
+## Ask for a frame
+
+A frame lasts until the next cause. When your application knows that more is coming, it says so from inside the build.
+
+**At the next refresh.** `ui.request_frame(cx)` asks for another frame at the next refresh of the display, even if nothing else happens. The example above uses it while its queue still holds lines.
+
+**At a time.** `ui.request_frame_at(cx, time_ns)` asks for a frame once the frame clock reaches that time. The window sleeps until then, so waiting costs no frames. The request lasts for one frame: a build that still wants the wake asks again every time it runs, and one that no longer wants it stops asking. There is nothing to cancel.
+
+```odin
+SURFACE :: ui.Color{39, 39, 42, 255}
+HOVER   :: ui.Color{52, 52, 56, 255}
+SECOND  :: 1_000_000_000
+
+Status :: struct {
+	message:  string,
+	clear_at: i64, // on the frame clock, in nanoseconds; 0 = nothing to clear
+}
+
+status_build :: proc(cx: ^ui.Context, status: ^Status) {
+	if ui.h_flex(cx, {w = ui.grow(), pad = ui.pad_all(12), gap = 12}) {
+		save: ui.Signal
+		if ui.button(cx, "Save", &save, {
+			h = ui.px(28), pad = ui.pad_xy(12, 0), align = .Center,
+			bg = SURFACE, hover = {bg = HOVER},
+		}) {
+			ui.label(cx, "Save")
+		}
+		if save.clicked {
+			status.message = "Saved"
+			status.clear_at = ui.now_ns(cx) + 3 * SECOND
+		}
+		if status.clear_at != 0 {
+			if ui.now_ns(cx) >= status.clear_at {
+				status.message, status.clear_at = "", 0
+			} else {
+				// The window sleeps until then. A build that still wants
+				// the wake asks again each time it runs.
+				ui.request_frame_at(cx, status.clear_at)
+			}
+		}
+		ui.label(cx, status.message)
+	}
+}
+```
+
+Read the time with `ui.now_ns(cx)`, never from the OS clock. It is the same in both passes of a frame, so the second pass describes the same window as the first. A test that moves its own clock then moves your application with it.
+
+**From another thread.** `host.waker(&h, window)` returns a `ui.Waker` for a window, and `ui.wake(waker)` rings it from any thread. A waker is a doorbell, not a mailbox: the data travels through a channel or a queue of your own, and the frame it causes picks the data up. The [background work guide](/guides/background-work) shows the whole pattern.
+
+## Bursts of input
+
+When several events are already queued, one frame does not take them all. Routing takes the events up to and including the first discrete one: a button press or release, or a key that resolves to a binding. Before that point pointer moves merge into one, scrolls add up, and typed text joins.
+
+The host then runs the next frame at once for the rest, and presents only the last frame of the burst. Each event is routed against the result of the one before it. That is what makes typing ahead land where it was meant: a shortcut opens a palette, and the characters typed right after it go to the palette.
+
+## Frames that are not presented
+
+Every frame ends with a hash of what it would draw. When the hash equals the one of the frame on screen, the frame is neither sent to the GPU nor presented. A pointer that moves over a part of the window with no hover look runs frames, and none of them costs a present.
+
+In the trace such a frame reads `present=no`.
+
+## Animation pacing
+
+A frame caused by an animation waits for the window's own display to refresh. Two windows on two displays are paced separately, and a wake for one window gives the other no frame. A display that sends no refresh, such as one whose monitor sleeps, still animates: each frame then starts 50 ms after the last one ended.
+
+Input, a timer, and a wake never wait for a refresh. They run their frame at once.
+
+Hover and press looks fade in real time over the `hover_fade_ms` of your theme. The fade is what asks for those animation frames, and when it ends the window is idle again.
+
+## From an OS event to pixels
+
+For one frame of a real window, the packages pass work along like this:
+
+1. `platform.pump` turns an OS message into a `ui.Event`, tagged with its window.
+2. The host queues the event for that window and decides which windows are due a frame.
+3. `ui.frame` runs the frame described above and returns a draw list, its hash, and what the frame asks for next.
+4. The GPU backend matches its surface to the frame's size, uploads new glyphs, and draws the list.
+5. The host hands the OS the cursor, the caret rectangle for the input method, and the hit regions of the title bar, for the questions the OS asks between frames.
+
+Frames never nest. During a live resize on Windows the OS holds the thread in a loop of its own, and the host runs its frames from inside that loop, so the window keeps drawing at its new size while it is dragged.
+
+## Watch it happen
+
+```sh
+ODGX_TRACE=1 build/hello
+```
+
+Each frame prints one line on stderr with the reason it ran, how many build passes it took, its CPU time, and whether it was presented. Leave the window alone and the lines stop. [Environment variables](/reference/environment) describes every field.
