@@ -1,0 +1,48 @@
+---
+/*
+ * The frame the landing page sits in: Blume's document shell with its fonts, theme, search,
+ * and metadata, minus Blume's header, which shell.css moves out of the way.
+ *
+ *   <Shell>
+ *     <Nav slot="nav" />
+ *     …sections…
+ *     <Footer slot="footer" />
+ *   </Shell>
+ *
+ * The title, the description, and the FAQ schema come from content.ts.
+ */
+import "./shell.css";
+import PageLayout from "blume/components/layout/PageLayout.astro";
+import data from "blume:data";
+import { faqSchema, seo } from "./content";
+
+const { config } = data;
+---
+
+<PageLayout
+  site={{ title: config.title, description: config.description }}
+  logo={config.logo}
+  banner={config.banner}
+  analytics={config.analytics}
+  navigation={data.navigation}
+  favicon={config.favicon}
+  appleIcon={config.appleIcon}
+  fontCssVars={data.fontCssVars}
+  themeMode={config.theme.mode}
+  searchEnabled={config.search.enabled}
+  siteUrl={config.site}
+  ogEnabled={config.og.enabled}
+  structuredDataEnabled={config.structuredData}
+  lastModified="2026-11-26"
+  page={{ title: seo.title, description: seo.description }}
+>
+  <div class="home" data-home>
+    <a class="home-skip" href="#home-content">Skip to content</a>
+    <slot name="nav" />
+    <div id="home-content" tabindex="-1">
+      <slot />
+    </div>
+    <script type="application/ld+json" set:html={JSON.stringify(faqSchema)} />
+  </div>
+  <slot name="footer" slot="footer" />
+</PageLayout>

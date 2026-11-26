@@ -1,0 +1,84 @@
+---
+/*
+ * The page's own bar: a compact pill that floats under the top edge. Below 1024px its links
+ * move into a full height panel that the toggle opens. `navigation` in motion.ts wires both.
+ */
+import Icon from "../_shared/Icon.astro";
+import Mark from "../_shared/Mark.astro";
+import { hero, links, nav } from "../_shared/content";
+
+const inPage = (href: string) => href.startsWith("/#");
+---
+
+<header class="nav" data-nav>
+  <div class="nav__bar">
+    <a class="wordmark" href="/" aria-label="odgx, home">
+      <Mark class="wordmark__mark" />
+      odgx
+    </a>
+    <nav class="nav__links" aria-label="Main">
+      {
+        nav.map((item) => (
+          <a class="nav__link" href={item.href} data-nav-link={inPage(item.href) ? "" : undefined}>
+            {item.label}
+          </a>
+        ))
+      }
+    </nav>
+    <div class="nav__tools">
+      <button type="button" class="icon-button" data-home-search aria-label="Search the docs" aria-keyshortcuts="Meta+K Control+K">
+        <Icon name="magnifying-glass" />
+      </button>
+      <button type="button" class="icon-button" data-blume-theme-toggle aria-label="Switch between light and dark">
+        <Icon name="sun" class="only-dark" />
+        <Icon name="moon" class="only-light" />
+      </button>
+      <a class="icon-button" href={links.repo} aria-label="odgx on GitHub">
+        <Icon name="github-logo" />
+      </a>
+    </div>
+    <a class="button button--small nav__cta" href={hero.cta.href}>{hero.cta.label}</a>
+    <button
+      type="button"
+      class="nav__toggle"
+      data-nav-toggle
+      aria-expanded="false"
+      aria-controls="nav-panel"
+      aria-label="Menu"
+    >
+      <span class="nav__toggle-line"></span>
+      <span class="nav__toggle-line"></span>
+    </button>
+  </div>
+</header>
+
+<div class="nav-panel" id="nav-panel" data-nav-panel inert>
+  <nav class="nav-panel__links" aria-label="Menu">
+    {
+      nav.map((item, index) => (
+        <a class="nav-panel__link" href={item.href} data-nav-link={inPage(item.href) ? "" : undefined} style={`--i:${index}`}>
+          <span class="nav-panel__index">{String(index + 1).padStart(2, "0")}</span>
+          {item.label}
+        </a>
+      ))
+    }
+  </nav>
+  <div class="nav-panel__foot" style={`--i:${nav.length}`}>
+    <a class="button" href={hero.cta.href}>
+      {hero.cta.label}
+      <Icon name="arrow-right" />
+    </a>
+    <div class="nav-panel__tools">
+      <button type="button" class="icon-button" data-home-search aria-label="Search the docs">
+        <Icon name="magnifying-glass" />
+      </button>
+      <button type="button" class="icon-button" data-blume-theme-toggle aria-label="Switch between light and dark">
+        <Icon name="sun" class="only-dark" />
+        <Icon name="moon" class="only-light" />
+      </button>
+      <a class="icon-button" href={links.repo} aria-label="odgx on GitHub">
+        <Icon name="github-logo" />
+      </a>
+    </div>
+  </div>
+</div>

@@ -1,0 +1,33 @@
+{
+ "scene": "tests/gpu/golden/<backend>/rects.png",
+ "width": 480,
+ "height": 320,
+ "backends": {
+  "d3d11": "Direct3D 11",
+  "metal": "Metal",
+  "gl": "OpenGL 3.3"
+ },
+ "pairs": [
+  {
+   "a": "d3d11",
+   "b": "metal",
+   "maxDifference": 2,
+   "differingPixels": 6785,
+   "pixels": 153600
+  },
+  {
+   "a": "d3d11",
+   "b": "gl",
+   "maxDifference": 0,
+   "differingPixels": 0,
+   "pixels": 153600
+  },
+  {
+   "a": "metal",
+   "b": "gl",
+   "maxDifference": 2,
+   "differingPixels": 6785,
+   "pixels": 153600
+  }
+ ]
+}

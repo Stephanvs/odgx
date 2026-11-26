@@ -1,0 +1,30 @@
+{
+ "measure": "ODGX_TRACE=1, cpu per frame",
+ "refreshMs": 4.2,
+ "examples": [
+  {
+   "key": "hello",
+   "name": "Hello",
+   "doing": "a click on its button and the fade that follows",
+   "frames": 44,
+   "medianMs": 0.05,
+   "slowestMs": 0.26
+  },
+  {
+   "key": "workbench",
+   "name": "Workbench",
+   "doing": "scrolling its list of 100,000 rows",
+   "frames": 17,
+   "medianMs": 0.94,
+   "slowestMs": 1.54
+  },
+  {
+   "key": "graph",
+   "name": "Graph view",
+   "doing": "panning and zooming 50,000 nodes",
+   "frames": 24,
+   "medianMs": 0.9,
+   "slowestMs": 2.88
+  }
+ ]
+}

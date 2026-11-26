@@ -1,0 +1,57 @@
+---
+/*
+ * The body of a real test from examples/hello_test. The story walks down its lines: the
+ * test finds the button by role, clicks it, and each expectation gets its mark. At rest
+ * every mark is set.
+ */
+import { Code } from "astro:components";
+import Icon from "../../_shared/Icon.astro";
+import { helloTest } from "../../_shared/sample";
+import { codeThemes, markLines } from "../code";
+
+/* The procedure without its signature and closing brace, which the bar above names. */
+const all = helloTest.click.split("\n");
+const open = all.findIndex((line) => line.includes(":: proc"));
+const name = all[open].split("::")[0].trim();
+const lines = all.slice(open + 1, all.length - 1).map((line) => line.replace(/^\t/, ""));
+const body = lines.join("\n");
+
+const rows = lines.map((line, index) => ({
+  index,
+  kind: line.includes("testing.expect") ? "expect" : line.includes("uitest.click") ? "click" : line.includes("uitest.find") ? "find" : "",
+}));
+const expects = rows.filter((row) => row.kind === "expect");
+---
+
+<div class="viz test" data-story="test" style={`--rows:${lines.length}`}>
+  <div class="test__bar">
+    <Icon name="test-tube" />
+    <span class="test__name">{name}</span>
+  </div>
+  <div class="test__body">
+    <div class="test__sheet">
+      <span class="test__cursor" data-test-cursor></span>
+      <div class="test__marks" aria-hidden="true">
+        {
+          rows
+            .filter((row) => row.kind !== "")
+            .map((row) => (
+              <span class={`test__mark test__mark--${row.kind}`} data-test-mark={row.index} style={`--row:${row.index}`}>
+                {row.kind === "expect" && <Icon name="check" />}
+                {row.kind === "click" && <Icon name="cursor-click" />}
+                {row.kind === "find" && <Icon name="magnifying-glass" />}
+              </span>
+            ))
+        }
+      </div>
+      <Code code={body} lang="odin" themes={codeThemes} defaultColor={false} transformers={[markLines()]} />
+    </div>
+  </div>
+  <div class="test__foot">
+    <span>no window</span>
+    <span>no GPU</span>
+    <span class="test__count">
+      <b data-test-count data-value={expects.length}>{expects.length}</b> of {expects.length} expectations
+    </span>
+  </div>
+</div>

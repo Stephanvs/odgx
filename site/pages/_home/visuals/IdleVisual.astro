@@ -1,0 +1,92 @@
+---
+/*
+ * The recorded trace of one session with examples/hello, as a timeline. Each tick is a frame
+ * the host ran, placed at its real time. The story replays the session in real time: ticks
+ * arrive around each input, and the playhead crosses the gaps where the host ran nothing.
+ * At rest every tick is lit, which is also what reduced motion shows.
+ */
+import { trace, traceFacts_ } from "../../_shared/content";
+
+const total = trace.durationMs;
+const at = (ms: number) => `${((ms / total) * 100).toFixed(3)}%`;
+
+/* Script events that share a moment share a label. */
+const events: { at: number; ops: string[] }[] = [];
+for (const event of trace.events) {
+  const last = events[events.length - 1];
+  if (last && event.at - last.at < 5) last.ops.push(event.op);
+  else events.push({ at: event.at, ops: [event.op] });
+}
+
+/* The stretches with no frame at all that are long enough to see, and the one after the last frame. */
+const gaps: { from: number; to: number }[] = [];
+for (let index = 1; index < trace.frames.length; index += 1) {
+  const from = trace.frames[index - 1].at;
+  const to = trace.frames[index].at;
+  if (to - from > 600) gaps.push({ from, to });
+}
+gaps.push({ from: trace.frames[trace.frames.length - 1].at, to: total });
+
+const seconds = Array.from({ length: Math.floor(total / 1000) + 1 }, (_, index) => index);
+const span = (gap: { from: number; to: number }) => ((gap.to - gap.from) / 1000).toFixed(1);
+---
+
+<div class="viz idle" data-story="idle" data-duration={total}>
+  <div class="idle__head">
+    <span class="idle__source"><span class="chip">ODGX_TRACE=1</span>examples/hello, replayed at its own speed</span>
+    <span class="readout" data-idle-live>
+      <span class="readout__dot"></span>
+      <span data-idle-readout>idle</span>
+    </span>
+  </div>
+
+  <div class="idle__track">
+    <div class="idle__events">
+      {
+        events.map((event) => (
+          <span class="idle__event" style={`left:${at(event.at)}`}>
+            <span>{event.ops.join(" + ")}</span>
+          </span>
+        ))
+      }
+    </div>
+    <div class="idle__lane">
+      {
+        gaps.map((gap) => (
+          <span class="idle__gap" data-from={gap.from} data-to={gap.to} style={`left:${at(gap.from)};width:${at(gap.to - gap.from)}`}>
+            <span>{span(gap)} s, 0 frames</span>
+          </span>
+        ))
+      }
+      {
+        trace.frames.map((frame) => (
+          <span
+            class:list={["idle__tick", { "is-input": frame.why.includes("Input"), "is-presented": frame.presented }]}
+            style={`left:${at(frame.at)}`}
+            data-at={frame.at}
+            data-n={frame.n}
+            data-why={frame.why}
+            data-cpu={frame.cpu.toFixed(2)}
+          />
+        ))
+      }
+      <span class="idle__playhead" data-idle-playhead></span>
+    </div>
+    <div class="idle__axis">
+      {seconds.map((second) => <span style={`left:${at(second * 1000)}`}>{second} s</span>)}
+    </div>
+  </div>
+
+  <div class="idle__foot">
+    <ul class="idle__legend">
+      <li><span class="idle__key is-input"></span>frame for an input</li>
+      <li><span class="idle__key is-presented"></span>presented</li>
+      <li><span class="idle__key"></span>built, pixels unchanged</li>
+    </ul>
+    <dl class="idle__stats">
+      <div><dt>frames run</dt><dd data-idle-frames data-value={traceFacts_.frames}>{traceFacts_.frames}</dd></div>
+      <div><dt>presented</dt><dd data-idle-presented data-value={traceFacts_.presented}>{traceFacts_.presented}</dd></div>
+      <div><dt>longest gap</dt><dd>{traceFacts_.idleSeconds} s</dd></div>
+    </dl>
+  </div>
+</div>

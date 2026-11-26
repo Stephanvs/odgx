@@ -1,0 +1,53 @@
+---
+/* The footer renders outside the page root, so it carries its own root for the tokens. */
+import Icon from "../_shared/Icon.astro";
+import Mark from "../_shared/Mark.astro";
+import { footer } from "../_shared/content";
+
+const year = new Date().getFullYear();
+const external = (href: string) => href.startsWith("http");
+---
+
+<footer class="footer" data-home-footer>
+  <div class="wrap">
+    <div class="frame">
+      <span class="tick tick--l" aria-hidden="true"></span>
+      <span class="tick tick--r" aria-hidden="true"></span>
+      <div class="footer__grid">
+        <div class="footer__brand">
+          <a class="wordmark" href="/" aria-label="odgx, home">
+            <Mark class="wordmark__mark" />
+            odgx
+          </a>
+          <p class="footer__line">{footer.line}</p>
+        </div>
+        {
+          footer.groups.map((group) => (
+            <nav class="footer__group" aria-label={group.title}>
+              <p class="footer__title">{group.title}</p>
+              <ul>
+                {group.links.map((link) => (
+                  <li>
+                    <a class="footer__link" href={link.href}>
+                      {link.label}
+                      {external(link.href) && <Icon name="arrow-up-right" />}
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </nav>
+          ))
+        }
+      </div>
+      <div class="footer__base">
+        <p class="footer__legal">© {year} odgx</p>
+        <button type="button" class="footer__theme" data-blume-theme-toggle>
+          <Icon name="sun" class="only-dark" />
+          <Icon name="moon" class="only-light" />
+          <span class="only-dark">Light theme</span>
+          <span class="only-light">Dark theme</span>
+        </button>
+      </div>
+    </div>
+  </div>
+</footer>

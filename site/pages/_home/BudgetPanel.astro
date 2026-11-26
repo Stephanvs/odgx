@@ -1,0 +1,53 @@
+---
+/*
+ * The proof of the Why section: how long each example takes to build one frame, drawn
+ * against one refresh of the display. A track is the whole refresh. Its fill is the median
+ * frame, and the thin mark is the slowest frame the session ran.
+ *
+ * The numbers come from _shared/frames.json, which scripts/captures.mjs records. The fills
+ * grow once, when the panel is revealed.
+ */
+import { frameTimes, ms, problem } from "../_shared/content";
+
+const { refreshMs, examples } = frameTimes;
+const { budget } = problem;
+const share = (value: number) => `${Math.min(100, (value / refreshMs) * 100).toFixed(2)}%`;
+---
+
+<figure class="budget">
+  <figcaption class="budget__head">
+    <span class="budget__tag">{budget.tag}</span>
+    <span class="budget__title">{budget.title}</span>
+  </figcaption>
+  <ul class="budget__rows">
+    {
+      examples.map((example, index) => (
+        <li class="budget__row" style={`--i:${index}`}>
+          <p class="budget__line">
+            <span class="budget__name">{example.name}</span>
+            <span class="budget__doing">{example.doing}</span>
+            <span class="budget__value">
+              <b>{ms(example.medianMs)}</b> ms
+            </span>
+          </p>
+          <div class="budget__track" aria-hidden="true">
+            <span class="budget__fill" style={`--w:${share(example.medianMs)}`} />
+            <span class="budget__mark" style={`--x:${share(example.slowestMs)}`} />
+          </div>
+          <p class="budget__detail">
+            {budget.slowest} {ms(example.slowestMs)} ms, of {example.frames} frames
+          </p>
+        </li>
+      ))
+    }
+  </ul>
+  <div class="budget__scale" aria-hidden="true">
+    <span>{budget.from}</span>
+    <span>{budget.to}</span>
+  </div>
+  <p class="budget__legend" aria-hidden="true">
+    <span><span class="budget__key budget__key--fill"></span>{budget.median}</span>
+    <span><span class="budget__key budget__key--mark"></span>{budget.slowest}</span>
+  </p>
+  <p class="budget__note">{budget.note}</p>
+</figure>

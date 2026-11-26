@@ -1,0 +1,81 @@
+---
+/*
+ * One window of settings in the look of four design systems. A chip picks a look, the
+ * capture swaps to the frame odgx drew for it, and the column beside it shows what that look
+ * is made of: the style of its primary button and its color constants, both read from
+ * scripts/kits/kits.odin.
+ *
+ * `kitDemo` in _shared/captures.ts does the swap. Until a visitor picks, the story in
+ * home.ts steps through the looks.
+ */
+import { kitFrame } from "../../_shared/captures";
+import { looks } from "../../_shared/content";
+import { kits } from "../../_shared/sample";
+import CodePanel from "../CodePanel.astro";
+
+const first = looks.items[0];
+const alt = (name: string) => looks.alt.replace("{name}", name);
+const items = looks.items.map((look) => ({ ...look, button: kits.button(look.key), palette: kits.palette(look.key) }));
+---
+
+<div class="viz kits" data-kits data-story="kits" data-look={first.key}>
+  <div class="kits__bar">
+    <div class="kits__chips" role="group" aria-label={looks.label}>
+      {
+        items.map((look) => (
+          <button
+            type="button"
+            class="chip-button"
+            data-kit={look.key}
+            data-kit-alt={alt(look.name)}
+            aria-pressed={String(look.key === first.key)}
+          >
+            {look.name}
+          </button>
+        ))
+      }
+    </div>
+    {
+      items.map((look) => (
+        <p class="kits__note" data-kit-show={look.key} hidden={look.key !== first.key}>
+          {look.note}
+        </p>
+      ))
+    }
+  </div>
+  <div class="kits__stage">
+    <div class="kits__window">
+      <img
+        data-kits-frame
+        src={kitFrame(first.key)}
+        width="690"
+        height="558"
+        alt={alt(first.name)}
+        loading="lazy"
+        decoding="async"
+        draggable="false"
+      />
+    </div>
+    <div class="kits__side">
+      {
+        items.map((look) => (
+          <div class="kits__look" data-kit-show={look.key} hidden={look.key !== first.key}>
+            <CodePanel code={look.button.code} file={kits.path} part={look.button.name} />
+            <dl class="kits__palette">
+              {look.palette.map((color) => (
+                <div>
+                  <dt>
+                    <span class="kits__swatch" style={`background:rgb(${color.rgb.join(" ")})`} />
+                    {color.name}
+                  </dt>
+                  <dd>{color.rgb.join(", ")}</dd>
+                </div>
+              ))}
+            </dl>
+          </div>
+        ))
+      }
+      <p class="kits__code-note">{looks.codeNote}</p>
+    </div>
+  </div>
+</div>

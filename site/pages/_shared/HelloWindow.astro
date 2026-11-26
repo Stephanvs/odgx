@@ -1,0 +1,44 @@
+---
+/*
+ * The hello window as odgx drew it, with a button over its own button. `helloDemo` in
+ * captures.ts swaps the frame for each click, up to the last count the capture script
+ * recorded, and the stage then carries `data-hello-end`. The default slot takes what the page
+ * shows around the frame, such as a note for that moment or a `data-hello-reset` button.
+ */
+import { helloFrame } from "./captures";
+
+interface Props {
+  eager?: boolean;
+  class?: string;
+}
+
+const { eager = false, class: className } = Astro.props;
+
+/* The window is 420 by 270 logical pixels, and its button sits here. */
+const button = { left: 152 / 420, top: 138 / 270, width: 116 / 420, height: 28 / 270 };
+const percent = (value: number) => `${(value * 100).toFixed(3)}%`;
+---
+
+<div class:list={["hello-window", className]} data-hello data-count="0">
+  <div class="hello-window__frame">
+  <img
+    data-hello-frame
+    src={helloFrame(0, false)}
+    width="630"
+    height="405"
+    alt="The hello example: a dark window with the label Hello from Odgx above a button that counts clicks."
+    loading={eager ? "eager" : "lazy"}
+    decoding="async"
+    draggable="false"
+  />
+  <button
+    type="button"
+    class="hello-window__button"
+    data-hello-button
+    aria-label="Click the button of the hello window"
+    style={`left:${percent(button.left)};top:${percent(button.top)};width:${percent(button.width)};height:${percent(button.height)}`}
+  ></button>
+  </div>
+  <p class="sr-only" aria-live="polite" data-hello-status></p>
+  <slot />
+</div>

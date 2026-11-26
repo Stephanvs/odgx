@@ -1,0 +1,479 @@
+---
+/*
+ * The landing page: one column between two rails, hairlines between sections, and a real
+ * odgx window to operate. The copy is in _shared/content.ts, the code it shows is read from
+ * the examples by _shared/sample.ts, and the design is in _home/.
+ */
+import "./_home/home.css";
+import BudgetPanel from "./_home/BudgetPanel.astro";
+import CodePanel from "./_home/CodePanel.astro";
+import Command from "./_home/Command.astro";
+import Footer from "./_home/Footer.astro";
+import HeroModel from "./_home/HeroModel.astro";
+import Nav from "./_home/Nav.astro";
+import BackendsVisual from "./_home/visuals/BackendsVisual.astro";
+import IdleVisual from "./_home/visuals/IdleVisual.astro";
+import ScaleVisual from "./_home/visuals/ScaleVisual.astro";
+import StyleVisual from "./_home/visuals/StyleVisual.astro";
+import TestVisual from "./_home/visuals/TestVisual.astro";
+import HelloWindow from "./_shared/HelloWindow.astro";
+import Icon from "./_shared/Icon.astro";
+import Mark from "./_shared/Mark.astro";
+import Shell from "./_shared/Shell.astro";
+import { HELLO_CLICKS } from "./_shared/captures";
+import {
+  benefits,
+  benefitsHead,
+  examples,
+  examplesHead,
+  faqHead,
+  faqs,
+  final,
+  hero,
+  howHead,
+  install,
+  origin,
+  problem,
+  run,
+  segments,
+  steps,
+  tagline,
+  two,
+} from "./_shared/content";
+import type { Benefit } from "./_shared/content";
+import { hello, lineOf } from "./_shared/sample";
+
+const buildMarks = [lineOf(hello.build, "if ui.v_flex("), lineOf(hello.build, "if ui.button("), lineOf(hello.build, "if button.clicked")];
+const mainMarks = [lineOf(hello.main, "host.open_window("), lineOf(hello.main, "host.run(")];
+
+/* Step one: where the submodule lands, and which folder the compiler flag names. */
+const tree: { depth: number; name: string; note?: string; file?: boolean; odgx?: boolean }[] = [
+  { depth: 0, name: "src/" },
+  { depth: 1, name: "main.odin", file: true },
+  { depth: 0, name: "vendor/" },
+  { depth: 1, name: "odgx/", note: "the git submodule" },
+  { depth: 2, name: "odgx/", note: "the collection the flag names", odgx: true },
+  { depth: 3, name: "ui/" },
+  { depth: 3, name: "host/" },
+  { depth: 3, name: "uitest/" },
+];
+
+const platformIcons = ["windows-logo", "apple-logo", "linux-logo"] as const;
+const stepVisual = { add: "command", build: "code", run: "window" } as const;
+
+/* The rows of the benefit grid. A card alone in its row is as wide as the page. */
+const layout: Benefit["key"][][] = [["idle"], ["style"], ["test", "scale"], ["backends"]];
+const rows = layout.map((keys) => keys.map((key) => benefits.find((benefit) => benefit.key === key)!));
+
+const finalTitle = final.title.replace("{lines}", String(hello.lines));
+const external = (href: string) => href.startsWith("http");
+---
+
+<Shell>
+  <Nav slot="nav" />
+
+  <!-- Hero: the copy, and a window pulled apart into its layers, in 3D -->
+  <section class="hero" aria-labelledby="hero-title">
+    <div class="wrap">
+      <div class="frame">
+        <div class="hero__grid">
+          <div class="hero__copy">
+            <p class="eyebrow" data-rise style="--d:0">
+              <span class="eyebrow__systems" role="img" aria-label={hero.platforms.join(", ")}>
+                {platformIcons.map((name) => <Icon name={name} />)}
+              </span>
+              {hero.eyebrow}
+            </p>
+            <h1 class="hero__title" id="hero-title" data-rise style="--d:80">
+              {hero.title.map((line) => <span>{line} </span>)}
+            </h1>
+            <p class="hero__lede" data-rise style="--d:160">{hero.lede}</p>
+            <div class="hero__actions" data-rise style="--d:240">
+              <a class="button" href={hero.cta.href}>
+                {hero.cta.label}
+                <Icon name="arrow-right" />
+              </a>
+              <Command command={install} />
+            </div>
+            <p class="hero__note" data-rise style="--d:320">{hero.note}</p>
+          </div>
+
+          <div class="hero__stage">
+            <div class="hero__model" data-rise style="--d:200">
+              <HeroModel />
+            </div>
+            <div class="hero__caption" data-rise style="--d:320">
+              <p class="hero__visual-note">
+                <Icon name="cursor-click" />
+                {hero.visualNote}
+              </p>
+              <p class="readout" data-hero-live>
+                <span class="readout__dot"></span>
+                <span data-hero-readout>idle · 0 frames so far</span>
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <ul class="hero__pillars" data-rise style="--d:400">
+          {
+            hero.pillars.map((pillar, index) => (
+              <li class="hero__pillar">
+                <p class="hero__pillar-label">
+                  <span>{two(index)}</span>
+                  {pillar.label}
+                </p>
+                <p class="hero__pillar-title">{pillar.title}</p>
+                <p class="hero__pillar-body">
+                  {segments(pillar.body).map(({ code, part }) => (code ? <code>{part}</code> : part))}
+                </p>
+              </li>
+            ))
+          }
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- 01: why odgx exists, the frame times that back it, and what it owes to GPUI -->
+  <section class="sec" id="why" aria-labelledby="why-title">
+    <div class="wrap">
+      <div class="frame">
+        <span class="tick tick--l" aria-hidden="true"></span>
+        <span class="tick tick--r" aria-hidden="true"></span>
+        <div class="split">
+          <div class="split__copy">
+            <div data-reveal>
+              <p class="label"><span>01</span>{problem.label}</p>
+              <h2 class="title" id="why-title">{problem.title}</h2>
+              <div class="copy">
+                {problem.body.map((paragraph) => <p>{paragraph}</p>)}
+              </div>
+            </div>
+          </div>
+          <div class="split__visual">
+            <div data-reveal>
+              <BudgetPanel />
+            </div>
+          </div>
+        </div>
+        <div class="versus">
+          {
+            [problem.inspired, problem.own].map((side, index) => (
+              <div class:list={["versus__side", { "is-ours": index === 1 }]}>
+                <div data-reveal>
+                  <p class="versus__label">{side.label}</p>
+                  <ul class="versus__list">
+                    {side.points.map((point) => (
+                      <li>
+                        <Icon name="check" />
+                        <span>{segments(point).map(({ code, part }) => (code ? <code>{part}</code> : part))}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              </div>
+            ))
+          }
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 02: the benefits, each with a visual that acts out its claim -->
+  <section class="sec" id="benefits" aria-labelledby="benefits-title">
+    <div class="wrap">
+      <div class="frame">
+        <span class="tick tick--l" aria-hidden="true"></span>
+        <span class="tick tick--r" aria-hidden="true"></span>
+        <div class="head" data-reveal>
+          <p class="label"><span>02</span>{benefitsHead.label}</p>
+          <h2 class="title" id="benefits-title">{benefitsHead.title}</h2>
+          <p class="lede">{benefitsHead.lede}</p>
+        </div>
+        <div class="bento">
+          {
+            rows.map((cards) => (
+              <div class="bento__row" data-scene>
+                {cards.map((benefit, index) => (
+                  <article class={`card card--${benefit.key}`} style={`--i:${index}`}>
+                    <div class="card__body">
+                      <div class="card__lead">
+                        <p class="card__label">{benefit.label}</p>
+                        <h3 class="card__title">{benefit.title}</h3>
+                      </div>
+                      <p class="card__text">{segments(benefit.body).map(({ code, part }) => (code ? <code>{part}</code> : part))}</p>
+                      <div class="card__close">
+                        <p class="card__proof">{benefit.proof}</p>
+                        <a class="link" href={benefit.href}>
+                          {benefit.cta}
+                          <Icon name="arrow-right" />
+                        </a>
+                      </div>
+                    </div>
+                    <div class="card__visual">
+                      {benefit.key === "idle" && <IdleVisual />}
+                      {benefit.key === "test" && <TestVisual />}
+                      {benefit.key === "style" && <StyleVisual />}
+                      {benefit.key === "scale" && <ScaleVisual />}
+                      {benefit.key === "backends" && <BackendsVisual />}
+                    </div>
+                  </article>
+                ))}
+              </div>
+            ))
+          }
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- The tagline: words switch on as the block travels up the screen -->
+  <section class="sec tagline" aria-label={tagline.label}>
+    <div class="wrap">
+      <div class="frame">
+        <span class="tick tick--l" aria-hidden="true"></span>
+        <span class="tick tick--r" aria-hidden="true"></span>
+        <p class="tagline__text" data-tagline>
+          {
+            tagline.lines.map((line) => (
+              <span class="tagline__line">
+                {line.split(" ").map((word) => (
+                  <>
+                    <span data-word>{word}</span>{" "}
+                  </>
+                ))}
+              </span>
+            ))
+          }
+        </p>
+      </div>
+    </div>
+  </section>
+
+  <!-- 03: three steps, each with what you would type or see -->
+  <section class="sec" id="how" aria-labelledby="how-title">
+    <div class="wrap">
+      <div class="frame">
+        <span class="tick tick--l" aria-hidden="true"></span>
+        <span class="tick tick--r" aria-hidden="true"></span>
+        <div class="head" data-reveal>
+          <p class="label"><span>03</span>{howHead.label}</p>
+          <h2 class="title" id="how-title">{howHead.title}</h2>
+        </div>
+        <ol class="steps">
+          {
+            steps.map((step, index) => (
+              <li class="step">
+                <div class="step__copy">
+                  <div data-reveal>
+                    <p class="step__index">{two(index)}</p>
+                    <h3 class="step__title">{step.title}</h3>
+                    <p class="step__text">{segments(step.body).map(({ code, part }) => (code ? <code>{part}</code> : part))}</p>
+                  </div>
+                </div>
+                <div class="step__visual">
+                  <div class="step__stack" data-reveal>
+                    {stepVisual[step.key] === "command" && (
+                      <>
+                        <Command command={install} />
+                        <ul class="tree" aria-label="Where odgx sits in a project">
+                          {tree.map((entry) => (
+                            <li class:list={{ "is-odgx": entry.odgx }} style={`--depth:${entry.depth}`}>
+                              <Icon name={entry.file ? "file-code" : "folder"} />
+                              {entry.name}
+                              {entry.note && <span class="tree__note">{entry.note}</span>}
+                            </li>
+                          ))}
+                        </ul>
+                      </>
+                    )}
+                    {stepVisual[step.key] === "code" && <CodePanel code={hello.build} file={hello.path} part="build" mark={buildMarks} />}
+                    {stepVisual[step.key] === "window" && (
+                      <>
+                        <CodePanel code={hello.main} file={hello.path} part="main" mark={mainMarks} />
+                        <div class="live">
+                          <div class="live__window">
+                            <HelloWindow>
+                              <p class="live__end">
+                                The captures end at {HELLO_CLICKS} clicks. The real window keeps counting.
+                                <button type="button" class="text-button" data-hello-reset>
+                                  Start again
+                                </button>
+                              </p>
+                            </HelloWindow>
+                          </div>
+                          <div class="live__log">
+                            <p class="readout" data-hello-state>
+                              <span class="readout__dot" />
+                              <span data-hello-state-text>idle, no frames</span>
+                            </p>
+                            <ol class="log" data-hello-log aria-label="Frames this window ran for you">
+                              <li class="log__empty" data-hello-empty>
+                                <span>Click the button in the window. Each frame it runs is listed here.</span>
+                              </li>
+                            </ol>
+                          </div>
+                        </div>
+                        <Command command={run} />
+                      </>
+                    )}
+                  </div>
+                </div>
+              </li>
+            ))
+          }
+        </ol>
+      </div>
+    </div>
+  </section>
+
+  <!-- 04: the examples, as odgx drew them, and where the framework comes from -->
+  <section class="sec" id="examples" aria-labelledby="examples-title">
+    <div class="wrap">
+      <div class="frame">
+        <span class="tick tick--l" aria-hidden="true"></span>
+        <span class="tick tick--r" aria-hidden="true"></span>
+        <div class="head" data-reveal>
+          <p class="label"><span>04</span>{examplesHead.label}</p>
+          <h2 class="title" id="examples-title">{examplesHead.title}</h2>
+          <p class="lede">{examplesHead.lede}</p>
+        </div>
+        <div class="examples">
+          {
+            examples.map((example) => (
+              <article class={`example example--${example.key}`}>
+                <div class="example__shot">
+                  <div class="example__frame" data-reveal>
+                    <img
+                      src={example.image.src}
+                      width={example.image.width}
+                      height={example.image.height}
+                      alt={example.alt}
+                      loading="lazy"
+                      decoding="async"
+                    />
+                  </div>
+                </div>
+                <div class="example__body">
+                  <div data-reveal>
+                    <p class="example__kind">{example.kind}</p>
+                    <h3 class="example__name">{example.name}</h3>
+                    <p class="example__text">{example.body}</p>
+                    <p class="example__stat">{example.stat}</p>
+                    <a class="link" href={example.href}>
+                      View the source
+                      <Icon name="arrow-up-right" />
+                    </a>
+                  </div>
+                </div>
+              </article>
+            ))
+          }
+        </div>
+        <div class="origin">
+          <div class="origin__copy" data-reveal>
+            <p class="label">{origin.label}</p>
+            <h3 class="origin__title">{origin.title}</h3>
+          </div>
+          <div class="origin__body" data-reveal>
+            <p>{origin.body}</p>
+            <a class="link" href={origin.cta.href}>
+              {origin.cta.label}
+              <Icon name={external(origin.cta.href) ? "arrow-up-right" : "arrow-right"} />
+            </a>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- The call to action again, the same as the first -->
+  <section class="sec final" aria-labelledby="final-title">
+    <div class="wrap">
+      <div class="frame">
+        <span class="tick tick--l" aria-hidden="true"></span>
+        <span class="tick tick--r" aria-hidden="true"></span>
+        <div class="final__grid">
+          <div class="final__copy" data-reveal>
+            <p class="label">{final.label}</p>
+            <h2 class="title" id="final-title">{finalTitle}</h2>
+            <p class="lede">{final.lede}</p>
+            <div class="hero__actions">
+              <a class="button" href={final.cta.href}>
+                {final.cta.label}
+                <Icon name="arrow-right" />
+              </a>
+              <Command command={install} />
+            </div>
+            <p class="hero__note">{final.note}</p>
+          </div>
+          <div class="final__mark" aria-hidden="true">
+            <Mark />
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 05: questions, last on the page -->
+  <section class="sec" id="faq" aria-labelledby="faq-title">
+    <div class="wrap">
+      <div class="frame">
+        <span class="tick tick--l" aria-hidden="true"></span>
+        <span class="tick tick--r" aria-hidden="true"></span>
+        <div class="faq">
+          <div class="faq__head">
+            <div class="faq__sticky" data-reveal>
+              <p class="label"><span>05</span>{faqHead.label}</p>
+              <h2 class="title" id="faq-title">{faqHead.title}</h2>
+            </div>
+          </div>
+          <div class="faq__list">
+            {
+              faqs.map((faq, index) => (
+                <details class="faq__item">
+                  <summary>
+                    <span class="faq__index">{two(index)}</span>
+                    <span class="faq__question">{faq.q}</span>
+                    <span class="faq__icon">
+                      <Icon name="plus" />
+                    </span>
+                  </summary>
+                  <div class="faq__answer">
+                    <p>
+                      {segments(faq.a).map(({ code, part }) => (code ? <code>{part}</code> : part))}
+                    </p>
+                    {faq.more && (
+                      <a class="link" href={faq.more.href}>
+                        {faq.more.label}
+                        <Icon name="arrow-right" />
+                      </a>
+                    )}
+                  </div>
+                </details>
+              ))
+            }
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <Footer slot="footer" />
+</Shell>
+
+<script>
+  import { mountHome } from "./_home/home";
+
+  let teardown: (() => void) | undefined;
+  document.addEventListener("astro:page-load", () => {
+    teardown?.();
+    const root = document.querySelector<HTMLElement>('[data-home]');
+    teardown = root ? mountHome(root) : undefined;
+  });
+  document.addEventListener("astro:before-swap", () => {
+    teardown?.();
+    teardown = undefined;
+  });
+</script>

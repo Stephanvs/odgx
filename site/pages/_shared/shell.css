@@ -1,0 +1,121 @@
+/*
+ * The structure under the landing page's design: how Blume's own chrome steps aside, the
+ * skip link, and the frame of the hello window a visitor can click. The design itself is
+ * in _home/home.css.
+ */
+
+/*
+ * The landing page draws its own navigation bar, so Blume's header leaves the layout. It
+ * stays in the document because the search dialog and its Ctrl K shortcut live inside it.
+ */
+html:has([data-home]) [data-blume-header] {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+  min-height: 0;
+  padding: 0;
+  overflow: visible;
+  visibility: hidden;
+  border: 0;
+  background: none;
+  backdrop-filter: none;
+}
+
+html:has([data-home]) [data-blume-header] [data-blume-search-dialog] {
+  visibility: visible;
+}
+
+html:has([data-home]) #blume-nav-drawer,
+html:has([data-home]) body > a[href="#blume-content"] {
+  display: none;
+}
+
+/* The open menu covers the page, so the page behind it does not scroll. */
+html[data-home-menu] {
+  overflow: hidden;
+}
+
+.home {
+  min-width: 20rem;
+  overflow-x: clip;
+}
+
+.home *,
+.home *::before,
+.home *::after {
+  box-sizing: border-box;
+}
+
+.home .sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* The skip link sits off screen until a keyboard reaches it. */
+.home-skip {
+  position: fixed;
+  top: 12px;
+  left: 12px;
+  z-index: 100;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: #000000;
+  color: #ffffff;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  font-weight: 600;
+  text-decoration: none;
+  opacity: 0;
+  transform: translateY(-64px);
+  transition:
+    opacity 300ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 500ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.home-skip:focus-visible {
+  opacity: 1;
+  transform: none;
+  outline: 2px solid #ffffff;
+  outline-offset: 2px;
+}
+
+#home-content:focus {
+  outline: none;
+}
+
+.home .icon {
+  flex: none;
+  width: 1em;
+  height: 1em;
+  fill: currentColor;
+}
+
+/* The hello window, with one hotspot over its button. */
+.hello-window__frame {
+  position: relative;
+  display: block;
+  aspect-ratio: 630 / 405;
+  user-select: none;
+}
+
+.hello-window__frame > img {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.hello-window__button {
+  position: absolute;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
