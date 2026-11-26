@@ -1,0 +1,31 @@
+---
+/*
+ * The model in the hero: a window as a stack of rounded rectangles.
+ *
+ * The markup draws the window flat, as an SVG, from the list in hero-layout.ts. That is what
+ * shows before the 3D scene loads, without JavaScript, and in a browser without WebGL.
+ * hero3d.ts then builds the same rectangles as slabs on the canvas and takes over.
+ *
+ * The stage is a button: a press flattens the window into one frame, and a second press
+ * pulls it apart again.
+ */
+import { hero } from "../_shared/content";
+import { WINDOW, slabs } from "./hero-layout";
+
+const ordered = [...slabs].sort((a, b) => a.layer - b.layer || a.order - b.order);
+const margin = 20;
+---
+
+<div class="model" data-model>
+  <button type="button" class="model__stage" data-model-stage aria-pressed="false" aria-label={hero.modelLabel}>
+    <svg
+      class="model__poster"
+      viewBox={`${-margin} ${-margin} ${WINDOW.width + margin * 2} ${WINDOW.height + margin * 2}`}
+      aria-hidden="true"
+      focusable="false"
+    >
+      {ordered.map((item) => <rect class={`model__slab model__slab--${item.tone}`} x={item.x} y={item.y} width={item.w} height={item.h} rx={item.r} />)}
+    </svg>
+    <canvas class="model__canvas" data-model-canvas aria-hidden="true"></canvas>
+  </button>
+</div>

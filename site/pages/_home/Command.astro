@@ -1,0 +1,25 @@
+---
+/* A shell command with a copy button. The button shows that it copied, or says why it could not. */
+import Icon from "../_shared/Icon.astro";
+
+interface Props {
+  command: string;
+  class?: string;
+}
+
+const { command, class: className } = Astro.props;
+
+/* Where a long address may wrap on a narrow screen: after a colon or a slash, never inside a word. */
+const parts = command.split(/(?<=[:/])/);
+---
+
+<div class:list={["command", className]}>
+  <span class="command__prompt" aria-hidden="true">$</span>
+  <code class="command__text" tabindex="0">{parts.map((part, index) => <>{index > 0 && <wbr />}{part}</>)}</code>
+  <button type="button" class="command__copy" data-copy={command} aria-label="Copy the command">
+    <Icon name="copy" class="command__icon command__icon--idle" />
+    <Icon name="check" class="command__icon command__icon--done" />
+    <Icon name="warning-circle" class="command__icon command__icon--failed" />
+    <span class="command__status" data-copy-status role="status"></span>
+  </button>
+</div>

@@ -1,0 +1,241 @@
+---
+/*
+ * The not found page. It keeps Blume's own header, so search and the theme toggle are one
+ * click away, and it is styled with the theme's tokens alone.
+ */
+import PageLayout from "blume/components/layout/PageLayout.astro";
+import data from "blume:data";
+import Icon from "./_shared/Icon.astro";
+import Mark from "./_shared/Mark.astro";
+import { links } from "./_shared/content";
+
+const { config } = data;
+
+const places = [
+  { label: "Quickstart", body: "Build a window with a label and a button.", href: links.quickstart },
+  { label: "Guides", body: "Layout, styling, controls, lists, and testing.", href: "/docs/guides/layout" },
+  { label: "Examples", body: "The programs in the repository and how to run them.", href: links.examples },
+];
+---
+
+<PageLayout
+  site={{ title: config.title, description: config.description }}
+  logo={config.logo}
+  banner={config.banner}
+  analytics={config.analytics}
+  navigation={data.navigation}
+  favicon={config.favicon}
+  appleIcon={config.appleIcon}
+  fontCssVars={data.fontCssVars}
+  themeMode={config.theme.mode}
+  searchEnabled={config.search.enabled}
+  page={{ title: "Page not found · odgx", description: "This address does not lead to a page.", route: "/404" }}
+  noindex={true}
+>
+  <section class="lost" aria-labelledby="lost-title">
+    <p class="lost__label">
+      <Mark class="lost__mark" />
+      Error 404
+    </p>
+    <h1 class="lost__title" id="lost-title">This page does not exist</h1>
+    <p class="lost__lede">The address may be old or mistyped. Start again from the home page, or from one of the pages below.</p>
+    <a class="lost__button" href="/">
+      Back to the home page
+      <Icon name="arrow-right" />
+    </a>
+    <ul class="lost__places">
+      {
+        places.map((place) => (
+          <li>
+            <a href={place.href}>
+              <span class="lost__place">{place.label}</span>
+              <span class="lost__body">{place.body}</span>
+              <Icon name="arrow-right" />
+            </a>
+          </li>
+        ))
+      }
+    </ul>
+  </section>
+</PageLayout>
+
+<!-- Global on purpose: the mark and the icons are child components, and a scoped rule would not reach them. Every rule starts at .lost. -->
+<style is:global>
+  .lost {
+    --ease: cubic-bezier(0.22, 1, 0.36, 1);
+    --line: color-mix(in oklab, var(--blume-foreground) 14%, transparent);
+
+    width: 100%;
+    max-width: 44rem;
+    margin-inline: auto;
+    padding: 96px 16px;
+    color: var(--blume-foreground);
+    font-family: var(--blume-font-body);
+  }
+
+  .lost :where(h1, p, ul) {
+    margin: 0;
+  }
+
+  .lost ul {
+    padding: 0;
+    list-style: none;
+  }
+
+  .lost a {
+    color: inherit;
+    text-decoration: none;
+  }
+
+  .lost .icon {
+    flex: none;
+    width: 1em;
+    height: 1em;
+    fill: currentColor;
+    transition: transform 500ms var(--ease);
+  }
+
+  .lost :focus-visible {
+    outline: 2px solid var(--blume-accent);
+    outline-offset: 2px;
+  }
+
+  .lost__label {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--blume-muted-foreground);
+    font-family: var(--blume-font-mono);
+    font-size: 0.75rem;
+    line-height: 1rem;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
+
+  .lost__mark {
+    width: 16px;
+    height: 16px;
+    color: var(--blume-foreground);
+  }
+
+  .lost__title {
+    max-width: 680px;
+    margin-top: 24px;
+    font-size: 2.25rem;
+    line-height: 2.5rem;
+    font-weight: 600;
+    letter-spacing: -0.03em;
+    text-wrap: balance;
+  }
+
+  .lost__lede {
+    max-width: 680px;
+    margin-top: 16px;
+    color: var(--blume-muted-foreground);
+    font-size: 1.125rem;
+    line-height: 1.75rem;
+    text-wrap: pretty;
+  }
+
+  .lost__button {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 32px;
+    padding: 8px 12px;
+    border-radius: 8px;
+    background: var(--blume-foreground);
+    color: var(--blume-background) !important;
+    font-size: 1rem;
+    line-height: 1.5rem;
+    font-weight: 600;
+    transition:
+      opacity 300ms var(--ease),
+      transform 500ms var(--ease);
+  }
+
+  .lost__button:hover {
+    opacity: 0.86;
+  }
+
+  .lost__button:hover .icon,
+  .lost__places a:hover .icon {
+    transform: translateX(2px);
+  }
+
+  .lost__button:active {
+    transform: scale(0.98);
+  }
+
+  .lost__places {
+    display: grid;
+    gap: 8px;
+    margin-top: 48px;
+  }
+
+  .lost__places a {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 4px 16px;
+    padding: 16px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    transition:
+      background-color 300ms var(--ease),
+      transform 500ms var(--ease);
+  }
+
+  .lost__places a:hover {
+    background: var(--blume-muted);
+  }
+
+  .lost__places a:active {
+    transform: scale(0.98);
+  }
+
+  .lost__place {
+    font-size: 1rem;
+    line-height: 1.5rem;
+    font-weight: 600;
+  }
+
+  .lost__body {
+    grid-column: 1;
+    color: var(--blume-muted-foreground);
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+  }
+
+  .lost__places a .icon {
+    grid-row: 1 / span 2;
+    grid-column: 2;
+    color: var(--blume-muted-foreground);
+  }
+
+  @media (min-width: 768px) {
+    .lost {
+      padding: 96px 32px;
+    }
+
+    .lost__title {
+      font-size: 3rem;
+      line-height: 1;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .lost .icon,
+    .lost__button,
+    .lost__places a {
+      transition: opacity 300ms var(--ease);
+    }
+
+    .lost__button:active,
+    .lost__places a:active,
+    .lost__button:hover .icon,
+    .lost__places a:hover .icon {
+      transform: none;
+    }
+  }
+</style>

@@ -1,0 +1,30 @@
+---
+/* A file of Odin in a hairline panel: a bar that names the file, then the code. */
+import { Code } from "astro:components";
+import Icon from "../_shared/Icon.astro";
+import { codeThemes, markLines } from "./code";
+
+interface Props {
+  code: string;
+  /** The path of the file the code comes from. */
+  file: string;
+  /** What part of the file this is, such as the name of a procedure. */
+  part?: string;
+  /** Lines to mark, counted from 1. */
+  mark?: number[];
+  class?: string;
+}
+
+const { code, file, part, mark = [], class: className } = Astro.props;
+---
+
+<figure class:list={["code-panel", className]}>
+  <figcaption class="code-panel__bar">
+    <Icon name="file-code" />
+    <span class="code-panel__file">{file}</span>
+    {part && <span class="code-panel__part">{part}</span>}
+  </figcaption>
+  <div class="code-panel__body">
+    <Code code={code} lang="odin" themes={codeThemes} defaultColor={false} transformers={[markLines(mark)]} />
+  </div>
+</figure>

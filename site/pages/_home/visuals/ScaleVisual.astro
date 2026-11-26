@@ -1,0 +1,56 @@
+---
+/*
+ * A list of 100,000 rows that only ever holds the rows in view. The story scrolls to the
+ * last row and back, and the count of rows in the drawing never changes.
+ */
+import Icon from "../../_shared/Icon.astro";
+import { ROWS, symbol } from "./symbols";
+
+/** The row elements in the drawing: the rows in view, and one more for a partly shown row. */
+const BUILT = 8;
+const rows = Array.from({ length: BUILT }, (_, index) => symbol(index));
+const count = new Intl.NumberFormat("en-US");
+---
+
+<div class="viz scale" data-story="scale" data-rows={ROWS}>
+  <div class="scale__list">
+    <div class="scale__filter"><Icon name="magnifying-glass" />Filter symbols</div>
+    <div class="scale__view">
+      <div class="scale__rows" data-scale-rows>
+        {
+          rows.map((row) => (
+            <div class="scale__row" data-scale-row data-kind={row.kind}>
+              <span class="scale__icon">
+                <Icon name="code" />
+                <Icon name="cube" />
+                <Icon name="brackets-curly" />
+                <Icon name="circle" />
+              </span>
+              <span class="scale__name" data-scale-name>
+                {row.name}
+              </span>
+              <span class="scale__path" data-scale-path>
+                {row.path}
+              </span>
+            </div>
+          ))
+        }
+      </div>
+      <span class="scale__bar"><span class="scale__thumb" data-scale-thumb></span></span>
+    </div>
+  </div>
+  <dl class="scale__stats">
+    <div>
+      <dt>first row in view</dt>
+      <dd data-scale-first>1</dd>
+    </div>
+    <div>
+      <dt>rows in the list</dt>
+      <dd>{count.format(ROWS)}</dd>
+    </div>
+    <div>
+      <dt>rows built for this frame</dt>
+      <dd class="scale__built">{BUILT}</dd>
+    </div>
+  </dl>
+</div>

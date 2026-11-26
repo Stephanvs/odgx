@@ -1,0 +1,464 @@
+{
+ "example": "hello",
+ "durationMs": 4268.7,
+ "events": [
+  {
+   "at": 366.5,
+   "op": "move"
+  },
+  {
+   "at": 766.7,
+   "op": "click"
+  },
+  {
+   "at": 2267.7,
+   "op": "click"
+  },
+  {
+   "at": 2267.7,
+   "op": "move"
+  }
+ ],
+ "frames": [
+  {
+   "n": 1,
+   "at": 24.4,
+   "why": "First",
+   "passes": 2,
+   "cpu": 0.69,
+   "presented": true
+  },
+  {
+   "n": 2,
+   "at": 65.5,
+   "why": "Input+Window",
+   "passes": 1,
+   "cpu": 0.08,
+   "presented": false
+  },
+  {
+   "n": 3,
+   "at": 229,
+   "why": "Device",
+   "passes": 1,
+   "cpu": 1.11,
+   "presented": true
+  },
+  {
+   "n": 4,
+   "at": 366.6,
+   "why": "Input",
+   "passes": 1,
+   "cpu": 0.09,
+   "presented": false
+  },
+  {
+   "n": 5,
+   "at": 368.5,
+   "why": "Animation",
+   "passes": 1,
+   "cpu": 0.04,
+   "presented": false
+  },
+  {
+   "n": 6,
+   "at": 372.7,
+   "why": "Animation",
+   "passes": 1,
+   "cpu": 0.04,
+   "presented": true
+  },
+  {
+   "n": 7,
+   "at": 407.7,
+   "why": "Animation",
+   "passes": 1,
+   "cpu": 0.06,
+   "presented": true
+  },
+  {
+   "n": 8,
+   "at": 442.6,
+   "why": "Animation",
+   "passes": 1,
+   "cpu": 0.07,
+   "presented": true
+  },
+  {
+   "n": 9,
+   "at": 476.6,
+   "why": "Animation",
+   "passes": 1,
+   "cpu": 0.08,
+   "presented": true
+  },
+  {
+   "n": 10,
+   "at": 510.4,
+   "why": "Animation",
+   "passes": 1,
+   "cpu": 0.07,
+   "presented": false
+  },
+  {
+   "n": 11,
+   "at": 514.4,
+   "why": "Animation",
+   "passes": 1,
+   "cpu": 0.07,
+   "presented": true
+  },
+  {
+   "n": 12,
+   "at": 548.4,
+   "why": "Animation",
+   "passes": 1,
+   "cpu": 0.07,
+   "presented": false
+  },
+  {
+   "n": 13,
+   "at": 551.9,
+   "why": "Animation",
+   "passes": 1,
+   "cpu": 0.06,
+   "presented": false
+  },
+  {
+   "n": 14,
+   "at": 556,
+   "why": "Animation",
+   "passes": 1,
+   "cpu": 0.05,
+   "presented": false
+  },
+  {
+   "n": 15,
+   "at": 560.2,
+   "why": "Animation",
+   "passes": 1,
+   "cpu": 0.04,
+   "presented": false
+  },
+  {
+   "n": 16,
+   "at": 564.4,
+   "why": "Animation",
+   "passes": 1,
+   "cpu": 0.05,
+   "presented": false
+  },
+  {
+   "n": 17,
+   "at": 568.5,
+   "why": "Animation",
+   "passes": 1,
+   "cpu": 0.04,
+   "presented": false
+  },
+  {
+   "n": 18,
+   "at": 572.7,
+   "why": "Animation",
+   "passes": 1,
+   "cpu": 0.04,
+   "presented": false
+  },
+  {
+   "n": 19,
+   "at": 576.9,
+   "why": "Animation",
+   "passes": 1,
+   "cpu": 0.04,
+   "presented": false
+  },
+  {
+   "n": 20,
+   "at": 581,
+   "why": "Animation",
+   "passes": 1,
+   "cpu": 0.06,
+   "presented": false
+  },
+  {
+   "n": 21,
+   "at": 585.2,
+   "why": "Animation",
+   "passes": 1,
+   "cpu": 0.04,
+   "presented": false
+  },
+  {
+   "n": 22,
+   "at": 589.4,
+   "why": "Animation",
+   "passes": 1,
+   "cpu": 0.04,
+   "presented": false
+  },
+  {
+   "n": 23,
+   "at": 593.7,
+   "why": "Animation",
+   "passes": 1,
+   "cpu": 0.06,
+   "presented": false
+  },
+  {
+   "n": 24,
+   "at": 597.7,
+   "why": "Animation",
+   "passes": 1,
+   "cpu": 0.04,
+   "presented": false
+  },
+  {
+   "n": 25,
+   "at": 601.9,
+   "why": "Animation",
+   "passes": 1,
+   "cpu": 0.03,
+   "presented": false
+  },
+  {
+   "n": 26,
+   "at": 606,
+   "why": "Animation",
+   "passes": 1,
+   "cpu": 0.04,
+   "presented": false
+  },
+  {
+   "n": 27,
+   "at": 610.2,
+   "why": "Animation",
+   "passes": 1,
+   "cpu": 0.03,
+   "presented": true
+  },
+  {
+   "n": 28,
+   "at": 766.8,
+   "why": "Input",
+   "passes": 2,
+   "cpu": 0.09,
+   "presented": false
+  },
+  {
+   "n": 29,
+   "at": 766.9,
+   "why": "Input",
+   "passes": 2,
+   "cpu": 0.27,
+   "presented": true
+  },
+  {
+   "n": 30,
+   "at": 2267.7,
+   "why": "Input",
+   "passes": 2,
+   "cpu": 0.09,
+   "presented": false
+  },
+  {
+   "n": 31,
+   "at": 2267.9,
+   "why": "Input",
+   "passes": 2,
+   "cpu": 0.21,
+   "presented": false
+  },
+  {
+   "n": 32,
+   "at": 2268.1,
+   "why": "Input",
+   "passes": 1,
+   "cpu": 0.04,
+   "presented": true
+  },
+  {
+   "n": 33,
+   "at": 2301.8,
+   "why": "Animation",
+   "passes": 1,
+   "cpu": 0.08,
+   "presented": true
+  },
+  {
+   "n": 34,
+   "at": 2335.6,
+   "why": "Animation",
+   "passes": 1,
+   "cpu": 0.16,
+   "presented": true
+  },
+  {
+   "n": 35,
+   "at": 2369,
+   "why": "Animation",
+   "passes": 1,
+   "cpu": 0.07,
+   "presented": true
+  },
+  {
+   "n": 36,
+   "at": 2401.8,
+   "why": "Animation",
+   "passes": 1,
+   "cpu": 0.1,
+   "presented": false
+  },
+  {
+   "n": 37,
+   "at": 2406.1,
+   "why": "Animation",
+   "passes": 1,
+   "cpu": 0.05,
+   "presented": false
+  },
+  {
+   "n": 38,
+   "at": 2410.2,
+   "why": "Animation",
+   "passes": 1,
+   "cpu": 0.05,
+   "presented": false
+  },
+  {
+   "n": 39,
+   "at": 2414.5,
+   "why": "Animation",
+   "passes": 1,
+   "cpu": 0.06,
+   "presented": true
+  },
+  {
+   "n": 40,
+   "at": 2448.7,
+   "why": "Animation",
+   "passes": 1,
+   "cpu": 0.06,
+   "presented": false
+  },
+  {
+   "n": 41,
+   "at": 2451.9,
+   "why": "Animation",
+   "passes": 1,
+   "cpu": 0.05,
+   "presented": false
+  },
+  {
+   "n": 42,
+   "at": 2456.1,
+   "why": "Animation",
+   "passes": 1,
+   "cpu": 0.05,
+   "presented": false
+  },
+  {
+   "n": 43,
+   "at": 2460.2,
+   "why": "Animation",
+   "passes": 1,
+   "cpu": 0.05,
+   "presented": false
+  },
+  {
+   "n": 44,
+   "at": 2464.4,
+   "why": "Animation",
+   "passes": 1,
+   "cpu": 0.05,
+   "presented": false
+  },
+  {
+   "n": 45,
+   "at": 2468.6,
+   "why": "Animation",
+   "passes": 1,
+   "cpu": 0.04,
+   "presented": false
+  },
+  {
+   "n": 46,
+   "at": 2472.7,
+   "why": "Animation",
+   "passes": 1,
+   "cpu": 0.04,
+   "presented": false
+  },
+  {
+   "n": 47,
+   "at": 2476.9,
+   "why": "Animation",
+   "passes": 1,
+   "cpu": 0.04,
+   "presented": false
+  },
+  {
+   "n": 48,
+   "at": 2481.1,
+   "why": "Animation",
+   "passes": 1,
+   "cpu": 0.05,
+   "presented": false
+  },
+  {
+   "n": 49,
+   "at": 2485.2,
+   "why": "Animation",
+   "passes": 1,
+   "cpu": 0.04,
+   "presented": false
+  },
+  {
+   "n": 50,
+   "at": 2489.4,
+   "why": "Animation",
+   "passes": 1,
+   "cpu": 0.04,
+   "presented": false
+  },
+  {
+   "n": 51,
+   "at": 2493.6,
+   "why": "Animation",
+   "passes": 1,
+   "cpu": 0.04,
+   "presented": false
+  },
+  {
+   "n": 52,
+   "at": 2497.7,
+   "why": "Animation",
+   "passes": 1,
+   "cpu": 0.04,
+   "presented": false
+  },
+  {
+   "n": 53,
+   "at": 2501.9,
+   "why": "Animation",
+   "passes": 1,
+   "cpu": 0.03,
+   "presented": false
+  },
+  {
+   "n": 54,
+   "at": 2506.1,
+   "why": "Animation",
+   "passes": 1,
+   "cpu": 0.04,
+   "presented": false
+  },
+  {
+   "n": 55,
+   "at": 2510.3,
+   "why": "Animation",
+   "passes": 1,
+   "cpu": 0.04,
+   "presented": true
+  }
+ ]
+}

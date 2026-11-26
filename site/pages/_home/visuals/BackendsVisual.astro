@@ -1,0 +1,52 @@
+---
+/*
+ * The scene tests/gpu checks every backend against, as each backend drew it. The numbers
+ * under the pictures were measured from those checked in files by scripts/captures.mjs. The
+ * story compares the pictures again: a line crosses them, the pixel count runs up, and the
+ * differences come back to what was measured.
+ */
+import { goldenImages, goldens } from "../../_shared/content";
+
+const reference = goldenImages[0];
+const pair = (key: string) => goldens.pairs.find((entry) => (entry.a === reference.key && entry.b === key) || (entry.b === reference.key && entry.a === key));
+const pixels = goldens.pairs[0].pixels;
+const count = new Intl.NumberFormat("en-US");
+---
+
+<div class="viz backends" data-story="backends" data-pixels={pixels}>
+  <div class="backends__row">
+    {
+      goldenImages.map((image) => {
+        const measured = image.key === reference.key ? undefined : pair(image.key);
+        return (
+          <figure class="backends__item" data-backend={image.key}>
+            <div class="backends__frame">
+              <img src={image.src} width={image.width} height={image.height} alt={image.alt} loading="lazy" decoding="async" />
+              {measured && <span class="backends__scan" data-backends-scan />}
+            </div>
+            <figcaption>
+              <span class="backends__name">{image.name}</span>
+              {measured ? (
+                <span class="backends__diff">
+                  largest difference
+                  <b data-backends-diff data-value={measured.maxDifference}>
+                    {measured.maxDifference}
+                  </b>
+                  of 255
+                </span>
+              ) : (
+                <span class="backends__diff">the reference here</span>
+              )}
+            </figcaption>
+          </figure>
+        );
+      })
+    }
+  </div>
+  <p class="backends__foot">
+    <span class="chip">{goldens.width} by {goldens.height}</span>
+    <span>
+      <b data-backends-count data-value={pixels}>{count.format(pixels)}</b> pixels compared per pair
+    </span>
+  </p>
+</div>
