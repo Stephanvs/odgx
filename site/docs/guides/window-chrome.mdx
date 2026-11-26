@@ -1,0 +1,188 @@
+---
+title: Windows and chrome
+description: Open windows, draw your own title bar with drag and caption regions, and work in logical pixels at any display scale.
+---
+
+A window in odgx has custom chrome unless you ask otherwise: the client area fills the whole window and you draw the title bar. This guide covers the options of a window, the title bar and its caption buttons, display scale, and opening more than one window.
+
+```odin
+main :: proc() {
+	theme := ui.Theme{colors = {background = BAR_INACTIVE, text = TEXT, icon = TEXT}, metrics = {text_base = 14, icon_size = 14}}
+	h: host.Host
+	if err := host.init(&h, {app_name = "notes", theme = &theme}); err != nil {
+		fmt.eprintln("cannot start:", err)
+		return
+	}
+	defer host.destroy(&h)
+
+	app := App{title = "Notes"}
+	if _, err := host.open_window(&h, {
+		title = "Notes", size = {920, 620}, min_size = {720, 480}, chrome = .Custom,
+	}, &app, build); err != nil {
+		fmt.eprintln("cannot open a window:", err)
+		return
+	}
+	if err := host.run(&h); err != nil {
+		fmt.eprintln("stopped:", err)
+	}
+}
+
+build :: proc(cx: ^ui.Context, app: ^App) {
+	title_bar(cx, app)
+	if ui.v_flex(cx, {w = ui.grow(), h = ui.grow(), pad = ui.pad_all(16)}) {
+		ui.label(cx, "The rest of the window")
+	}
+}
+```
+
+## Window options
+
+`host.open_window` takes a `ui.Window_Desc`, a pointer to your state, and the build procedure for that state. The procedure receives the pointer with its type.
+
+| Field | Meaning | When omitted |
+| --- | --- | --- |
+| `title` | The window's title for the OS: the taskbar, the window switcher. | Empty. |
+| `size` | The client area, in logical pixels. | 1280 by 800. |
+| `min_size` | The smallest size the window resizes to. | 360 by 240. |
+| `chrome` | `.Custom`, or `.System` for the decorations of the OS. | `.Custom`. |
+| `maximized` | Open the window maximized. | Not maximized. |
+
+The host renders the window's first frame before it shows the window, so a window never appears empty.
+
+With `.System` chrome the OS draws the title bar and its buttons, and the build procedure fills the area below.
+
+```odin
+open_settings :: proc(h: ^host.Host, app: ^App) -> host.Error {
+	_, err := host.open_window(h, {title = "Settings", size = {480, 360}, chrome = .System}, app, settings_build)
+	return err
+}
+```
+
+## The title bar
+
+`ui.title_bar` opens a box that drags the window. The OS treats it as the window's caption, so it adds what belongs to one, such as a double click to maximize. You arrange what is inside.
+
+```odin
+title_bar :: proc(cx: ^ui.Context, app: ^App) {
+	// The traffic lights of macOS sit at the left of the bar.
+	leading: f32 = 80 if cx.desc.os == .Mac else 12
+	if ui.title_bar(cx, {
+		w = ui.grow(), h = ui.px(36), pad = {0, 0, 0, leading}, gap = 8, align = .Center,
+		bg = BAR if cx.input.active else BAR_INACTIVE,
+	}) {
+		ui.label(cx, app.title)
+		ui.spacer(cx)
+		commands: ui.Signal
+		if ui.button(cx, "Commands", &commands, {h = ui.px(24), pad = ui.pad_xy(8, 0), align = .Center, hover = {bg = HOVER}}) {
+			ui.label(cx, "Commands")
+		}
+		if commands.clicked {app.commands += 1}
+		window_buttons(cx)
+	}
+}
+```
+
+A control inside the bar stays a control. The button above takes its clicks, and the bar around it drags the window. Labels and icons do not take the pointer, so the bar drags through them.
+
+The context tells you what the bar needs to know.
+
+| Value | Meaning |
+| --- | --- |
+| `cx.desc.os` | `.Windows`, `.Mac`, or `.Linux`. |
+| `cx.input.active` | Whether the window has the focus of the OS. |
+| `cx.input.maximized` | Whether the window is maximized. |
+
+## Caption buttons
+
+`ui.caption_region` marks a box as the minimize, the maximize, or the close button. You draw its glyph, and the OS treats the region as the real button.
+
+```odin
+window_buttons :: proc(cx: ^ui.Context) {
+	names := [ui.Caption_Control]string {
+		.Minimize = "Minimize",
+		.Maximize = "Restore" if cx.input.maximized else "Maximize",
+		.Close    = "Close",
+	}
+	for control in ui.Caption_Control {
+		button: ui.Signal
+		if ui.caption_region(cx, control, names[control], &button, {
+			w = ui.px(46), h = ui.grow(), align = .Center, justify = .Center,
+			hover = {bg = CLOSE if control == .Close else HOVER},
+		}) {
+			if ui.canvas(cx, {w = ui.px(16), h = ui.px(16)}) {
+				switch control {
+				case .Minimize:
+					ui.draw_line(cx, {3, 9}, {13, 9}, 1, GLYPH)
+				case .Maximize:
+					ui.draw_rect(cx, {{3, 3}, {13, 13}}, {}, border = GLYPH, border_w = 1)
+				case .Close:
+					ui.draw_line(cx, {3, 3}, {13, 13}, 1, GLYPH)
+					ui.draw_line(cx, {13, 3}, {3, 13}, 1, GLYPH)
+				}
+			}
+		}
+	}
+}
+```
+
+The glyphs are drawn on a small [canvas](/guides/canvas), because odgx ships no icons. An icon font works as well.
+
+What a caption region does depends on the OS.
+
+| OS | Behavior |
+| --- | --- |
+| Windows | The OS owns the click. The maximize region answers Windows as the maximize button, which is what the snap layouts of Windows 11 attach to. |
+| Linux | A click on the region minimizes, maximizes, or closes the window. |
+| macOS | `caption_region` returns `false` and builds nothing. The window keeps its native traffic lights, set into your bar at the left. |
+
+You do not act on the signal. Use it for paint, such as a white glyph while the close button is hovered.
+
+Leave room for the traffic lights on macOS. The examples pad the bar by 80 pixels on the left there.
+
+## Logical pixels and display scale
+
+Every size and position in a build procedure is in logical pixels. A window on a display at 150 percent has 1.5 physical pixels per logical pixel, and odgx applies that when it paints:
+
+- Text is rasterized at its physical size, so it is as sharp at 150 percent as at 100.
+- Box edges are snapped to physical pixels.
+- A border is at least one physical pixel wide.
+
+When a window moves to a display with another scale, it gets a frame at the new scale. Nothing in your code changes.
+
+`cx.input.scale` holds the scale, and `cx.input.size` the client area in logical pixels. Most code never reads the scale. It matters when a canvas wants a line on exact physical pixels, as the caption glyphs in [`examples/workbench/window_chrome.odin`](https://github.com/Stephanvs/odgx/blob/main/odgx/examples/workbench/window_chrome.odin) do.
+
+## More than one window
+
+Each call to `host.open_window` opens a window with its own state and build procedure. A host holds up to 8 windows, and `host.run` returns when the last one has closed.
+
+A build procedure opens a window with `ui.open_window`. The window opens after the frame.
+
+```odin
+inspector_button :: proc(cx: ^ui.Context, app: ^App) {
+	open: ui.Signal
+	if ui.button(cx, "Open inspector", &open, {h = ui.px(28), pad = ui.pad_xy(10, 0), align = .Center}) {
+		ui.label(cx, "Open inspector")
+	}
+	if open.clicked {
+		ui.open_window(cx, {title = "Inspector", size = {360, 480}, chrome = .System}, &app.inspector, inspector_build)
+	}
+}
+
+inspector_build :: proc(cx: ^ui.Context, inspector: ^Inspector) {
+	if ui.v_flex(cx, {w = ui.grow(), h = ui.grow(), pad = ui.pad_all(16)}) {
+		ui.label(cx, fmt.tprintf("Opened %d times", inspector.visits))
+	}
+}
+```
+
+Every window has its own `ui.Context`. There is no global or current context, so two windows cannot build into each other. They share the host's fonts, theme, and keymap.
+
+The state you pass must outlive the window. Windows wake independently: a frame runs for the window that has input, and the others stay idle. To wake a window from another thread, see [Background work](/guides/background-work).
+
+A person closes a window with its close button or the shortcut of the OS. The host closes it at once. There is no hook yet to ask "save your changes?" first.
+
+## Next
+
+- [Styling](/guides/styling) covers the theme, whose `background` is the color a window is cleared to.
+- [Platforms and status](/reference/platforms) lists what each OS supports.
+- [`examples/gallery/navigation.odin`](https://github.com/Stephanvs/odgx/blob/main/odgx/examples/gallery/navigation.odin) holds a complete title bar.

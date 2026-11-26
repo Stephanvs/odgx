@@ -1,0 +1,263 @@
+---
+title: Styling
+description: Paint boxes and controls with one style struct, give them hover, pressed, and focused looks, and set the window's theme and fonts.
+---
+
+Odgx ships no look. A control provides behavior, and your application supplies its size, colors, and content. This guide covers the paint fields of `ui.Style`, the three interaction looks, shadows, the window theme, and fonts.
+
+```odin
+PAPER :: ui.Color{249, 247, 237, 255}
+INK   :: ui.Color{27, 55, 44, 255}
+MUTED :: ui.Color{85, 102, 89, 255}
+FERN  :: ui.Color{44, 103, 73, 255}
+RUST  :: ui.Color{168, 69, 45, 255}
+
+save_button :: proc(cx: ^ui.Context) -> bool {
+	save: ui.Signal
+	if ui.button(cx, "Save", &save, {
+		h = ui.px(34), pad = ui.pad_xy(12, 0), align = .Center, radius = 4, cursor = .Pointer,
+		bg = INK, border_w = 2, border = INK,
+		hover = {bg = FERN}, active = {bg = MUTED}, focused = {border = RUST},
+	}) {
+		ui.label(cx, "Save", {font = .Ui_Semibold, text_size = 15, text_color = PAPER})
+	}
+	return save.clicked
+}
+```
+
+## One struct literal
+
+Every container, control, and label takes a `ui.Style`. Write it as a literal with the fields you need. A field you leave out keeps its zero value, and zero always means the default: no background, no border, a size that fits the content.
+
+The layout fields are in [Layout](/guides/layout). The paint fields are these.
+
+| Field | Type | Default when omitted |
+| --- | --- | --- |
+| `bg` | `ui.Color` | No background. |
+| `border` | `Maybe(ui.Color)` | The theme's border color. |
+| `border_w` | `f32` | 0, so no border is drawn. |
+| `sides` | `ui.Sides` | All four sides. |
+| `radius` | `f32` | Square corners. |
+| `cursor` | `ui.Cursor` | The arrow. |
+| `shadows` | `[]ui.Shadow` | None. |
+
+A `ui.Color` is four bytes: red, green, blue, and alpha, in sRGB with straight alpha. The zero color is fully transparent.
+
+`cursor` is one of `.Arrow`, `.Pointer`, `.Text`, `.Resize_EW`, `.Resize_NS`, `.Grab`, `.Grabbing`, and `.Not_Allowed`.
+
+## Borders
+
+A border needs a width. Its color falls back to the theme's border color. `sides` limits it to some sides.
+
+```odin
+status_bar :: proc(cx: ^ui.Context, status: string) {
+	if ui.h_flex(cx, {
+		w = ui.grow(), h = ui.px(26), pad = ui.pad_xy(8, 0),
+		bg = SURFACE, border = RULE, border_w = 1, sides = {.Top},
+	}) {
+		ui.label(cx, status, {text_size = 12, text_color = MUTED})
+	}
+}
+```
+
+## Text
+
+A style also carries the text settings of a label or an icon.
+
+| Field | Type | Default when omitted |
+| --- | --- | --- |
+| `font` | `text.Font` | `.Ui` |
+| `text_size` | `f32` | The theme's `text_base`, or `icon_size` for an icon. |
+| `text_color` | `Maybe(ui.Color)` | The theme's text color, or its icon color for an icon. |
+| `wrap` | `bool` | One line, cut with an ellipsis when it does not fit. |
+
+```odin
+ui.label(cx, "TYPE SPECIMEN", {font = .Mono, text_size = 13, text_color = FERN})
+ui.label(cx, "Fern & Field", {font = .Ui_Semibold, text_size = 42, text_color = FERN})
+ui.label(cx, "Set in the window's own text color and size")
+```
+
+Text settings are not inherited. A label inside a styled container does not take the container's `text_color`. Each label states what it needs, or gets the theme default.
+
+## Hover, pressed, and focused looks
+
+`hover`, `active`, and `focused` each hold the colors that change in that state: `bg`, `border`, and `text_color`. A field left out stays as it is.
+
+These looks can change paint and nothing else. Their type, `ui.Paint_Delta`, has no size or spacing fields, so a hover can never move the box it is over. That is what lets odgx pick the look after layout, from where the pointer is now, so a look never lags a frame behind.
+
+A box with a `hover` or `active` look senses the pointer without further code. To react to a click on a plain container, ask for its signal with `ui.interact`.
+
+```odin
+branch_chip :: proc(cx: ^ui.Context, branch: string) -> bool {
+	clicked := false
+	if ui.h_flex(cx, {
+		pad = ui.pad_xy(6, 2), gap = 4, radius = 4, cursor = .Pointer,
+		hover = {bg = SURFACE}, active = {bg = RULE},
+	}) {
+		chip := ui.interact(cx)
+		ui.label(cx, branch, {text_size = 12})
+		clicked = chip.clicked
+	}
+	return clicked
+}
+```
+
+### Content follows its control
+
+A label, an icon, or a plain box inside a control takes the control's state. The icon below changes color when the pointer is over the button, not only when it is over the glyph.
+
+```odin
+ICON_COMMAND :: ui.Icon(0xE09A)
+
+command_button :: proc(cx: ^ui.Context) -> bool {
+	commands: ui.Signal
+	if ui.button(cx, "Commands", &commands, {
+		w = ui.px(28), h = ui.px(28), align = .Center, justify = .Center, cursor = .Pointer,
+	}) {
+		ui.icon(cx, ICON_COMMAND, {
+			text_color = MUTED,
+			hover = {text_color = INK}, active = {text_color = FERN},
+		})
+	}
+	return commands.clicked
+}
+```
+
+### When the focused look shows
+
+The `focused` look shows when focus arrives from the keyboard: Tab, Shift+Tab, or an arrow key inside a group. Focus that a click or `take_focus` moved does not show it.
+
+### Fades
+
+A look fades in and out over the theme's `hover_fade_ms`. Set it to 0 for instant changes. A fade blends from the resting color, so a border that should appear from nothing starts as the same color with an alpha of 0.
+
+```odin
+if ui.button(cx, caption, &pressed, {
+	h = ui.px(28), pad = ui.pad_xy(10, 0), align = .Center, radius = 4,
+	bg = SURFACE, border_w = 1, border = ui.Color{RUST.r, RUST.g, RUST.b, 0},
+	focused = {border = RUST},
+}) {
+	ui.label(cx, caption)
+}
+```
+
+## Shadows
+
+A shadow is a blurred copy of the box drawn under it. `blur` is the standard deviation of the blur in logical pixels, `spread` grows the box before the blur, and `offset` moves it. A box can have several.
+
+```odin
+RAISED := [2]ui.Shadow {
+	{offset = {0, 2}, blur = 3, color = {0, 0, 0, 31}},
+	{offset = {0, 1}, color = {0, 0, 0, 15}},
+}
+
+panel :: proc(cx: ^ui.Context) {
+	if ui.v_flex(cx, {w = ui.px(240), pad = ui.pad_all(12), gap = 8, bg = PAPER, radius = 8, shadows = RAISED[:]}) {
+		ui.label(cx, "Raised above the window")
+	}
+}
+```
+
+The slice is copied when the box opens, so it only has to live for the call.
+
+## The window theme
+
+A `ui.Theme` holds what odgx needs when a style says nothing: the window's clear color, three fallback colors, two base sizes, and two timings.
+
+| Field | Used for |
+| --- | --- |
+| `colors.background` | The color the window is cleared to. |
+| `colors.text` | A label with no `text_color`. |
+| `colors.icon` | An icon with no `text_color`. |
+| `colors.border` | A border with a width and no color. |
+| `metrics.text_base` | A label with no `text_size`. |
+| `metrics.icon_size` | An icon with no `text_size`. |
+| `metrics.hover_fade_ms` | How long a look fades. 0 is instant. |
+| `metrics.caret_blink_timeout_ms` | How long a text caret blinks before it stays on. |
+
+Pass it to the host. The host keeps the pointer, so the theme lives as long as the host does.
+
+```odin
+main :: proc() {
+	theme := ui.Theme {
+		colors  = {background = SURFACE, text = INK, icon = INK, border = RULE},
+		metrics = {text_base = 16, icon_size = 16, hover_fade_ms = 60, caret_blink_timeout_ms = 10_000},
+	}
+	h: host.Host
+	if err := host.init(&h, {app_name = "Type room", theme = &theme, icon_font = ICON_FONT}); err != nil {
+		fmt.eprintln("cannot start:", err)
+		return
+	}
+	defer host.destroy(&h)
+
+	app: App
+	if _, err := host.open_window(&h, {title = "Type room", size = {920, 620}}, &app, build); err != nil {
+		fmt.eprintln("cannot open a window:", err)
+		return
+	}
+	if err := host.run(&h); err != nil {
+		fmt.eprintln("stopped:", err)
+	}
+}
+```
+
+:::warning
+Without a theme every setting is zero. A label that sets no `text_size` and no `text_color` then has size 0 and a transparent color, and draws nothing.
+:::
+
+A build procedure reads the theme with `ui.theme(cx)`.
+
+```odin
+th := ui.theme(cx)
+ui.label(cx, "Small print", {text_size = th.metrics.text_base - 3})
+```
+
+The theme is deliberately small. Colors for your own surfaces and controls belong in your application, as constants or as a struct of your own. The examples keep theirs in [`examples/one_dark.odin`](https://github.com/Stephanvs/odgx/blob/main/odgx/examples/one_dark.odin).
+
+## Fonts
+
+`font` names one of four font stacks.
+
+| Value | Face |
+| --- | --- |
+| `.Ui` | IBM Plex Sans |
+| `.Ui_Semibold` | IBM Plex Sans SemiBold |
+| `.Mono` | Lilex |
+| `.Icons` | Empty until you add an icon font. |
+
+The three text faces are embedded in the library. Behind them the host adds the fallback faces of the OS, which cover Chinese, Japanese, Korean, and symbols.
+
+To use your own typeface, load the default set, add your font to a stack, and hand the set to the host. Your face becomes the first of that stack and the faces already there back it up.
+
+```odin
+BRAND_FONT :: #load("brand.ttf")
+
+start_with_fonts :: proc(h: ^host.Host, fonts: ^text.Font_Set, theme: ^ui.Theme) -> bool {
+	if text.font_set_load_default(fonts) != .None {return false}
+	if text.font_set_add_face(fonts, .Ui, BRAND_FONT) != .None {return false}
+	if text.font_set_add_face(fonts, .Icons, ICON_FONT) != .None {return false}
+	return host.init(h, {app_name = "Type room", theme = theme, fonts = fonts}) == nil
+}
+```
+
+The set keeps the font bytes and does not copy them, so they must outlive the set. Release it with `text.font_set_destroy` after `host.destroy`.
+
+## Icons
+
+An icon is one glyph of an icon font, shaped and drawn like text and tinted by `text_color`. Odgx ships no icon set, because the icons are part of your application's look.
+
+Embed an icon font, pass it as `host.Desc.icon_font`, and name the codepoints you use.
+
+```odin
+ICON_FONT    :: #load("icons.ttf")
+ICON_COMMAND :: ui.Icon(0xE09A)
+
+ui.icon(cx, ICON_COMMAND, {text_size = 14, text_color = MUTED})
+```
+
+`icon_font` applies when the host loads its own fonts. When you pass `host.Desc.fonts`, add the icon font to the `.Icons` stack yourself, as the sample above does. A codepoint that no face covers draws nothing and keeps its size, so the layout stays the same.
+
+## Next
+
+- [Controls](/guides/controls) shows the style of each control in use.
+- [`examples/gallery`](https://github.com/Stephanvs/odgx/tree/main/odgx/examples/gallery) and [`examples/workbench`](https://github.com/Stephanvs/odgx/tree/main/odgx/examples/workbench) use the same controls with two different looks.

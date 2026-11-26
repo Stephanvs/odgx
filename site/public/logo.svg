@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none">
+  <!-- Two frames: the one built last, and the one being built over it. -->
+  <rect x="2.25" y="2.25" width="10.5" height="10.5" rx="2.75" stroke="currentColor" stroke-opacity="0.45" stroke-width="1.5"/>
+  <rect x="7" y="7" width="11" height="11" rx="2.75" fill="currentColor"/>
+</svg>

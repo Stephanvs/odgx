@@ -1,0 +1,209 @@
+---
+title: Lists
+description: Show thousands of rows with uniform_list, which builds only the rows on screen and owns scrolling, selection keys, and the scrollbar.
+---
+
+`ui.uniform_list` is a list of rows of one height. It tells you which rows are on screen and you build only those, so a frame costs the same for a hundred rows as for a hundred thousand.
+
+```odin
+Files :: struct {
+	names: []string,
+	list:  ui.List_State,
+}
+
+file_list :: proc(cx: ^ui.Context, files: ^Files) {
+	list := &files.list
+	if ui.uniform_list(cx, list, len(files.names), 28, style = {w = ui.grow(), h = ui.grow()}) {
+		for row in list.visible.first ..< list.visible.end {
+			selected := row == list.selected
+			if ui.list_item(cx, selected = selected, style = {
+				w = ui.grow(), pad = ui.pad_xy(12, 0), align = .Center,
+				bg = SELECTED if selected else ui.Color{}, hover = {bg = HOVER},
+			}, id = row) {
+				item := ui.interact(cx)
+				if item.clicked {list.selected = row}
+				ui.label(cx, files.names[row])
+			}
+		}
+	}
+}
+```
+
+The arguments after the context are the list's state, the number of rows, and the height of a row in logical pixels.
+
+## What the list does
+
+- It scrolls with the wheel and the touchpad, and clips its rows.
+- It writes `state.visible`, the half open range of rows to build in this frame.
+- It is a tab stop. While it has focus, Up and Down move the selection, Page Up and Page Down move it by a screenful, and Home and End go to the first and the last row. A selection moved this way scrolls into view.
+- A press on a row gives the list focus, unless the row holds a tab stop of its own, such as a text field.
+- It draws an optional scrollbar thumb that the pointer can drag.
+
+What it leaves to you is everything about a row: its content, its look, and what a click on it means.
+
+## The state
+
+A `ui.List_State` belongs to your application. Its zero value is a list scrolled to the top with row 0 selected.
+
+| Field | Meaning |
+| --- | --- |
+| `selected` | The selected row. You set it on a click, and the list's keys move it. |
+| `visible` | Written by `uniform_list`: build rows from `visible.first` up to, not including, `visible.end`. |
+| `reveal` | Set it to scroll `selected` into view at the next build. |
+| `top_row`, `top_offset` | The scroll position: a row, and an offset inside it. |
+
+The scroll position is a row and an offset, not a pixel total, so it stays exact however long the list is.
+
+| Procedure | Does |
+| --- | --- |
+| `ui.list_move(&state, delta, count)` | Moves the selection by `delta` rows, clamped to the list, and reveals it. |
+| `ui.list_reset(&state)` | Scrolls to the top and selects the first row. |
+
+To select a row from your own code, set both fields.
+
+```odin
+jump :: proc(files: ^Files, row: int) {
+	files.list.selected = row
+	files.list.reveal = true
+}
+```
+
+## Rows
+
+`ui.list_item` opens a row. Pass whether it is selected, and its style. The list sets the row's height, so the style only needs a width.
+
+A row built in a loop needs an `id`. The row number works for a list that never changes. For a list that is filtered or sorted, use an id that belongs to the item, so its hover fade stays with it when the rows move.
+
+A row senses nothing until you ask. Call `ui.interact` inside it to read clicks, double clicks, and right clicks.
+
+```odin
+symbol_list :: proc(cx: ^ui.Context, app: ^Browser) {
+	list := &app.list
+	if ui.uniform_list(cx, list, len(app.filtered), 24, style = {w = ui.grow(), h = ui.grow()}) {
+		if ui.action(cx, ui.Std.Confirm) && len(app.filtered) > 0 {
+			app.opened = app.filtered[list.selected]
+		}
+		for row in list.visible.first ..< list.visible.end {
+			symbol := &app.symbols[app.filtered[row]]
+			if ui.list_item(cx, selected = row == list.selected, style = {
+				w = ui.grow(), pad = ui.pad_xy(8, 0), gap = 6, align = .Center,
+				bg = SELECTED if row == list.selected else ui.Color{},
+			}, id = int(symbol.id)) {
+				item := ui.interact(cx)
+				if item.clicked {list.selected = row}
+				if item.double_clicked {app.opened = symbol.id}
+				ui.label(cx, symbol.name)
+				ui.spacer(cx)
+				ui.label(cx, symbol.file, {text_size = 12})
+			}
+		}
+	}
+}
+```
+
+`ui.action(cx, ui.Std.Confirm)` inside the list's scope is true when Enter is pressed while the list has focus. [Actions and keys](/guides/actions) explains how a key reaches a scope.
+
+## Filtering
+
+Keep the rows to show as an array of indices, pass its length as the count, and reset the list when the filter changes.
+
+```odin
+Browser :: struct {
+	symbols:  []Symbol,
+	filtered: [dynamic]u32, // indices into symbols, in display order
+	filter:   ui.Text_Field,
+	list:     ui.List_State,
+	opened:   u32,
+}
+
+refilter :: proc(app: ^Browser) {
+	needle := ui.text_field_string(&app.filter)
+	clear(&app.filtered)
+	for symbol, i in app.symbols {
+		if needle == "" || strings.contains(symbol.name, needle) {
+			append(&app.filtered, u32(i))
+		}
+	}
+	ui.list_reset(&app.list)
+}
+```
+
+Call it when the filter field reports `changed`.
+
+## The scrollbar
+
+Pass a `ui.List_Scrollbar` to get a thumb on the right edge. The list sets the thumb's height from how much of the content is visible, and dragging it scrolls in proportion.
+
+```odin
+scrollbar := ui.List_Scrollbar {
+	width = 6, min_height = 25, inset = 2,
+	style = {radius = 3, bg = THUMB, hover = {bg = HOVER}, active = {bg = HOVER}},
+}
+if ui.uniform_list(cx, &files.list, len(files.names), 28, scrollbar, {w = ui.grow(), h = ui.grow()}) {
+	rows(cx, files)
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `width` | The thumb's width. 0 leaves the thumb out. |
+| `min_height` | The shortest the thumb gets in a long list. |
+| `inset` | The space between the thumb and the list's right edge. |
+| `style` | The thumb's paint, with its hover and pressed looks. |
+
+The thumb shows only when the rows do not fit.
+
+## Height
+
+The list needs a height to know how many rows fit.
+
+| Style | Result |
+| --- | --- |
+| `h = ui.grow()` | The list fills the space its parent has left. |
+| `h = ui.px(n)` | A fixed height. |
+| `h = ui.fit(max = n)` | As tall as its rows, up to `n` pixels. Suits a picker in a dialog. |
+
+```odin
+if ui.uniform_list(cx, &files.list, len(files.names), 28, style = {w = ui.grow(), h = ui.fit(max = 360)}) {
+	rows(cx, files)
+}
+```
+
+The list computes the visible range from the height the last layout gave it. When this frame's layout gives it another height, as during a resize, the frame is built once more before it is shown, so no row is missing at the bottom edge.
+
+`style.gap` adds space between rows. A row's own top and bottom margins come out of its slot.
+
+## The list's focus
+
+Calling `ui.interact` inside the list's scope, before the rows, returns the list's own signal. Use its `focused` field to show the selection differently while the list has the keyboard.
+
+```odin
+if ui.uniform_list(cx, list, len(files.names), 28, style = {w = ui.grow(), h = ui.grow()}) {
+	focused := ui.interact(cx, {}).focused
+	for row in list.visible.first ..< list.visible.end {
+		selected := row == list.selected
+		border := FOCUS
+		if !selected || !focused {border.a = 0}
+		if ui.list_item(cx, selected = selected, style = {
+			w = ui.grow(), pad = ui.pad_xy(8, 0), align = .Center, border = border, border_w = 1,
+		}, id = row) {
+			item := ui.interact(cx)
+			if item.clicked {list.selected = row}
+			ui.label(cx, files.names[row])
+		}
+	}
+}
+```
+
+## Things to watch for
+
+- Every row has the same height. There is no list with rows of varying height yet.
+- Build only the rows in `visible`. Building every row defeats the list and runs into the [box limit](/guides/layout#limits).
+- The count and the gap must not be negative, and the row height must be positive. A debug build stops on other values.
+- For a handful of choices where every option is built, a [`listbox`](/guides/controls#listbox) is simpler.
+
+## Next
+
+- [Overlays](/guides/overlays) shows a context menu opened from a row.
+- [`examples/workbench`](https://github.com/Stephanvs/odgx/blob/main/odgx/examples/workbench/workbench.odin) filters and scrolls a list of 100,000 symbols.
+- [`ui/list.odin`](https://github.com/Stephanvs/odgx/blob/main/odgx/ui/list.odin) holds the list and its state.

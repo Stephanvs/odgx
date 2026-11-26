@@ -1,0 +1,298 @@
+---
+title: Canvas
+description: Draw your own rectangles, lines, and text in a canvas, pan and zoom with a camera, and keep large drawings in retained GPU layers.
+---
+
+A canvas is a box whose content you draw yourself. You record rectangles, lines, and text during the build, and odgx paints them at the canvas's place in the window. Use it for a chart, a diagram, a glyph, or a graph of tens of thousands of nodes.
+
+```odin
+SPARK :: [2]f32{120, 32}
+
+// `values` run from 0 to 1.
+sparkline :: proc(cx: ^ui.Context, values: []f32, color: ui.Color) {
+	if ui.canvas(cx, {w = ui.px(SPARK.x), h = ui.px(SPARK.y)}) {
+		if len(values) < 2 {return}
+		step := SPARK.x / f32(len(values) - 1)
+		for i in 1 ..< len(values) {
+			a := [2]f32{f32(i - 1) * step, SPARK.y * (1 - values[i - 1])}
+			b := [2]f32{f32(i) * step, SPARK.y * (1 - values[i])}
+			ui.draw_line(cx, a, b, 1.5, color)
+		}
+	}
+}
+```
+
+There is no draw callback. The drawing procedures record data into the innermost open canvas, in call order, which is paint order.
+
+## Drawing
+
+Coordinates are logical pixels from the canvas's top left corner. The canvas clips what you draw to its rectangle.
+
+| Procedure | Draws |
+| --- | --- |
+| `ui.draw_rect(cx, rect, fill, radius, border, border_w)` | A rounded rectangle with an optional border. |
+| `ui.draw_line(cx, a, b, width_px, color)` | A line segment. |
+| `ui.draw_text_run(cx, run, origin, size, color)` | Shaped text. `origin` is the start of the baseline. |
+| `ui.draw_retained(cx, layer, xf)` | A whole [retained layer](#retained-layers). |
+
+```odin
+if ui.canvas(cx, {w = ui.px(200), h = ui.px(120), bg = BACKGROUND}) {
+	ui.draw_rect(cx, {{16, 16}, {96, 64}}, FOCUS, radius = 6)
+	ui.draw_rect(cx, {{112, 16}, {184, 64}}, {}, radius = 6, border = MUTED, border_w = 1)
+	ui.draw_line(cx, {16, 96}, {184, 96}, 1, MUTED)
+}
+```
+
+A canvas has the style of any box, so it takes a size, a background, and a border. Calling a drawing procedure outside a canvas stops the program.
+
+### Text
+
+`ui.draw_text_run` takes a shaped run. For a few strings, shape them in the frame with the window's text system. The run it returns lasts until the frame ends.
+
+```odin
+axis_label :: proc(cx: ^ui.Context, name: string, at: [2]f32) {
+	if name == "" {return}
+	run := text.shape_cached(cx.desc.text_system, name, .Mono)
+	if run != nil {ui.draw_text_run(cx, run, at, 12, MUTED)}
+}
+```
+
+For many labels, [shape each one once](#labels) and keep the run.
+
+### Boxes on top
+
+Children of a canvas are ordinary boxes. They are laid out inside it and painted above the drawing, which suits a legend or a toolbar.
+
+```odin
+if ui.canvas(cx, {w = ui.grow(), h = ui.grow(), bg = BACKGROUND}) {
+	axis_label(cx, "origin", {8, 20})
+	if ui.h_flex(cx, {pad = ui.pad_all(8), gap = 12, bg = BACKGROUND}) {
+		ui.label(cx, fmt.tprintf("%d notes", len(b.notes)), {text_size = 12, text_color = MUTED})
+	}
+}
+```
+
+## Input
+
+A canvas senses nothing until you ask. Call `ui.interact` inside it with the senses you need. The signal's `rect` is where the last layout put the canvas, so `s.pointer - s.rect.min` is the pointer in canvas pixels.
+
+| Sense | Signal fields |
+| --- | --- |
+| `.Hover` | `hovered`, `pointer` |
+| `.Click` | `pressed`, `clicked`, `double_clicked`, `right_clicked` |
+| `.Drag` | `dragging`, `drag_delta` |
+| `.Scroll` | `scroll`, `pinch` |
+
+## Pan and zoom
+
+A `draw.Camera` maps world units to canvas pixels. It is a value you own: an offset and a zoom stored as a base 2 logarithm, so the zero camera shows the world at 1 to 1. Pass its transform as `xf` and the drawing procedures take world units.
+
+```odin
+Note :: struct {
+	pos, size: [2]f32, // world units
+	color:     ui.Color,
+	name:      string,
+	label:     text.Shaped_Run, // shaped once, drawn at any zoom
+}
+
+Board :: struct {
+	camera:   draw.Camera,
+	notes:    []Note,
+	hovered:  int,
+	selected: int,
+}
+
+board :: proc(cx: ^ui.Context, b: ^Board) {
+	if ui.canvas(cx, {w = ui.grow(), h = ui.grow(), bg = BACKGROUND}) {
+		s := ui.interact(cx, {.Hover, .Click, .Drag, .Scroll})
+		local := s.pointer - s.rect.min // the pointer in canvas pixels
+
+		b.camera.offset += s.drag_delta
+		if zoom := s.pinch - s.scroll.y / 400; zoom != 0 {
+			draw.camera_zoom_at(&b.camera, local, zoom, min_log2 = -4, max_log2 = 3)
+		}
+
+		world := draw.camera_to_world(b.camera, local)
+		xf := draw.camera_xform(b.camera)
+		b.hovered = -1
+		for note, i in b.notes {
+			inside := world.x >= note.pos.x && world.y >= note.pos.y && world.x < note.pos.x + note.size.x && world.y < note.pos.y + note.size.y
+			if s.hovered && inside {b.hovered = i}
+			ui.draw_rect(cx, {note.pos, note.pos + note.size}, note.color, radius = 6, xf = xf)
+		}
+		if s.clicked {b.selected = b.hovered}
+		if b.selected >= 0 {
+			note := b.notes[b.selected]
+			ui.draw_rect(cx, {note.pos - 3, note.pos + note.size + 3}, {}, radius = 8, border = FOCUS, border_w = 2, xf = xf)
+		}
+	}
+}
+```
+
+Start with `hovered` and `selected` at -1.
+
+| Procedure | Does |
+| --- | --- |
+| `draw.camera_xform(c)` | The transform to pass as `xf`. |
+| `draw.camera_to_world(c, point)` | A canvas point in world units. Use it for picking. |
+| `draw.camera_to_canvas(c, point)` | A world point in canvas pixels. |
+| `draw.camera_zoom_at(&c, pivot, delta_log2, min_log2, max_log2)` | Zooms and keeps the world point under `pivot` where it is. |
+| `draw.camera_visible(c, viewport)` | The world rectangle a canvas of that size shows. |
+| `draw.camera_scale(c)` | Canvas pixels per world unit. |
+
+Under a transform, a rectangle and its radius scale with the zoom. A border and a line keep their width in screen pixels, so outlines stay crisp at every zoom.
+
+A touchpad pinch arrives as `s.pinch` on macOS. On Windows it arrives as a scroll with Ctrl held, which is also what Ctrl and the wheel send. The sample sums both, so it zooms with either.
+
+### Units
+
+The types keep the two sides of the camera apart. A value from a signal, such as `s.pointer`, is a `ui.Logical` in window coordinates. The drawing procedures take plain `[2]f32` and `draw.Rect`. The compiler rejects one where the other is expected. Convert a pointer position with `draw.camera_to_world`, or with `[2]f32(local)` when you draw in canvas pixels.
+
+### Picking
+
+Odgx does not know what you drew, so finding the item under the pointer is your code. The sample tests every note, which is fine for a few hundred. For a large drawing, keep a spatial index. The graph view example uses a grid of cells and tests only the cell under the pointer.
+
+## Retained layers
+
+Recording 50,000 rectangles in every frame would cost time in every frame. A retained layer holds instances on the GPU across frames. A frame draws the whole layer with one command, and a pan or a zoom changes one transform.
+
+Layers live in a `draw.Retained_Store`. Create the store, hand it to the host, and create your layers in it.
+
+```odin
+main :: proc() {
+	store: draw.Retained_Store
+	draw.retained_store_init(&store)
+	defer draw.retained_store_destroy(&store)
+
+	theme := ui.Theme{colors = {background = BACKGROUND, text = MUTED}, metrics = {text_base = 14}}
+	h: host.Host
+	if err := host.init(&h, {app_name = "plot", theme = &theme, store = &store}); err != nil {
+		fmt.eprintln("cannot start:", err)
+		return
+	}
+	defer host.destroy(&h)
+
+	p: Plot
+	if !plot_init(&p, &store, 100_000) {
+		fmt.eprintln("cannot allocate the layer")
+		return
+	}
+	defer draw.retained_destroy(&store, p.points)
+
+	if _, err := host.open_window(&h, {title = "Plot"}, &p, plot); err != nil {
+		fmt.eprintln("cannot open a window:", err)
+		return
+	}
+	if err := host.run(&h); err != nil {
+		fmt.eprintln("stopped:", err)
+	}
+}
+```
+
+A layer has a fixed capacity, set when it is created. Fill it with instances built by `draw.rect_instance` and `draw.line_instance`, in world units.
+
+```odin
+Plot :: struct {
+	store:  ^draw.Retained_Store,
+	points: draw.Retained,
+	count:  int,
+	camera: draw.Camera,
+}
+
+plot_init :: proc(p: ^Plot, store: ^draw.Retained_Store, capacity: int) -> bool {
+	layer, err := draw.retained_create(store, capacity)
+	if err != .None {return false}
+	p.store, p.points = store, layer
+	return true
+}
+
+// Main thread only. Appends one small square per position.
+plot_add :: proc(p: ^Plot, positions: [][2]f32, color: ui.Color) {
+	instances := make([]draw.Instance, len(positions), context.temp_allocator)
+	for pos, i in positions {
+		instances[i] = draw.rect_instance({pos - 2, pos + 2}, color, radius = 2)
+	}
+	draw.retained_write(p.store, p.points, p.count, instances)
+	p.count += len(instances)
+}
+
+plot :: proc(cx: ^ui.Context, p: ^Plot) {
+	if ui.canvas(cx, {w = ui.grow(), h = ui.grow(), bg = BACKGROUND}) {
+		s := ui.interact(cx, {.Drag, .Scroll})
+		p.camera.offset += s.drag_delta
+		if zoom := s.pinch - s.scroll.y / 400; zoom != 0 {
+			draw.camera_zoom_at(&p.camera, s.pointer - s.rect.min, zoom)
+		}
+		ui.draw_retained(cx, p.points, draw.camera_xform(p.camera))
+	}
+}
+```
+
+| Procedure | Does |
+| --- | --- |
+| `draw.retained_create(&store, capacity)` | Allocates a layer. Returns its handle and an error. |
+| `draw.retained_write(&store, layer, first, instances)` | Copies instances in at `first`. It overwrites or appends, and never leaves a gap. |
+| `draw.retained_truncate(&store, layer, count)` | Shrinks the layer to its first `count` instances. |
+| `draw.retained_destroy(&store, layer)` | Frees the layer. |
+
+Things to know about layers:
+
+- **Main thread only.** A background thread can build the instances and send them over. The write itself happens on the main thread and is a copy. [Background work](/guides/background-work) shows the pattern.
+- **Only what changed is uploaded.** The store keeps a copy of each layer and sends the written range to the GPU before the next draw.
+- **A store holds 64 layers.** A layer does not grow, so size it for the most it will hold.
+- **Coordinates have a precision limit.** Keep the largest coordinate times the largest zoom scale under about two million, or shapes start to jitter by a fraction of a pixel. A debug build checks this.
+
+## Labels
+
+A label on a zoomable canvas should be shaped once, not in every frame. Shaping gives a `text.Shaped_Run` that does not depend on size or zoom. Keep it with the item.
+
+```odin
+label_notes :: proc(notes: []Note, fonts: ^text.Font_Set) {
+	shaper := text.shaper_create(fonts)
+	defer text.shaper_destroy(&shaper)
+	for &note in notes {
+		note.label = text.shape(&shaper, note.name, .Mono)
+	}
+}
+
+free_labels :: proc(notes: []Note) {
+	for &note in notes {text.shaped_run_destroy(&note.label)}
+}
+```
+
+A shaper belongs to one thread, and the font set can be shared, so this can run on a background thread. It needs the font set, which means your application loads the fonts and passes them as `host.Desc.fonts`. See [Styling](/guides/styling#fonts).
+
+Draw labels only where they can be read. Skip them below a zoom level, and skip the items outside the visible rectangle.
+
+```odin
+visible_labels :: proc(cx: ^ui.Context, b: ^Board, viewport: ui.Logical) {
+	if b.camera.zoom_log2 < -0.7 {return}
+	visible := draw.camera_visible(b.camera, viewport)
+	xf := draw.camera_xform(b.camera)
+	for &note in b.notes {
+		shown := draw.rect_intersect(draw.Rect{note.pos, note.pos + note.size}, visible)
+		if shown.min.x >= shown.max.x || shown.min.y >= shown.max.y {continue}
+		ui.draw_text_run(cx, &note.label, note.pos + {10, 28}, 13, MUTED, xf = xf)
+	}
+}
+```
+
+Text drawn under a transform uses distance field glyphs. A continuous zoom reuses the same glyphs and never rasterizes a new size. The size is then in world units, so the label scales with the drawing. The run must stay where it is until the frame is painted, which is why the loop takes each note by reference.
+
+## Why a large drawing stays out of the widget tree
+
+Boxes are for chrome: tens to a few thousand per frame, each with layout, hit testing, and state. A node of a graph needs none of that. As a box, each of 50,000 nodes would be built, laid out, and painted in every frame, and a frame holds 16,384 boxes at most.
+
+On a canvas the nodes are instances in a retained layer. The graph view example draws 50,000 nodes and 150,000 edges as two layers under one camera, adds labels for the nodes on screen, and draws the hover outline as one more rectangle.
+
+## Limits
+
+- A canvas records at most 262,144 items in a frame, not counting what its retained layers hold. Raise it with `max_instances` in `host.Desc.limits`.
+- A transform has a uniform scale and an offset. There is no rotation.
+- There is no image drawing yet.
+
+## Next
+
+- [Background work](/guides/background-work) loads data on another thread and wakes the window.
+- [`examples/graph_view`](https://github.com/Stephanvs/odgx/blob/main/odgx/examples/graph_view/graph_view.odin) is the complete program: loader thread, retained layers, labels, and picking.
+- [`ui/canvas.odin`](https://github.com/Stephanvs/odgx/blob/main/odgx/ui/canvas.odin) and [`draw/camera.odin`](https://github.com/Stephanvs/odgx/blob/main/odgx/draw/camera.odin) hold the procedures on this page.

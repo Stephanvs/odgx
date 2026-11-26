@@ -1,0 +1,374 @@
+---
+title: Testing
+description: Drive a build procedure with synthetic input and no window, find controls by role and name, compare outlines and pixels, and script a whole program.
+---
+
+The `uitest` package runs your build procedure with no window, no GPU, and no OS. It calls the same frame procedure the host calls, with input the test makes up, and lets the test read the result: your own state, and the tree of boxes the person would have seen.
+
+```odin
+@(test)
+a_click_counts :: proc(t: ^testing.T) {
+	theme := counter.theme()
+	h: uitest.Harness
+	uitest.init(&h, {size = {420, 260}, theme = &theme})
+	defer uitest.destroy(&h)
+	app: counter.App
+
+	uitest.run(&h, &app, counter.build) // the first frame gives the input a layout to land on
+	button, found := uitest.find(&h, {role = .Button, name = "Count"})
+	if !testing.expect(t, found) {return}
+	testing.expect_value(t, button.text, "Clicked 0 times")
+
+	uitest.click(&h, button)
+	uitest.run(&h, &app, counter.build)
+	testing.expect_value(t, app.clicks, 1)
+
+	button, _ = uitest.find(&h, {role = .Button, name = "Count"})
+	testing.expect_value(t, button.text, "Clicked 1 times")
+}
+```
+
+## Set up
+
+Keep the build procedure in a package of its own, apart from `main`, so a test package can import it. This guide tests the window below.
+
+```odin
+package counter
+
+import "core:fmt"
+import "odgx:ui"
+
+PAPER :: ui.Color{249, 247, 237, 255}
+INK   :: ui.Color{27, 55, 44, 255}
+RULE  :: ui.Color{188, 194, 175, 255}
+FERN  :: ui.Color{44, 103, 73, 255}
+
+App :: struct {
+	clicks: int,
+	name:   ui.Text_Field,
+	notify: bool,
+}
+
+theme :: proc() -> ui.Theme {
+	return {colors = {background = PAPER, text = INK, icon = INK, border = RULE}, metrics = {text_base = 15, icon_size = 15}}
+}
+
+build :: proc(cx: ^ui.Context, app: ^App) {
+	if ui.v_flex(cx, {w = ui.grow(), h = ui.grow(), pad = ui.pad_all(16), gap = 12}) {
+		ui.text_field(cx, &app.name, "Your name", style = {
+			w = ui.grow(), h = ui.px(32), pad = ui.pad_xy(8, 0), align = .Center, border_w = 1,
+		}, paint = {caret = INK, caret_width = 2, selection = RULE, placeholder = RULE})
+
+		button: ui.Signal
+		if ui.button(cx, "Count", &button, {h = ui.px(32), pad = ui.pad_xy(12, 0), align = .Center, border_w = 1}) {
+			ui.label(cx, fmt.tprintf("Clicked %d times", app.clicks))
+		}
+		if button.clicked {app.clicks += 1}
+
+		notify: ui.Signal
+		if ui.checkbox(cx, "Notify me", &app.notify, &notify, {h = ui.px(28), gap = 8, align = .Center}) {
+			ui.divider(cx, {w = ui.px(14), h = ui.px(14), border_w = 1, bg = FERN if app.notify else PAPER})
+			ui.label(cx, "Notify me")
+		}
+	}
+}
+```
+
+The test package imports it and the harness.
+
+```odin
+package counter_test
+
+import "core:testing"
+import "odgx:ui"
+import "odgx:uitest"
+import counter "../counter"
+```
+
+Run the tests with the collection flag your build uses.
+
+```sh
+odin test src/counter_test -collection:odgx=vendor/odgx/odgx
+```
+
+## The harness
+
+`uitest.init` prepares a `uitest.Harness` from a `uitest.Desc`. Every field has a default.
+
+| Field | Meaning | When omitted |
+| --- | --- | --- |
+| `size` | The window's client area. | 1280 by 800. |
+| `scale` | Physical pixels per logical pixel. | 1. |
+| `theme` | Your `ui.Theme`. | Every setting zero. |
+| `keymap` | Your `ui.Keymap`. | The default bindings. |
+| `os` | Whose conventions apply, such as what `mod` means. | Windows. |
+| `fonts` | Your font set. | The embedded fonts only. |
+| `icon_font` | Your icon font, added to the harness's own fonts. | None. |
+| `store` | Your retained store, for a canvas with layers. | An internal one. |
+| `frame_ms` | How far each frame moves the clock. | One sixtieth of a second. |
+
+By default the harness loads the embedded fonts with no fallback to the fonts of the OS, so a layout comes out the same on every machine.
+
+The harness points into itself, so it stays where it is until `uitest.destroy`. A fixture keeps the setup in one place.
+
+```odin
+Fixture :: struct {
+	theme: ui.Theme,
+	h:     uitest.Harness,
+	app:   counter.App,
+}
+
+fixture_init :: proc(f: ^Fixture) {
+	f.theme = counter.theme()
+	uitest.init(&f.h, {size = {420, 260}, theme = &f.theme})
+	step(f)
+}
+
+fixture_destroy :: proc(f: ^Fixture) {
+	uitest.destroy(&f.h)
+}
+
+step :: proc(f: ^Fixture) -> ui.Frame_Result {
+	return uitest.run(&f.h, &f.app, counter.build)
+}
+```
+
+## Queue input, then run
+
+The input procedures only queue events. `uitest.run` then runs frames until the queue is empty, one frame per click or key press, as the host would, and returns the result of the last frame. It always runs at least one frame.
+
+| Procedure | Queues |
+| --- | --- |
+| `uitest.click(&h, node, button)` | A move to the center of a node, a press, and a release. |
+| `uitest.click_at(&h, pos, button)` | The same at a position. |
+| `uitest.pointer_move(&h, pos)` | A pointer move. |
+| `uitest.key(&h, chord)` | A chord in keymap syntax: `"tab"`, `"mod-shift-p"`, `"ctrl-k ctrl-o"`. |
+| `uitest.type_text(&h, text)` | One key press per character, as a US keyboard types it. |
+| `uitest.scroll(&h, pos, delta)` | A scroll at a position. A positive `y` scrolls the content up. |
+| `uitest.resize(&h, size, scale)` | A new window size, and a new scale when given. |
+| `uitest.send(&h, event)` | Any `ui.Event`, for what the helpers do not cover: an input method, a file drop, a pinch. |
+
+```odin
+@(test)
+typing_fills_the_field :: proc(t: ^testing.T) {
+	f: Fixture
+	fixture_init(&f)
+	defer fixture_destroy(&f)
+
+	field, _ := uitest.find(&f.h, {role = .Text_Field, name = "Your name"})
+	uitest.click(&f.h, field)
+	uitest.type_text(&f.h, "Ada")
+	step(&f)
+	testing.expect_value(t, ui.text_field_string(&f.app.name), "Ada")
+
+	uitest.key(&f.h, "mod-a")
+	uitest.key(&f.h, "backspace")
+	step(&f)
+	testing.expect_value(t, ui.text_field_string(&f.app.name), "")
+}
+```
+
+Events queued before one `run` behave as a person's fast input does: each is routed against the frame the one before it built. A shortcut that opens a palette, followed by typed characters, puts the characters in the palette.
+
+## Find controls
+
+`uitest.find` returns the first box of the last frame that matches a `uitest.Query`. `uitest.find_all` returns every match. An empty field of the query matches anything.
+
+| Query field | Matches |
+| --- | --- |
+| `role` | The role: `.Button`, `.Text_Field`, `.Checkbox`, `.List_Item`, `.Dialog`, and the rest of `ui.Role`. |
+| `name` | The accessible name, exactly. |
+| `contains` | A substring of the text of the box and everything inside it. |
+| `within` | The box has an ancestor with this role. |
+
+A `uitest.Node` describes the box in the terms a test cares about.
+
+| Node field | Meaning |
+| --- | --- |
+| `role`, `name` | What the control is and what it is called. |
+| `text` | Every label inside the box, joined with spaces. |
+| `rect` | Where layout put it, in logical pixels. |
+| `focused`, `hovered` | Its interaction state. |
+| `checked`, `selected`, `expanded`, `highlighted`, `disabled` | Its control state. |
+| `range_value`, `indeterminate` | The value and bounds of a slider or a progress bar. |
+| `id` | Its identity. |
+
+A node is a copy taken from one frame. Find the control again after the next `run`.
+
+```odin
+@(test)
+the_keyboard_reaches_every_control :: proc(t: ^testing.T) {
+	f: Fixture
+	fixture_init(&f)
+	defer fixture_destroy(&f)
+
+	uitest.key(&f.h, "tab") // the field
+	uitest.key(&f.h, "tab") // the button
+	step(&f)
+	button, _ := uitest.find(&f.h, {role = .Button, name = "Count"})
+	testing.expect(t, button.focused)
+
+	uitest.key(&f.h, "space")
+	step(&f)
+	testing.expect_value(t, f.app.clicks, 1)
+
+	uitest.key(&f.h, "tab") // the checkbox
+	uitest.key(&f.h, "space")
+	step(&f)
+	check, _ := uitest.find(&f.h, {role = .Checkbox, name = "Notify me"})
+	testing.expect(t, check.checked)
+	testing.expect(t, f.app.notify)
+}
+```
+
+Finding by role and name is what makes these tests survive a restyle. The test above does not know where the button is or what it looks like.
+
+## What every test checks for you
+
+The harness turns on the checks of the UI core, and a frame that reports a finding ends the test with the call site to fix.
+
+- **A build that is not repeatable.** A settled frame is built once more, and it must describe the same window. Work outside `if !ui.settling(cx)`, a clock of your own, or a random number breaks that. See [Background work](/guides/background-work#work-in-the-build-once-per-frame).
+- **A control with no name.** A box that can be focused and clicked needs a name.
+
+## Time
+
+The harness has a clock of its own. Each frame moves it by `frame_ms`, and `uitest.advance(&h, ms)` moves it without running a frame. Use it for a tooltip delay, a chord timeout, or a timer of your own made with `ui.request_frame_at`. Your build procedure sees the same clock through `ui.now_ns`.
+
+Two clicks queued before one `run` are a double click, because they carry the same time. An `advance` between them pulls them apart.
+
+## Idle
+
+A frame result says what the window asks for next. A test can assert that a window at rest asks for nothing.
+
+```odin
+@(test)
+an_idle_window_asks_for_no_frames :: proc(t: ^testing.T) {
+	f: Fixture
+	fixture_init(&f)
+	defer fixture_destroy(&f)
+
+	r := step(&f) // nothing happened since the frame before
+	testing.expect(t, !r.next.asap, "no animation is running")
+	testing.expect_value(t, r.next.deadline_ns, i64(0))
+	testing.expect(t, !r.present, "an unchanged frame is not presented again")
+}
+```
+
+## The clipboard and dialogs
+
+The harness keeps a clipboard in memory. Read it with `uitest.clipboard(&h)` after a copy, and fill it with `uitest.set_clipboard(&h, text)` before a paste. It never touches the clipboard of the OS.
+
+A file dialog request waits in the harness for the test to answer. [File dialogs](/guides/dialogs#test-a-dialog) shows how.
+
+## Outlines
+
+`uitest.dump_tree` writes the last frame as an indented outline, one box per line, with roles, names, rectangles, and state.
+
+```
+Window [0 0 420 260]
+  Group [0 0 420 260]
+    Text_Field "Your name" [16 16 388 32] focused
+      Group [24 22.25 372 19.5]
+        Label "Your name" [24 22.25 71.97 19.5]
+    Button "Count" [16 60 127.01 32] hovered
+      Label "Clicked 0 times" [28 66.25 103.01 19.5]
+    Checkbox "Notify me" [16 104 87.39 28]
+      None [16 111 14 14]
+      Label "Notify me" [38 108.25 65.39 19.5]
+```
+
+A rectangle is x, y, width, and height in logical pixels. Check a whole window by comparing the outline with a file in your repository, as [`examples/hello_test`](https://github.com/Stephanvs/odgx/blob/main/odgx/examples/hello_test/headless_test.odin) does. A person can read the difference, and so can a coding agent.
+
+```odin
+OUTLINE :: `Window [0 0 420 260]
+  Group [0 0 420 260]
+`
+
+@(test)
+the_outline_starts_with_the_window :: proc(t: ^testing.T) {
+	f: Fixture
+	fixture_init(&f)
+	defer fixture_destroy(&f)
+
+	got := uitest.dump_tree(&f.h, context.temp_allocator)
+	testing.expect(t, strings.has_prefix(got, OUTLINE), got)
+}
+```
+
+## Pixels
+
+`uitest.last_draw` returns the draw list of the last frame, ready to render. `gpu.reference_render` draws it on the CPU, with no GPU at all, and `gpu.capture_list` draws it on a software GPU device. Both return an image you can probe or save.
+
+```odin
+@(test)
+the_window_renders :: proc(t: ^testing.T) {
+	f: Fixture
+	fixture_init(&f)
+	defer fixture_destroy(&f)
+
+	img, err := gpu.reference_render(uitest.last_draw(&f.h), nil)
+	if !testing.expect_value(t, err, gpu.Error.None) {return}
+	defer delete(img.pixels)
+	testing.expect_value(t, [2]int{img.width, img.height}, [2]int{420, 260})
+
+	os.make_directory_all("build/captures")
+	testing.expect(t, png.save_to_file("build/captures/counter.png", &img) == nil)
+}
+```
+
+This test imports `core:image/png`, `core:os`, and `odgx:gpu`. The second argument is the retained store, for a window whose canvas draws retained layers.
+
+`uitest.dump_draw` writes the same draw list as text, one primitive per line, for a test that asserts on what was drawn without rendering it.
+
+## Script a whole program
+
+`uitest` tests a build procedure. To drive the real program, with its window, the platform layer, and the GPU, give the host a script. The host injects the script's events into the first window and ignores real input while it plays.
+
+```
+# Two clicks on the button, then a capture.
+wait 300
+click 210 146
+click 210 146
+move 10 10
+wait 500
+capture hello.png
+quit
+```
+
+| Command | Does |
+| --- | --- |
+| `wait <ms>` | Lets time pass. |
+| `move <x> <y>` | Moves the pointer. |
+| `click <x> <y>` | Moves there, presses, and releases. |
+| `down <x> <y>`, `up <x> <y>` | A press or a release, for a drag. |
+| `scroll <x> <y> <dx> <dy>` | A scroll at a position. A positive `dy` scrolls the content up. |
+| `type <text>` | Types the rest of the line. |
+| `key <chord>` | A chord in keymap syntax. |
+| `capture <file>` | Writes the presented frame as a PNG. |
+| `dialog <path>`, `dialog-cancel` | Answers a file dialog request. |
+| `quit` | Stops the program. |
+
+Positions are logical pixels in the window. Blank lines and lines that start with `#` are ignored.
+
+The script is set through the environment, with the folder for its captures. `ODGX_HIDDEN=1` keeps the window off the screen while it runs and draws as usual. With `ODGX_CAPTURE` set, the host also writes every frame it presents to that folder.
+
+```sh
+ODGX_HIDDEN=1 ODGX_SCRIPT=scripts/hello.txt ODGX_CAPTURE=build/captures build/hello
+```
+
+```powershell
+$env:ODGX_HIDDEN = "1"
+$env:ODGX_SCRIPT = "scripts\hello.txt"
+$env:ODGX_CAPTURE = "build\captures"
+.\build\hello.exe
+```
+
+`ODGX_RECORD=<file>` writes the input of a real session in the same format, which is a quick way to start a script. [Environment variables](/reference/environment) lists every switch.
+
+A script names positions, not controls, so it breaks when the layout moves. Use `uitest` for behavior, and a script for what only the real program can show: the platform layer, the GPU backend, and startup.
+
+## Next
+
+- [`examples/workbench_test`](https://github.com/Stephanvs/odgx/blob/main/odgx/examples/workbench_test/headless_test.odin) tests a command palette, a context menu, and a filtered list.
+- [`tests/ui`](https://github.com/Stephanvs/odgx/tree/main/odgx/tests/ui) holds the tests of every control, which show each input helper in use.
+- [`uitest/uitest.odin`](https://github.com/Stephanvs/odgx/blob/main/odgx/uitest/uitest.odin) is the whole harness in one file.

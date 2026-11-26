@@ -1,0 +1,137 @@
+---
+title: Platforms and status
+description: What odgx runs on, which checks pass on each platform, what still waits for a person, and what is left out on purpose.
+---
+
+The same application code runs on Windows, macOS, and Linux. This page says what is underneath on each, how far each has been checked, and what odgx does not do. The status is the one recorded in the repository's plan on 2026-11-25.
+
+## At a glance
+
+| | Windows | macOS | Linux |
+| --- | --- | --- | --- |
+| Windowing | Odgx's own Win32 layer | Odgx's own AppKit layer | SDL3, on Wayland or X11 |
+| GPU | Direct3D 11 | Metal | OpenGL 3.3 core |
+| Shaders | HLSL, compiled ahead and embedded | Metal, compiled ahead and embedded | GLSL, compiled by the driver at startup |
+| File and folder dialogs | Yes | Not yet | Not yet |
+| Checked on | The development machine | A MacBook Air with an M2 | A NixOS machine with no graphical session |
+| Automated checks | Pass | Pass | Pass |
+| Checks by a person at the machine | Some open | Open | Open |
+
+Text is the same on all three: one shaper, one rasterizer, and the same two embedded fonts, with the fonts of each OS behind them as fallback.
+
+The work is planned as milestones. M0 to M9 built the library on Windows, M10 is the macOS port, and M11 is the Linux port. All twelve are built.
+
+## Windows
+
+Every test package passes, including the tests of recovery from a lost GPU device, which run with a simulated loss. Every example builds, and `hello`, `workbench`, and `graph_view` run in hidden windows that a script drives.
+
+Measured on the development machine, in optimized builds:
+
+- The workbench scrolls its 100,000 rows at a median of 0.34 ms of CPU time per frame.
+- `graph_view` loads 50,000 nodes and 150,000 edges while it is panned and zoomed.
+- `hello` presents its first frame 44 to 46 ms after the process starts. A program draws that first frame on the software device and moves to the hardware device about 230 ms after the start, in a frame nobody sees change.
+
+**Not met yet.** The plan asks `graph_view` to stay under 4 ms of CPU time per frame while its loader streams. Runs on a quiet machine came in around 3 ms, but runs on a busy one still had frames over 4 ms, so the limit is not counted as met. On the software device those frames take about 50 ms.
+
+**Waiting for a person at the machine:**
+
+- A visible window that starts, and moves to the hardware device, without a flash.
+- A Japanese input method that shows its composition underlined and its candidate window at the caret. `@` on a German layout while a `ctrl-alt-q` binding exists, and `ctrl-z` on a Russian layout.
+- Copy and paste through the system clipboard. No test reads or writes it.
+- The Windows 11 snap layouts when the pointer rests on a custom maximize button.
+- Sharp text after a drag from a display at 100 percent to one at 150 percent, and a live resize with no black or stale edges.
+- A real device loss, and the folder dialog on a real desktop.
+
+The tests reach each of these paths with synthetic messages, a stand in, or a simulation. What is open is seeing them on a real desktop.
+
+**Limits you will notice:**
+
+- Every window has a dark frame and a dark system menu. A window description has no choice between light and dark.
+- A file or folder dialog has no file type filter, no save variant, and no default file name.
+- One line of the mouse wheel scrolls a fixed 20 logical pixels.
+
+## macOS
+
+The port ran on a MacBook Air with an M2, driven over SSH with every window hidden. The type check and every test package pass there, the simulated device loss included. The Metal pictures match their goldens, agree with the reference renderer within 1 level per channel, and differ from the Direct3D pictures by at most 2. Every example builds and runs hidden.
+
+**Not seen yet:**
+
+- A Japanese input method. The text input client passes a table of the calls an input method makes, but nobody has typed with a real one.
+- An animation paced by the refresh of a Mac display. The test machine's display slept, so the 50 ms timeout paced every animation.
+
+**Waiting for a person at a Mac:** the input method, the traffic lights in a custom title bar, a visible live resize, a drag between displays of different scale, the clipboard, a visible start, the cursor of a window that is not key, the display link going idle, and a held key.
+
+**Limits you will notice:**
+
+- There are no file or folder dialogs.
+- The program has no menu bar. Cmd+Q, Cmd+H, and Cmd+W do nothing unless your application binds them.
+- A Mac window closes, minimizes, and zooms through its own traffic lights, so `ui.caption_region` builds nothing there.
+- An input method cannot reconvert text that was already committed, and its candidate window sits at the caret.
+- A held key repeats. The menu of accented letters does not open.
+- The Metal shader library is built for macOS 13 and later, and has run only on macOS 27 on an M2.
+
+## Linux
+
+The port ran on a NixOS machine with no graphical session, on Mesa's software renderer, under Xvfb for X11 and a headless weston for Wayland. Every test package passes on both, the simulated device loss included, and every example builds. The OpenGL pictures are within 2 levels per channel of their Direct3D counterparts and of the reference renderer. `hello`, `workbench`, and `graph_view` run hidden under a script on both servers, and their X11 and Wayland captures are identical. Key names follow the US, German, French, and Russian layouts.
+
+**Waiting for a person at a Linux desktop:** GNOME on Wayland and on Xorg, fractional scaling, a drag between displays of different scale, an input method through IBus, the clipboard, and pacing on a real display. So far the examples have run under headless servers only.
+
+**Limits you will notice:**
+
+- There are no file or folder dialogs.
+- The refresh signal is a clock at the rate of the display mode, not the display's own signal.
+- The first frame waits for the OpenGL context. There is no software device to draw it earlier.
+- A lost OpenGL context is not detected. After a driver reset the window may stop drawing until the program restarts.
+- SDL3 reports no double click time, caret blink rate, drag threshold, or wheel setting, so odgx uses its own defaults.
+
+## Limits on every platform
+
+- **Text direction.** A line that mixes directions is laid out wrong. A right to left label is drawn from the left edge of its box, and the arrow keys in a text field move the caret in byte order.
+- **Text fields.** A `ui.Text_Field` holds one line of at most 512 bytes. Undo reaches back at most seven edits. Pasted line breaks are dropped.
+- **Glyphs.** An atlas holds 24,576 glyphs, counting a glyph once per size and position on the pixel grid. A frame that needs more does not draw the ones that do not fit.
+- **Borders under a camera.** The border width and corner radii of a rectangle scale with its transform, so a border in a retained layer grows thicker as the camera zooms in. Lines keep their width.
+- **A lost device** is recovered by creating a new one. When that fails three times in a row, `host.run` returns `Device_Lost`.
+- **Fixed capacities.** Boxes, state entries, and instances per frame have limits, set in `host.Desc.limits`. A debug build asserts at a limit. A release build drops what does not fit and goes on.
+
+## Left out on purpose
+
+These are decisions, not gaps waiting to be filled:
+
+- No retained widget objects.
+- No text style inheritance. A label takes its font, size, and color from its own style or from the theme.
+- No rotation in transforms.
+- No subpixel text.
+- No bundled icon set. Your application adds its own icon font.
+
+## Not built yet
+
+Each of these fits the design and waits for a caller that needs it:
+
+- An image widget, and color emoji.
+- A general scroll view on two axes.
+- Styled text runs, with a color and a weight per range, and a text editor of more than one line.
+- A native accessibility adapter. Every frame already records the role, name, rectangle, focus, and state of each control.
+- Save dialogs and file type filters, and any dialog on macOS and Linux.
+- Hot reload of the application.
+- A native Wayland layer in place of SDL3.
+
+## The milestones
+
+| | What it added |
+| --- | --- |
+| M0 | The toolchain, and the task runner that checks, tests, and builds |
+| M1 | The `draw` package, the Direct3D 11 backend, and the CPU reference renderer |
+| M2 | Text: fonts, shaping, rasterizing, the atlas |
+| M3 | The UI core with no window: boxes, layout, paint, and the test harness |
+| M4 | Input routing, signals, fades, the settle pass, the button, and the host |
+| M5 | Key bindings, focus, the text field, and input methods |
+| M6 | Overlays, menus, modals, tooltips, lists, tabs, and the title bar |
+| M7 | Scale changes, live resize, pacing by each display, and the software first start |
+| M8 | The canvas, retained layers, the camera, and wakers |
+| M9 | Several windows, and recovery from a lost device |
+| M10 | macOS: the AppKit layer and the Metal backend |
+| M11 | Linux: the SDL3 layer and the OpenGL backend |
+
+One planned step was dropped. A native text rasterizer for Windows would have followed M2. The portable rasterizer does not hint its glyphs, but it was judged crisp enough at 100 percent, so the native one was not built.
+
+The full record, with every measurement and every open check, is section 3 of [`docs/plan.md`](https://github.com/Stephanvs/odgx/blob/main/odgx/docs/plan.md).

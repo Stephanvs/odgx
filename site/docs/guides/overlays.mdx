@@ -1,0 +1,236 @@
+---
+title: Overlays
+description: Open context menus, modal dialogs, and tooltips, place them with a Float, and keep their open state in your own struct.
+---
+
+An overlay is a box that leaves the flow and paints above the window: a menu, a modal dialog, or a tooltip. Whether one is open is your application's state, a `ui.Popup` field. This guide shows how to open, place, and close each kind.
+
+```odin
+proof_actions :: proc(cx: ^ui.Context, app: ^App) {
+	trigger: ui.Signal
+	if ui.button(cx, "Proof actions", &trigger, {
+		h = ui.px(32), pad = ui.pad_xy(12, 0), align = .Center, cursor = .Pointer,
+		bg = PAPER, border = RULE, border_w = 1, hover = {bg = SURFACE},
+	}) {
+		ui.label(cx, "Proof actions")
+	}
+	if trigger.clicked {ui.popup_open(cx, &app.menu)}
+
+	if ui.context_menu(cx, &app.menu, ui.Float_Below{trigger.id}, {
+		dir = .Column, w = ui.px(176), pad = ui.pad_all(4), bg = PAPER, border = INK, border_w = 1,
+	}) {
+		ui.set_accessible_name(cx, "Proof actions")
+		if menu_action(cx, "Proof summary") {app.summary_open = true}
+		if menu_action(cx, "Close summary", disabled = !app.summary_open) {app.summary_open = false}
+	}
+}
+```
+
+`ui.context_menu` returns `false` and builds nothing while the popup is closed, so the call can sit anywhere in the build procedure.
+
+## Popup state
+
+```odin
+App :: struct {
+	menu:         ui.Popup,
+	reset_dialog: ui.Popup,
+	row_menu:     ui.Popup,
+	menu_row:     int,
+	summary_open: bool,
+	rows:         []string,
+}
+```
+
+A `ui.Popup` is closed when it is `nil`, its zero value. While it is open it holds where it opened and which box gets focus back.
+
+| Procedure | Does |
+| --- | --- |
+| `ui.popup_open(cx, &p)` | Opens the popup at the pointer and remembers which box has focus. |
+| `ui.popup_close(cx, &p)` | Closes it and gives focus back to that box. |
+| `ui.popup_is_open(p)` | Whether it is open. |
+| `ui.popup_anchor(p)` | The point where it opened, in window coordinates. |
+
+Odgx closes a popup itself on a press outside it, on Escape, and when a menu item is chosen. You close it the same way, with `popup_close`.
+
+```odin
+toggle_palette :: proc(cx: ^ui.Context, palette: ^ui.Popup) {
+	if ui.popup_is_open(palette^) {
+		ui.popup_close(cx, palette)
+	} else {
+		ui.popup_open(cx, palette)
+	}
+}
+```
+
+## Placement
+
+Each overlay takes a `ui.Float` that says where it goes.
+
+| Value | Places the overlay |
+| --- | --- |
+| `ui.Float_Below{anchor}` | Under the box with that id, such as `trigger.id`. |
+| `ui.Float_At_Point{point}` | With its top left corner at a point in window coordinates. |
+| `ui.Float_Window_Top_Center{}` | Centered in the window, one fifth of the way down. For dialogs. |
+
+An overlay that would leave the window is flipped to the other side of its anchor or moved back inside.
+
+## Context menus
+
+A menu is a `ui.context_menu` with `ui.menu_item` scopes inside. An item reports through a `ui.Menu_Item_Signal`: a signal plus `highlighted`, which is true for the item the keyboard or the pointer is on. You draw the item, highlight included.
+
+```odin
+menu_action :: proc(cx: ^ui.Context, name: string, disabled := false) -> bool {
+	item: ui.Menu_Item_Signal
+	if ui.menu_item(cx, name, &item, {w = ui.grow(), cursor = .Pointer}, disabled = disabled, id = name) {
+		if ui.h_flex(cx, {
+			w = ui.grow(), h = ui.px(32), pad = ui.pad_xy(8, 0),
+			bg = LIME if item.highlighted else PAPER,
+		}) {
+			ui.label(cx, name, {text_color = RULE if disabled else INK})
+		}
+	}
+	return item.clicked
+}
+```
+
+A click on an item, or Enter on the highlighted one, reports `clicked` and closes the menu.
+
+| Input | Effect |
+| --- | --- |
+| Up, Down | Move the highlight, wrapping and skipping disabled items. |
+| Home, End | Highlight the first or the last item. |
+| The pointer over an item | Highlights it. |
+| Enter, or a click | Chooses the item and closes the menu. |
+| Escape, or a press outside | Closes the menu. The outside press does nothing else. |
+
+The menu takes focus when it opens and Tab stays inside it. Closing it gives focus back.
+
+A disabled item shows and can be hovered, and cannot be highlighted or chosen. The arrow keys reach the first 64 items of a menu. The pointer reaches all of them.
+
+### A menu at the pointer
+
+`popup_open` records where the pointer is. Place the menu there with `ui.popup_anchor`.
+
+```odin
+row_list :: proc(cx: ^ui.Context, app: ^App) {
+	for name, i in app.rows {
+		if ui.h_flex(cx, {w = ui.grow(), h = ui.px(28), pad = ui.pad_xy(8, 0), hover = {bg = SURFACE}}, id = i) {
+			row := ui.interact(cx)
+			ui.label(cx, name)
+			if row.right_clicked {
+				app.menu_row = i
+				ui.popup_open(cx, &app.row_menu)
+			}
+		}
+	}
+	if ui.context_menu(cx, &app.row_menu, ui.Float_At_Point{ui.popup_anchor(app.row_menu)}, {
+		dir = .Column, w = ui.px(160), pad = ui.pad_all(4), bg = PAPER, border = INK, border_w = 1,
+	}) {
+		ui.set_accessible_name(cx, "Row actions")
+		if menu_action(cx, "Open") {open_row(app, app.menu_row)}
+		if menu_action(cx, "Copy name") {ui.clipboard_set(cx, app.rows[app.menu_row])}
+	}
+}
+```
+
+One menu serves every row. The application remembers which row it was opened for.
+
+## Modal dialogs
+
+`ui.modal` builds a backdrop that fills the window and a dialog on it. It takes two styles: the backdrop's, then the dialog's.
+
+```odin
+reset_dialog :: proc(cx: ^ui.Context, app: ^App) {
+	if ui.modal(cx, &app.reset_dialog, ui.Float_Window_Top_Center{}, {bg = SCRIM}, {
+		dir = .Column, w = ui.px(346), pad = ui.pad_all(24), gap = 14, bg = PAPER, border = INK, border_w = 1,
+	}) {
+		ui.set_accessible_name(cx, "Reset specimen?")
+		ui.label(cx, "Reset specimen?", {font = .Ui_Semibold, text_size = 24})
+		ui.label(cx, "Restore the original title, typeface, and inks.", {w = ui.grow(), wrap = true})
+		if ui.h_flex(cx, {w = ui.grow(), justify = .End, gap = 8}) {
+			cancel, reset: ui.Signal
+			if ui.button(cx, "Cancel", &cancel, dialog_button(PAPER)) {
+				ui.label(cx, "Cancel")
+			}
+			if ui.button(cx, "Reset", &reset, dialog_button(INK)) {
+				ui.label(cx, "Reset", {text_color = PAPER})
+			}
+			if cancel.clicked || reset.clicked {ui.popup_close(cx, &app.reset_dialog)}
+			if reset.clicked {app.summary_open = false}
+		}
+	}
+}
+```
+
+While a modal is open:
+
+- Nothing under it takes a click, a scroll, or a key.
+- Tab cycles inside the dialog. When it opens, its first focusable box takes focus.
+- Escape and a press on the backdrop close it.
+- Closing it, however that happens, gives focus back to the box that had it.
+
+A modal is how the workbench builds its command palette: a text field and a list inside a dialog.
+
+### A dialog opened from a menu
+
+Choosing a menu item closes the menu, which hands focus back to whatever had it before. A dialog opened by that item should hand focus back to the same place. Copy the menu's state before the item runs, and start the dialog from it.
+
+```odin
+menu := app.menu
+if menu_action(cx, "Reset specimen") {
+	// The item closed the menu. Start the dialog from the menu's state, so
+	// closing the dialog gives focus back to what had it before the menu.
+	app.reset_dialog = menu
+	ui.popup_open(cx, &app.reset_dialog)
+}
+```
+
+## Tooltips
+
+`ui.tooltip` shows its content once the pointer has rested on a box for a delay. Pass the id of that box, which a control's signal carries, the placement, and the delay in milliseconds. A tooltip has no popup state.
+
+```odin
+help: ui.Signal
+if ui.button(cx, "Help", &help, {w = ui.px(28), h = ui.px(28), align = .Center, justify = .Center}) {
+	ui.label(cx, "?")
+}
+if ui.tooltip(cx, help.id, ui.Float_Below{help.id}, 450, {bg = INK, pad = ui.pad_xy(10, 5)}) {
+	ui.label(cx, "Review or reset this specimen", {text_color = PAPER, text_size = 13})
+}
+```
+
+- While it waits, the tooltip sets a timer and asks for no frames, so a window with the pointer resting on it stays idle.
+- A tooltip takes no input and blocks none. The pointer over it still counts as over its target.
+- A press hides the tooltip until the pointer leaves the target.
+
+To place a tooltip near the pointer, use the signal's `pointer`.
+
+```odin
+pointer_tip :: proc(cx: ^ui.Context, target: ui.Signal, caption: string) {
+	if ui.tooltip(cx, target.id, ui.Float_At_Point{target.pointer + {0, 20}}, 500, {
+		bg = INK, pad = ui.pad_xy(8, 4), radius = 6,
+	}) {
+		ui.label(cx, caption, {text_color = PAPER, text_size = 12})
+	}
+}
+```
+
+## Naming an overlay
+
+A menu or a dialog has no caption argument. Give it a name with `ui.set_accessible_name` as the first call inside it, as the samples do. A [test](/guides/testing) finds it by that name and role.
+
+## How overlays take input
+
+Overlays are ordinary boxes in a higher layer. A menu or a dialog sits one layer above the scope that opened it, so a menu opened inside a dialog appears above the dialog. Tooltips sit in the top layer.
+
+Input is routed in paint order, topmost first. A menu blocks the pointer over itself, so the list under it sees neither hover nor press. That rule covers every overlay, which is why the order in which you build them does not matter. A window has 8 layers: the base, six for nested overlays, and one for tooltips.
+
+An overlay fades in over the theme's `hover_fade_ms`.
+
+The popup of a select is an overlay too. [Controls](/guides/controls#select) covers it, with its own state type.
+
+## Next
+
+- [Actions and keys](/guides/actions) binds a key to open a menu or a palette.
+- [`examples/gallery/proof_actions.odin`](https://github.com/Stephanvs/odgx/blob/main/odgx/examples/gallery/proof_actions.odin) holds the menu, the tooltip, and the dialog this guide is based on.
+- [`ui/overlay.odin`](https://github.com/Stephanvs/odgx/blob/main/odgx/ui/overlay.odin) declares `Popup` and the three overlays.

@@ -1,0 +1,92 @@
+---
+title: Examples
+description: The example programs in the odgx repository, what each one shows, how to run them, and the headless tests that drive the same programs.
+---
+
+The repository holds eleven example packages under [`odgx/examples`](https://github.com/Stephanvs/odgx/tree/main/odgx/examples). Seven are programs that open a window. Four are tests that drive one of those programs with no window. Reading them is the fastest way to see what application code looks like.
+
+## Run an example
+
+Run every command from the library folder, `odgx/`. In a project that holds odgx as a submodule, that is `vendor/odgx/odgx`.
+
+```sh
+mkdir -p build
+odin run examples/gallery -collection:odgx=. -out:build/gallery
+```
+
+On Windows, write `-out:build/gallery.exe`, and create the folder with `New-Item -ItemType Directory -Force build` in PowerShell.
+
+The flag `-collection:odgx=.` names the current folder `odgx`, which is what lets the examples write `import "odgx:ui"`.
+
+## The programs
+
+| Example | What it shows |
+| --- | --- |
+| [`hello`](https://github.com/Stephanvs/odgx/blob/main/odgx/examples/hello/hello.odin) | The smallest program: a window, a label, and a button that counts clicks. |
+| [`gallery`](https://github.com/Stephanvs/odgx/tree/main/odgx/examples/gallery) | Most of the controls, in a print specimen editor with its own look. |
+| [`workbench`](https://github.com/Stephanvs/odgx/blob/main/odgx/examples/workbench/workbench.odin) | Editor chrome in the manner of Zed, with a list of 100,000 rows and a command palette. |
+| [`graph_view`](https://github.com/Stephanvs/odgx/blob/main/odgx/examples/graph_view/graph_view.odin) | Pan and zoom over 50,000 nodes and 150,000 edges, loaded on a background thread. |
+| [`open_folder`](https://github.com/Stephanvs/odgx/blob/main/odgx/examples/open_folder/open_folder.odin) | Asks the OS for a folder and shows the answer. |
+| [`rects`](https://github.com/Stephanvs/odgx/blob/main/odgx/examples/rects/rects.odin) | One fixed scene drawn by the GPU backend, with no UI and no text. |
+| [`text`](https://github.com/Stephanvs/odgx/blob/main/odgx/examples/text/text.odin) | A type specimen drawn with the `text` and `draw` packages alone. |
+
+### hello
+
+The program the [Quickstart](/getting-started/quickstart) is modeled on. Its comments describe the shape every odgx program has. Start here.
+
+### gallery
+
+A print specimen editor called Type room. Its Type, Ink, and Glyphs tabs edit a title, change the ink and the paper, and mark glyphs as reviewed. It uses tabs, a text field, a slider, a checkbox, a toggle, a radio group, a select, a listbox, a list, a disclosure, a progress bar, a menu, a tooltip, and a modal dialog. The gallery supplies its own typography, colors, and control faces, so it is the place to see how an application gives the controls a look.
+
+### workbench
+
+An editor window with a custom title bar, a symbol panel with a filter field over a list of 100,000 symbols, a tab bar, a status bar, and a command palette that opens as a modal. Every command has a key binding. `mod-shift-p` opens the palette and `mod-p` focuses the filter, where `mod` is Ctrl on Windows and Linux and Cmd on macOS. It is the example to read for lists, actions, key bindings, overlays, and window chrome.
+
+### graph_view
+
+A canvas that pans and zooms over a graph while a background thread streams it in. The nodes and edges never enter the widget tree: the application records them into two retained GPU layers under a camera, and draws labels for the visible nodes only. It is the example to read for the canvas, retained layers, and waking a window from another thread. Build it with `-o:speed`:
+
+```sh
+odin run examples/graph_view -collection:odgx=. -o:speed -out:build/graph_view
+```
+
+### open_folder
+
+A window with one button. A click, or `mod-o`, asks the OS for a folder. The window keeps drawing while the dialog is open, and the answer arrives in a later frame. File and folder dialogs work on Windows only for now.
+
+### rects and text
+
+These two do not use the `ui` package or the host. `rects` opens a window and draws one scene of rounded rectangles, borders, shadows, a clip, and a transform straight through the GPU backend. `text` draws a type specimen: the UI font at four sizes, the code font with its ligatures, a wrapped paragraph, icons, and lines of Chinese and Japanese through the fallback fonts of the OS. Both take `--capture <png>` and write what they drew to a file instead of staying open.
+
+## The tests
+
+Each of these packages imports an example and drives its build procedure with synthetic input. There is no window, no GPU, and no OS in the loop.
+
+| Test package | Drives |
+| --- | --- |
+| [`hello_test`](https://github.com/Stephanvs/odgx/blob/main/odgx/examples/hello_test/headless_test.odin) | `hello`: clicks the button, checks the count, and compares the frame's outline with a checked in one. |
+| [`gallery_test`](https://github.com/Stephanvs/odgx/blob/main/odgx/examples/gallery_test/headless_test.odin) | `gallery`: works its tabs, select, tooltip, and dialog, and checks the proof they change. |
+| [`workbench_test`](https://github.com/Stephanvs/odgx/blob/main/odgx/examples/workbench_test/headless_test.odin) | `workbench`: runs a palette command from the keyboard, copies a name through the context menu, filters the list, and checks that an idle window asks for no frames. |
+| [`graph_view_test`](https://github.com/Stephanvs/odgx/blob/main/odgx/examples/graph_view_test/headless_test.odin) | `graph_view`, with its real loader thread streaming the graph: hovers a node while a drag pans and a scroll zooms. |
+
+Run one with `odin test`:
+
+```sh
+odin test examples/hello_test -collection:odgx=. -out:build/test-hello_test
+```
+
+The [testing guide](/guides/testing) explains the harness these tests use.
+
+## Shared styles
+
+Three files directly in `examples/` form a package of their own, `example_style`. It holds the One Dark colors and sizes that `hello`, `workbench`, `graph_view`, and `open_folder` share, a text field with the editor look, and a helper that draws the keys of a binding. It is application code, not part of the library: your application writes its own.
+
+## Run an example without showing it
+
+Every example that uses the host can run hidden and replay a script, which is how the captures on this site were made:
+
+```sh
+ODGX_HIDDEN=1 ODGX_SCRIPT=tools/linux/scripts/hello.txt ODGX_CAPTURE=build/captures build/hello
+```
+
+[Environment variables](/reference/environment) lists the variables and the script commands.

@@ -1,0 +1,248 @@
+---
+title: Background work
+description: Keep slow work off the build procedure, wake a window from another thread, and schedule frames with timers and animations.
+---
+
+A build procedure runs on the main thread, for every frame, and often twice in a frame. It must not block. This guide shows where slow work goes instead, how its results get back into the window, and how to ask for a frame later.
+
+```odin
+MAX_LINES_PER_FRAME :: 2_000
+
+feed_build :: proc(cx: ^ui.Context, feed: ^Feed) {
+	if !ui.settling(cx) {
+		for _ in 0 ..< MAX_LINES_PER_FRAME {
+			line, ok := chan.try_recv(feed.inbox)
+			if !ok {break}
+			append(&feed.lines, line)
+		}
+	}
+	if chan.len(feed.inbox) > 0 {
+		ui.request_frame(cx) // more is queued: come back at the next refresh
+	}
+
+	ui.label(cx, fmt.tprintf("%d lines", len(feed.lines)), {pad = ui.pad_all(8)})
+	if ui.uniform_list(cx, &feed.list, len(feed.lines), 22, style = {w = ui.grow(), h = ui.grow()}) {
+		for row in feed.list.visible.first ..< feed.list.visible.end {
+			if ui.list_item(cx, style = {w = ui.grow(), pad = ui.pad_xy(8, 0), align = .Center}, id = row) {
+				ui.label(cx, feed.lines[row])
+			}
+		}
+	}
+}
+```
+
+A thread reads the lines and sends them through a channel. The build takes what has arrived, a bounded amount per frame, and shows it.
+
+## When a frame runs
+
+The host calls a build procedure only when its window needs a frame. After the window's first frame, these are the reasons.
+
+| Reason | When |
+| --- | --- |
+| Input | Events are queued for the window: the pointer, a key, a scroll. |
+| Window | The window was resized, exposed, or moved to another display scale. |
+| Wake | Another thread rang the window's waker. |
+| Animation | The last frame asked for the next one: a fade is running, or `ui.request_frame` was called. |
+| Timer | A time the last frame asked for has come: a caret blink, a tooltip delay, or your `ui.request_frame_at`. |
+
+Without one of these, the host waits in the OS and the window draws nothing. Set `ODGX_TRACE=1` to print one line per frame with its reason. [Environment variables](/reference/environment) lists the rest.
+
+## Work on another thread
+
+Three parts make up the pattern.
+
+1. **A channel** carries the results. It belongs to your application.
+2. **A waker** tells the host that the window has something to show. It is a doorbell and carries no data.
+3. **The build procedure** drains the channel.
+
+```odin
+Feed :: struct {
+	inbox: chan.Chan(string), // lines the loader has read, owned by whoever holds them
+	lines: [dynamic]string,
+	list:  ui.List_State,
+}
+
+Loader :: struct {
+	out:   chan.Chan(string, .Send),
+	waker: ui.Waker,
+}
+
+// Runs on its own thread. It stands in for reading a large file.
+loader_main :: proc(l: ^Loader) {
+	for i in 0 ..< 100_000 {
+		line := fmt.aprintf("line %d", i)
+		if !chan.send(l.out, line) {
+			delete(line)
+			return // the window closed
+		}
+		ui.wake(l.waker)
+	}
+}
+```
+
+`host.waker` gives the waker of a window. Create the thread after the window is open, and stop it after `host.run` returns.
+
+```odin
+main :: proc() {
+	theme := ui.Theme{colors = {background = SURFACE, text = TEXT}, metrics = {text_base = 14}}
+	h: host.Host
+	if err := host.init(&h, {app_name = "feed", theme = &theme}); err != nil {
+		fmt.eprintln("cannot start:", err)
+		return
+	}
+	defer host.destroy(&h)
+
+	feed: Feed
+	inbox, inbox_err := chan.create(chan.Chan(string), 256, context.allocator)
+	if inbox_err != .None {
+		fmt.eprintln("cannot allocate the inbox")
+		return
+	}
+	feed.inbox = inbox
+	defer feed_destroy(&feed)
+
+	window, err := host.open_window(&h, {title = "Feed"}, &feed, feed_build)
+	if err != nil {
+		fmt.eprintln("cannot open a window:", err)
+		return
+	}
+
+	loader := Loader{out = chan.as_send(feed.inbox), waker = host.waker(&h, window)}
+	worker := thread.create_and_start_with_poly_data(&loader, loader_main)
+
+	if run_err := host.run(&h); run_err != nil {
+		fmt.eprintln("stopped:", run_err)
+	}
+
+	chan.close(feed.inbox) // a loader blocked on a full inbox gets a failed send and stops
+	thread.join(worker)
+	thread.destroy(worker)
+}
+```
+
+Things to know about wakers:
+
+- A `ui.Waker` is a small value. Copy it into any thread that needs it.
+- `ui.wake` is safe from any thread and allocates nothing.
+- Ringing a waker after its window closed does nothing.
+- Several rings before the next frame make one frame.
+
+A window that a frame opened with `ui.open_window` has no handle of its own. Its build procedure gets its waker through its context.
+
+```odin
+start_loader_for :: proc(h: ^host.Host, cx: ^ui.Context, feed: ^Feed) -> Loader {
+	window := host.window_of(h, cx)
+	return {out = chan.as_send(feed.inbox), waker = host.waker(h, window)}
+}
+```
+
+The channel in the sample holds 256 lines. When the loader is faster than the window, its `send` waits, so memory stays bounded.
+
+## Work in the build, once per frame
+
+A frame that consumed input is built a second time before it is shown, so that the frame on screen is never half updated. A build procedure therefore follows two rules.
+
+1. **React to input through signals and `ui.action`.** They report each event in the first pass only, so a reaction runs once.
+2. **Do work that is not a reaction to input under `if !ui.settling(cx)`.** Draining a channel and advancing a simulation are such work. `ui.settling` is true in the second pass.
+
+Everything else a build does is reading your state and describing boxes, which is safe to repeat. [Frames](/concepts/frames) explains the two passes.
+
+Keep the work bounded too. The sample takes at most 2,000 lines per frame and asks for another frame when more are waiting, so input is never stuck behind a long merge.
+
+A debug build and every [test](/guides/testing) check the rule: they build a settled frame once more, and report a build procedure that describes a different window the second time.
+
+## Ask for a frame later
+
+`ui.request_frame_at` asks for a frame when the frame clock reaches a time. The window sleeps until then, so waiting costs no frames.
+
+The request lasts for one frame. A build that still wants the wake up asks again each time it runs, and one that no longer wants it stops asking. The time you are waiting for is a field of your own state, and there is nothing to cancel.
+
+A debounce is the usual case: filter 150 milliseconds after the last keystroke.
+
+```odin
+DEBOUNCE_NS :: 150 * 1_000_000
+
+Search :: struct {
+	query:       ui.Text_Field,
+	names:       []string,
+	matches:     [dynamic]int,
+	refilter_at: i64, // the frame time to refilter at; 0 = nothing is pending
+}
+
+search_field :: proc(cx: ^ui.Context, s: ^Search) {
+	field := ui.text_field(cx, &s.query, "Search", style = {w = ui.grow(), h = ui.px(30), pad = ui.pad_xy(8, 0), align = .Center})
+	if field.changed {
+		s.refilter_at = ui.now_ns(cx) + DEBOUNCE_NS
+	}
+	if s.refilter_at != 0 {
+		if ui.now_ns(cx) >= s.refilter_at {
+			refilter(s)
+			s.refilter_at = 0
+		} else {
+			ui.request_frame_at(cx, s.refilter_at)
+		}
+	}
+	ui.label(cx, fmt.tprintf("%d matches", len(s.matches)))
+}
+```
+
+A message that clears itself works the same way.
+
+```odin
+STATUS_NS :: 3_000 * 1_000_000
+
+Status :: struct {
+	text:  string,
+	until: i64,
+}
+
+status_set :: proc(cx: ^ui.Context, status: ^Status, text: string) {
+	status.text = text
+	status.until = ui.now_ns(cx) + STATUS_NS
+}
+
+status_line :: proc(cx: ^ui.Context, status: ^Status) {
+	if status.text == "" {return}
+	if ui.now_ns(cx) >= status.until {
+		status.text = ""
+		return
+	}
+	ui.request_frame_at(cx, status.until)
+	ui.label(cx, status.text)
+}
+```
+
+### The frame clock
+
+`ui.now_ns` is the time of the frame: monotonic, in nanoseconds, and the same in both build passes. Read it, and not the clock of the OS, for anything on screen that depends on time. Both passes then describe the same window, and a test that moves its clock moves your application with it.
+
+## Animate
+
+The hover, pressed, and focus fades of a style animate on their own. For motion of your own, compute it from the frame clock and call `ui.request_frame` for as long as it runs. The next frame then comes with the display's next refresh.
+
+```odin
+PERIOD_NS :: 1_200 * 1_000_000
+
+loading_bar :: proc(cx: ^ui.Context, loading: bool) {
+	if !loading {return}
+	phase := f32(ui.now_ns(cx) % PERIOD_NS) / PERIOD_NS
+	if ui.progress(cx, "Loading", nil, {w = ui.px(200), h = ui.px(4), bg = TRACK}) {
+		ui.divider(cx, {w = ui.px(60), h = ui.grow(), margin = {0, 0, 0, 140 * phase}, bg = FILL})
+	}
+	ui.request_frame(cx) // keep drawing while the bar moves
+}
+```
+
+Stop asking when the motion ends. A window that keeps asking for frames never goes idle.
+
+## What must not happen in a build
+
+- **Waiting.** No file read of unknown size, no network call, no lock that another thread may hold for long. Send the work to a thread.
+- **A dialog of the OS that blocks.** Use [`ui.dialog_open`](/guides/dialogs), which asks and returns.
+- **A clock of your own, or a random number.** The second pass would describe another window than the first.
+
+## Next
+
+- [Canvas](/guides/canvas) writes what a loader produced into a retained layer.
+- [`examples/graph_view`](https://github.com/Stephanvs/odgx/blob/main/odgx/examples/graph_view/graph_view.odin) streams 50,000 nodes from a loader thread in batches of 2,000 while the window stays responsive.
+- [`host/schedule.odin`](https://github.com/Stephanvs/odgx/blob/main/odgx/host/schedule.odin) holds the rules that decide when a window is due.

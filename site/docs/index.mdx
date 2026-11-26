@@ -1,0 +1,61 @@
+---
+title: Introduction
+description: Odgx is a GPU rendered UI framework for Odin. You describe a window in one build procedure, and odgx routes the input, lays it out, and draws it.
+---
+
+Odgx is a UI framework for desktop applications written in Odin. You write one build procedure per window. It describes the whole window from state you own, and it runs again for every frame. Odgx routes the input, lays the boxes out, shapes the text, and draws the result on the GPU, on Windows, macOS, and Linux.
+
+It is made for tools that stay open all day: editors, viewers, and dashboards. A window that is idle runs no frame at all.
+
+## A window in a few lines
+
+```odin
+build :: proc(cx: ^ui.Context, app: ^App) {
+	if ui.v_flex(cx, {
+		w = ui.grow(), h = ui.grow(),
+		align = .Center, justify = .Center, gap = 12,
+	}) {
+		ui.label(cx, "Hello from Odgx", {text_size = 16})
+
+		caption := fmt.tprintf("Clicked %d times", app.clicks)
+		button: ui.Signal
+		if ui.button(cx, caption, &button, {
+			h = ui.px(28), pad = ui.pad_xy(12, 0), align = .Center,
+			radius = 4, cursor = .Pointer,
+			bg = BUTTON, border_w = 1, border = BORDER,
+			hover = {bg = BUTTON_HOVER}, active = {bg = BUTTON_ACTIVE},
+			focused = {border = FOCUS},
+		}) {
+			ui.label(cx, caption)
+		}
+		if button.clicked {
+			app.clicks += 1
+		}
+	}
+}
+```
+
+A container is an `if` scope that closes itself. The button writes what happened to it into `button`, and the next line reacts by changing `app`. There are no callbacks and no widget objects. The [Quickstart](/getting-started/quickstart) builds the complete program around this procedure.
+
+## What you get
+
+- **Frames only when something happens.** The host calls your build procedure when input arrives, a timer is due, an animation runs, a background thread wakes the window, or the window changes size. Between those moments it waits and draws nothing.
+- **State that stays yours.** Controls borrow your values by pointer for the length of one call. Scroll positions, selections, text, and open menus are fields of your own structs.
+- **Controls with behavior and no theme.** Buttons, text fields, checkboxes, toggles, sliders, selects, radio groups, lists, tabs, menus, modals, and tooltips handle input, focus, and the keyboard. Your application supplies their sizes, colors, and content.
+- **Shaped text.** Text is shaped before it is drawn, and falls back through the fonts of the OS for scripts the embedded fonts lack. A text field takes the composition of an input method.
+- **Large data.** A list builds only the rows on screen. A canvas keeps its drawing in retained GPU layers under a camera, outside the widget tree.
+- **Tests with no window.** The `uitest` package drives the same build procedure with synthetic input, and a test finds a control by its role and name.
+- **Three GPU backends.** Direct3D 11 on Windows, Metal on macOS, and OpenGL 3.3 on Linux draw the same picture.
+
+## Status
+
+Every milestone of the plan so far is built: for Windows first, then for macOS and Linux, where the ports pass their automated checks and some checks still wait for a person at the machine. File and folder dialogs work on Windows only, there is no image widget yet, and a native accessibility adapter is not built. [Platforms and status](/reference/platforms) lists what runs where and what is left out on purpose.
+
+## Where to go next
+
+- [Installation](/getting-started/installation) covers what each OS needs and how to add odgx to a project.
+- [Quickstart](/getting-started/quickstart) builds a window with a label and a button from an empty folder.
+- [Examples](/getting-started/examples) lists the programs in the repository and how to run them.
+- [Frames](/concepts/frames) explains when a frame runs and what happens inside one.
+- [State and identity](/concepts/state-and-identity) explains who owns what, and how a control keeps its identity between frames.
+- [Layout](/guides/layout) starts the guides, which walk through each part of the library.
