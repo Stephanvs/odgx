@@ -1,0 +1,147 @@
+// Package gallery_test exercises the build procedure used by the native example.
+package gallery_test
+
+import "core:testing"
+import "odgx:gpu"
+import "odgx:uitest"
+import gallery "../gallery"
+
+@(test)
+paper_selection_summary_and_confirmed_reset :: proc(t: ^testing.T) {
+	settings := gallery.theme()
+	h: uitest.Harness
+	uitest.init(&h, {size = {920, 620}, theme = &settings, icon_font = gallery.ICON_FONT})
+	defer uitest.destroy(&h)
+	state: gallery.State
+	gallery.init(&state)
+	uitest.run(&h, &state, gallery.build)
+	if !click(t, &h, &state, {role = .Tab, name = "Ink"}) {return}
+	if !click(t, &h, &state, {role = .Combobox, name = "Paper stock"}) {return}
+	uitest.key(&h, "end")
+	uitest.key(&h, "enter")
+	uitest.run(&h, &state, gallery.build)
+	actions, found := uitest.find(&h, {role = .Button, name = "Proof actions"})
+	if !testing.expect(t, found) {return}
+	uitest.pointer_move(&h, (actions.rect.min + actions.rect.max) / 2)
+	uitest.run(&h, &state, gallery.build)
+	uitest.advance(&h, 500)
+	uitest.run(&h, &state, gallery.build)
+	_, hint := uitest.find(&h, {role = .Tooltip, contains = "Review or reset this specimen"})
+	testing.expect(t, hint)
+	if !click(t, &h, &state, {role = .Button, name = "Proof actions"}) {return}
+	if !click(t, &h, &state, {role = .Menu_Item, name = "Proof summary"}) {return}
+	_, buff := uitest.find(&h, {role = .Label, name = "Buff"})
+	testing.expect(t, buff)
+	if !click(t, &h, &state, {role = .Button, name = "Close summary"}) {return}
+	_, closed := uitest.find(&h, {role = .Tab, name = "Summary"})
+	testing.expect(t, !closed)
+	if !click(t, &h, &state, {role = .Button, name = "Proof actions"}) {return}
+	if !click(t, &h, &state, {role = .Menu_Item, name = "Reset specimen…"}) {return}
+	_, dialog := uitest.find(&h, {role = .Dialog, name = "Reset specimen?"})
+	testing.expect(t, dialog)
+	if !click(t, &h, &state, {role = .Button, name = "Reset", within = .Dialog}) {return}
+	if !click(t, &h, &state, {role = .Tab, name = "Ink"}) {return}
+	_, ivory := uitest.find(&h, {role = .Combobox, name = "Paper stock", contains = "Ivory"})
+	testing.expect(t, ivory)
+}
+
+@(test)
+ink_and_glyph_inspectors_update_the_same_print :: proc(t: ^testing.T) {
+	settings := gallery.theme()
+	h: uitest.Harness
+	uitest.init(&h, {size = {920, 620}, theme = &settings, icon_font = gallery.ICON_FONT})
+	defer uitest.destroy(&h)
+	state: gallery.State
+	gallery.init(&state)
+	uitest.run(&h, &state, gallery.build)
+	if !click(t, &h, &state, {role = .Tab, name = "Ink"}) {return}
+	if !click(t, &h, &state, {role = .Option, name = "Burnt sienna"}) {return}
+	if !click(t, &h, &state, {role = .Switch, name = "Reverse print"}) {return}
+	if !click(t, &h, &state, {role = .Tab, name = "Glyphs"}) {return}
+	if !click(t, &h, &state, {role = .List_Item, contains = "Aa"}) {return}
+	uitest.key(&h, "end")
+	uitest.run(&h, &state, gallery.build)
+	if !click(t, &h, &state, {role = .Disclosure, name = "Pair details"}) {return}
+	_, codepoints := uitest.find(&h, {role = .Label, name = "U+005A  U+007A"})
+	testing.expect(t, codepoints)
+	selected, row_visible := uitest.find(&h, {role = .List_Item, contains = "Zz"})
+	list, _ := uitest.find(&h, {role = .List})
+	if !testing.expect(t, row_visible) {return}
+	testing.expect(t, selected.rect.max.y <= list.rect.max.y)
+	if !click(t, &h, &state, {role = .Checkbox, name = "Reviewed"}) {return}
+	review, visible := uitest.find(&h, {role = .Progress_Bar, name = "Glyphs reviewed"})
+	if !testing.expect(t, visible) {return}
+	testing.expect_value(t, review.range_value.max, f32(27))
+	testing.expect_value(t, review.range_value.value, f32(1))
+	if !click(t, &h, &state, {role = .Tab, name = "Type"}) {return}
+	glyph, found := uitest.find(&h, {role = .Label, name = "Zz"})
+	if !testing.expect(t, found) {return}
+	print, err := gpu.reference_render(uitest.last_draw(&h), nil)
+	if !testing.expect_value(t, err, gpu.Error.None) {return}
+	defer delete(print.pixels)
+	// The paper margin to the left of the display glyph carries the reversed ink.
+	pixel := 4 * (int(glyph.rect.min.y) * print.width + int(glyph.rect.min.x) - 4)
+	testing.expect_value(t, [3]u8{print.pixels[pixel], print.pixels[pixel+1], print.pixels[pixel+2]}, [3]u8{168, 69, 45})
+}
+
+@(private)
+click :: proc(t: ^testing.T, h: ^uitest.Harness, state: ^gallery.State, query: uitest.Query) -> bool {
+	node, found := uitest.find(h, query)
+	if !testing.expect(t, found) {return false}
+	uitest.click(h, node)
+	uitest.run(h, state, gallery.build)
+	return true
+}
+
+@(test)
+type_controls_change_the_proof :: proc(t: ^testing.T) {
+	settings := gallery.theme()
+	h: uitest.Harness
+	uitest.init(&h, {size = {920, 620}, theme = &settings})
+	defer uitest.destroy(&h)
+	state: gallery.State
+	gallery.init(&state)
+	uitest.run(&h, &state, gallery.build)
+	if !click(t, &h, &state, {role = .Radio, name = "Mono"}) {return}
+	_, mono := uitest.find(&h, {role = .Label, name = "Lilex"})
+	testing.expect(t, mono)
+	if !click(t, &h, &state, {role = .Slider, name = "Title size"}) {return}
+	uitest.key(&h, "end")
+	uitest.run(&h, &state, gallery.build)
+	_, largest := uitest.find(&h, {role = .Label, name = "60 px"})
+	testing.expect(t, largest)
+	if !click(t, &h, &state, {role = .Checkbox, name = "Character set"}) {return}
+	_, alphabet := uitest.find(&h, {role = .Label, name = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"})
+	testing.expect(t, !alphabet)
+}
+
+@(test)
+apply_changes_the_print_proof_and_disables_until_the_next_edit :: proc(t: ^testing.T) {
+	settings := gallery.theme()
+	h: uitest.Harness
+	uitest.init(&h, {size = {920, 620}, theme = &settings})
+	defer uitest.destroy(&h)
+	state: gallery.State
+	gallery.init(&state)
+	uitest.run(&h, &state, gallery.build)
+	field, found := uitest.find(&h, {role = .Text_Field, name = "Specimen title"})
+	if !testing.expect(t, found) {return}
+	button, present := uitest.find(&h, {role = .Button, name = "Apply title"})
+	if !testing.expect(t, present) {return}
+	testing.expect(t, button.disabled)
+	uitest.click(&h, field)
+	uitest.key(&h, "mod-a")
+	uitest.type_text(&h, "Night garden")
+	uitest.run(&h, &state, gallery.build)
+	_, previous := uitest.find(&h, {role = .Label, name = "Fern & Field"})
+	testing.expect(t, previous)
+	button, _ = uitest.find(&h, {role = .Button, name = "Apply title"})
+	testing.expect(t, !button.disabled)
+	uitest.click(&h, button)
+	uitest.run(&h, &state, gallery.build)
+	// One copy is inside the editor, the other is on the proof.
+	testing.expect_value(t, len(uitest.find_all(&h, {role = .Label, name = "Night garden"})), 2)
+	applied, _ := uitest.find(&h, {role = .Button, name = "Apply title"})
+	testing.expect(t, applied.disabled)
+	testing.expect_value(t, applied.id, button.id)
+}
