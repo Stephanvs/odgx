@@ -10,5 +10,8 @@
   },
   "observability": {
     "enabled": false
-  }
+  },
+  // Branch and pull request previews. `wrangler preview` asks for this block, and it is
+  // empty because a preview needs no settings of its own.
+  "previews": {}
 }

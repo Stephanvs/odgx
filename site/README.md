@@ -78,6 +78,17 @@ The site is served at `https://odgx.dev`. Cloudflare builds it from this reposit
 
 `deployment.site` in `blume.config.ts` holds the production address. The canonical links, the sitemap, and the share cards read it, so change it there if the domain changes.
 
-`wrangler.jsonc` describes the site as static assets. In the Cloudflare project, the root directory is `site` and the build command is `bun run build`. The build reads `../odgx/examples`, so Cloudflare must check out the whole repository and not only this folder.
+`wrangler.jsonc` describes the site as static assets. The Cloudflare project needs these build settings, under **Settings** > **Build** of the Worker:
+
+| Setting | Value |
+| --- | --- |
+| Root directory | `site` |
+| Build command | `bun run build` |
+| Deploy command | `npx wrangler deploy` |
+| Preview command | `npx wrangler preview` |
+
+The build reads `../odgx/examples`, so Cloudflare must check out the whole repository and not only this folder.
+
+Two things in this folder exist for the preview command. `wrangler` is a dev dependency, because Cloudflare runs the project's own version and previews need 4.135.0 or later. And `wrangler.jsonc` has an empty `previews` block, which `wrangler preview` asks for.
 
 To deploy by hand, run `bun run build`, then `bunx wrangler deploy`.
