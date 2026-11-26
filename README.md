@@ -10,6 +10,7 @@ This repository holds every odgx project. Each project has its own top-level fol
 | Folder | Holds |
 | --- | --- |
 | [`odgx/`](odgx/README.md) | The library, its tests, its examples, and its task runner. |
+| [`site/`](site/README.md) | The website and the documentation. |
 
 Each folder's README says how to build and test it.
 
