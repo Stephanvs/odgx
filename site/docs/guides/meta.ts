@@ -7,6 +7,7 @@ export default defineMeta({
     "styling",
     "controls",
     "lists",
+    "scrolling",
     "overlays",
     "actions",
     "canvas",

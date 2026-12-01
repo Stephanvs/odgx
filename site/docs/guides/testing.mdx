@@ -146,7 +146,7 @@ The input procedures only queue events. `uitest.run` then runs frames until the 
 | `uitest.type_text(&h, text)` | One key press per character, as a US keyboard types it. |
 | `uitest.scroll(&h, pos, delta)` | A scroll at a position. A positive `y` scrolls the content up. |
 | `uitest.resize(&h, size, scale)` | A new window size, and a new scale when given. |
-| `uitest.send(&h, event)` | Any `ui.Event`, for what the helpers do not cover: an input method, a file drop, a pinch. |
+| `uitest.send(&h, event)` | Any `ui.Event`, for what the helpers do not cover: an input method, a file drop, a pinch, a scroll with Shift held or from a touchpad. |
 
 ```odin
 @(test)
@@ -228,7 +228,7 @@ Finding by role and name is what makes these tests survive a restyle. The test a
 The harness turns on the checks of the UI core, and a frame that reports a finding ends the test with the call site to fix.
 
 - **A build that is not repeatable.** A settled frame is built once more, and it must describe the same window. Work outside `if !ui.settling(cx)`, a clock of your own, or a random number breaks that. See [Background work](/guides/background-work#work-in-the-build-once-per-frame).
-- **A control with no name.** A box that can be focused and clicked needs a name.
+- **A control with no name.** A box that can be focused and clicked needs a name. So does a [scroll view that is a tab stop](/guides/scrolling#name-the-view-and-show-its-focus).
 
 ## Time
 

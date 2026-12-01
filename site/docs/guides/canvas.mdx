@@ -144,6 +144,8 @@ Under a transform, a rectangle and its radius scale with the zoom. A border and 
 
 A touchpad pinch arrives as `s.pinch` on macOS. On Windows it arrives as a scroll with Ctrl held, which is also what Ctrl and the wheel send. The sample sums both, so it zooms with either.
 
+A wheel notch with Shift held arrives sideways, in `s.scroll.x`, as it does for every box. The sample reads `s.scroll.y`, so Shift and the wheel do not zoom it.
+
 ### Units
 
 The types keep the two sides of the camera apart. A value from a signal, such as `s.pointer`, is a `ui.Logical` in window coordinates. The drawing procedures take plain `[2]f32` and `draw.Rect`. The compiler rejects one where the other is expected. Convert a pointer position with `draw.camera_to_world`, or with `[2]f32(local)` when you draw in canvas pixels.

@@ -66,13 +66,12 @@ Slot :: struct {
 	open_t:         f32, // overlay open animation, 0..1
 	fade_targets:   [3]f32, // where hot_t, active_t, and focus_t were going in the last frame
 	hover_since_ns: i64, // tooltip delay; 0 = not hovered, -1 = pressed while hovered
-	tab_scroll:     f32, // offset along the tab bar's main axis, logical px
-	tab_viewport:   Logical, // main-axis space visible at the previous layout
-	selected_tab:   Id, // last selection revealed in this tab bar
+	selected_tab:   Id, // the selected tab of this tab bar when it was last built; 0 = none
+	revealed_size:  Logical, // this tab bar's length along its direction as its last build read it; a change scrolls the selection into view again
 	blink_epoch_ns: i64, // caret blink phase origin; reset by every edit
-	revealed_frame: u64, // a list revealed its selection in this frame, so its later passes reveal it again in the height layout gave
+	revealed_frame: u64, // a list or a tab bar revealed its selection in this frame, so its later passes reveal it again in the size layout gave
 	rect:           Rect, // latest laid-out rect, window space
-	content:        Logical, // latest content extent, for scroll clamping
+	scroll:         Scroll_Record, // what the last layout did with this box's scrolling, for a box that layout scrolls (Box.scrolls)
 	loc:            runtime.Source_Code_Location, // who built it this frame: duplicate diagnostics
 	live_at:        u32, // this slot's position in State_Table.live, so removal and shifting update it in O(1)
 }

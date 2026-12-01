@@ -50,7 +50,7 @@ glyph_pair :: proc(row: int) -> string {
 glyph_list :: proc(cx: ^ui.Context, state: ^State) {
 	list := &state.glyphs
 	if ui.uniform_list(cx, list, len(state.reviewed), 34, {
-		width = 5, min_height = 20, inset = 2, style = {bg = MUTED, radius = 2, hover = {bg = INK}},
+		thickness = 5, min_length = 20, inset = 2, style = {bg = MUTED, radius = 2, hover = {bg = INK}},
 	}, {w = ui.grow(), h = ui.grow(), bg = PAPER, border_w = 1, border = RULE, focused = {border = RUST}}, id = "glyphs") {
 		for i in list.visible.first ..< list.visible.end {
 			if ui.list_item(cx, selected = i == list.selected, style = {

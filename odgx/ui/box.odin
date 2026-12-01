@@ -189,12 +189,13 @@ Box_Flag :: enum u8 {
 	Dismiss_Outside, // a press outside this overlay's subtree closes it
 	Disabled,
 	Selected,
-	Scroll_X,
-	Scroll_Y,
+	Scroll_X, // the box moves its content by a sideways scroll. With either Scroll flag, as for a box that layout scrolls, its Scroll_Room says where a scroll can still go
+	Scroll_Y, // the box moves its content by a vertical scroll. One that layout scrolls only sideways (a row of tabs) moves sideways by it
 	Checked,
 	Expanded,
 	Highlighted,
 	Indeterminate, // a progress bar with no current value
+	Thumb, // a thumb that scroll_view built: layout gives it its length and its place along its axis, and hides it while nothing overflows there. Set by scroll_view only
 }
 Box_Flags :: distinct bit_set[Box_Flag; u16]
 
@@ -314,22 +315,44 @@ Box :: struct {
 	role:        Role,
 	senses:      Senses,
 	flags:       Box_Flags,
+	// The axes on which layout scrolls this box (scroll_view, tab_bar). On
+	// them its children keep their measured sizes, and layout measures what
+	// the box shows, brings `scroll` inside it, moves it to show `reveal`,
+	// and writes `scroll_room`. On the other axis such a box is not shifted
+	// at all. Empty for every other box, a uniform_list included: its extent
+	// is virtual, so it clamps itself. It sits here, with the links, because
+	// layout asks every box for it.
+	scrolls:     Axes,
 	style:       Style,
 	label:       string, // display text, copied into the frame arena
 	name:        string, // accessible name; defaults to label
 	range_value: Slider_Value, // slider or progress bounds; step is for sliders, value is absent when Indeterminate
 	key_context: u64, // hashed context name; 0 = none
 	canvas:      Canvas_Index,
+	// The box inside this one that this frame's layout scrolls into view
+	// (scroll_into_view, and a tab bar's selected tab); 0 = none. Read only
+	// on a box with `scrolls`. A request and not a description: the settle
+	// check does not compare it.
+	reveal:      Box_Index,
 	deco:        Decoration, // selection, caret, and composition for editable text
 	slot:        ^Slot, // nil until the box registers; slots only move during eviction, after paint
 	fade_from:   Box_Index, // parent inside control content, resolved to the interaction owner before paint
 	assumed:     Logical, // size this box was built against (the last layout); 0 = none
-	scroll:      Logical, // how far the children are shifted. Copied in at build time by the widget that scrolls, from the caller's state, because layout runs after that state was handed back
-	scroll_room: Scroll_Room, // the sides where content is still out of view. Written with `scroll`, by the same widget
+	scroll:      Logical, // how far the widget that scrolls asks to shift the children. Copied in at build time from the caller's state, because layout runs after that state was handed back
+	scroll_room: Scroll_Room, // the sides where content is still out of view. Written with `scroll` by a widget that scrolls itself (uniform_list), and by layout for a box with `scrolls`
 	// Written by layout.
 	rect:        Rect, // window space
 	clip:        Rect,
-	content:     Logical, // extent of the children, for scrolling
+	// For a box with `scrolls`: how far what it shows reaches from its top
+	// left corner, unscrolled. That is its children in the flow at their final
+	// sizes with their margins, and the box's padding after them, or whatever
+	// a descendant shows past that. A descendant that clips counts as its own
+	// rect, and a floating one does not count. Zero for every other box.
+	content:     Logical,
+	// The offset layout shifted the children by: `scroll` as it is, or for a
+	// box with `scrolls`, `scroll` brought inside `content` and moved to show
+	// `reveal`.
+	scrolled:    Logical,
 	run:         ^text.Shaped_Run, // the label's shaped text, from the shape cache: valid during this frame only, never read from `prev`
 	lines:       [2]u32, // [first, end) into Frame.lines when wrapped
 	loc:         runtime.Source_Code_Location,
@@ -348,7 +371,7 @@ Signal :: struct {
 	right_clicked:  bool,
 	dragging:       bool, // held and moved past the drag threshold; then no click
 	drag_delta:     Logical, // pointer movement this frame while dragging, the moves just before the release included
-	scroll:         Logical, // scroll routed here this frame
+	scroll:         Logical, // scroll routed here this frame. A wheel notch with Shift held arrives sideways, and a run over a box that scrolls both ways arrives along one axis (see Routed.scroll)
 	pinch:          f32, // pinch routed here this frame, as a log2 zoom delta; 0 = none
 	mods:           Mods, // modifier keys held now: Ctrl+scroll is a zoom on Windows touchpads
 	focused:        bool,
@@ -475,6 +498,13 @@ open_box :: proc(cx: ^Context, style: Style, role: Role, flags: Box_Flags, id: I
 // open_box with an Id the caller derived. An overlay derives its Id from the
 // box that opens it, before it moves to its layer's root, which every overlay
 // of the layer shares.
+//
+// Focus following happens here: in the frame that answers a move of keyboard
+// focus (Context.focus_moved_frame), the box that has focus asks the scroll
+// views around it to show it, as a call to scroll_into_view inside it would.
+// Like that call, it stops at a floating box. An overlay is given its
+// placement only after it has opened, and it opens under its layer's root,
+// where no view is around it to ask.
 @(private)
 open_box_with_id :: proc(cx: ^Context, style: Style, role: Role, flags: Box_Flags, id: Id, loc: runtime.Source_Code_Location) -> ^Box {
 	if len(cx.stack) >= cx.limits.max_depth {
@@ -485,6 +515,7 @@ open_box_with_id :: proc(cx: ^Context, style: Style, role: Role, flags: Box_Flag
 	if b == nil {return nil}
 	b.flags = flags
 	append(&cx.stack, Box_Index(len(cx.curr.boxes) - 1))
+	if id == cx.ix.focused && cx.ix.focus_visible && cx.focus_moved_frame == cx.frame {scroll_into_view(cx)}
 	if b.fade_from == 0 && (paint_delta_set(style.hover) || paint_delta_set(style.active)) {
 		b.senses += {.Hover}
 		register(cx, b)

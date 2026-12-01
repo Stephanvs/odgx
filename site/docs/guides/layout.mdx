@@ -127,7 +127,7 @@ if ui.v_flex(cx, {w = ui.px(280), h = ui.px(120), pad = ui.pad_all(12), clip = t
 
 `clip = true` clips everything inside a box to its rectangle. Without it, content that does not fit is drawn past the box's edge.
 
-Odgx has no general scrolling container yet. The controls that scroll do it themselves: [`ui.uniform_list`](/guides/lists) scrolls its rows, `ui.tab_bar` scrolls its strip, and a text field scrolls to keep its caret visible.
+To scroll content that does not fit, build it inside a [`ui.scroll_view`](/guides/scrolling). Some controls scroll by themselves: [`ui.uniform_list`](/guides/lists) scrolls its rows, `ui.tab_bar` scrolls its strip, and a text field scrolls to keep its caret visible.
 
 ## Placing a box out of the flow
 
@@ -182,7 +182,7 @@ A pinned box is laid out with its parent, so the handle is at the panel's new bo
 - `ui.pct` takes a fraction of the parent's rectangle. `ui.grow` runs from the pinned edge to the parent's other edge, or spans the parent when no edge is pinned.
 - A margin adds to the inset on its side.
 - `min` and `max` still bound the box, and the minimum wins over the maximum. A box that comes out longer or shorter than the space between two pinned edges keeps its left or top edge in place.
-- A pinned box does not move with its parent's scroll offset. Pinned inside a list, it stays in view while the rows scroll under it.
+- A pinned box does not move with its parent's scroll offset. Pinned inside a list or a scroll view, it stays in view while the content scrolls under it.
 - It is never moved to keep it inside the window.
 
 `float` takes any `ui.Float`. The other values place a box by a point, by the window, or beside another box, and they are meant for [overlays](/guides/overlays#placement). A plain box placed that way stays in its own layer and is clipped by the boxes around it, so use an overlay for a panel that has to show above everything. A plain box that names an anchor needs the anchor built before it.
@@ -218,10 +218,11 @@ field_row :: proc(cx: ^ui.Context, name, value: string, loc := #caller_location)
 
 ## Limits
 
-A frame holds at most 16,384 boxes, nested at most 256 deep. Reaching a limit usually means a long list is built in full, which [`ui.uniform_list`](/guides/lists) fixes. A debug build stops with a message that names the limit. A release build drops what does not fit and keeps running. Raise a limit with `host.Desc.limits`.
+A frame holds at most 16,384 boxes, nested at most 256 deep. Reaching a limit usually means a long list is built in full, in a plain box or in a scroll view, which [`ui.uniform_list`](/guides/lists) fixes. A debug build stops with a message that names the limit. A release build drops what does not fit and keeps running. Raise a limit with `host.Desc.limits`.
 
 ## Next
 
 - [Styling](/guides/styling) covers the paint fields of the same style struct.
+- [Scrolling](/guides/scrolling) covers content that does not fit its box.
 - [Overlays](/guides/overlays) covers boxes that leave the flow and paint above the window: menus, modals, and tooltips.
 - [`ui/box.odin`](https://github.com/Stephanvs/odgx/blob/main/odgx/ui/box.odin) declares `Style`, `Size`, and the containers.

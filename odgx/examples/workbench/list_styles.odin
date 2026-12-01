@@ -4,9 +4,9 @@ import example_style "odgx:examples"
 import "odgx:ui"
 
 @(private)
-list_scrollbar :: proc(th: ^example_style.Palette) -> ui.List_Scrollbar {
+list_scrollbar :: proc(th: ^example_style.Palette) -> ui.Scrollbar {
 	return {
-		width = th.metrics.scrollbar_width, min_height = th.metrics.scrollbar_min_thumb, inset = 2,
+		thickness = th.metrics.scrollbar_width, min_length = th.metrics.scrollbar_min_thumb, inset = 2,
 		style = {
 			radius = th.metrics.scrollbar_width / 2, bg = th.colors.scrollbar_thumb_background,
 			hover = {bg = th.colors.scrollbar_thumb_hover}, active = {bg = th.colors.scrollbar_thumb_hover},

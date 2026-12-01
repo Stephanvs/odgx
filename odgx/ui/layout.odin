@@ -19,34 +19,55 @@ import "odgx:text"
 //   2. Widths, top-down. Percent takes a share of the parent's content box. Grow
 //      children split the leftover space by weight. On overflow, Fit children
 //      shrink toward their min, widest first; a label that shrinks truncates
-//      with an ellipsis at paint time. A floating box shares with nobody: it
-//      takes Percent and Grow of its parent's rect when it is pinned in it
-//      (Float_Pin), else of the window.
+//      with an ellipsis at paint time. A box that layout scrolls along this
+//      axis (Box.scrolls) leaves its children at their measured sizes instead.
+//      A floating box shares with nobody: it takes Percent and Grow of its
+//      parent's rect when it is pinned in it (Float_Pin), else of the window.
 //   3. Text. Labels with style.wrap are wrapped at their final width
 //      (text.wrap); their lines go into Frame.lines.
 //   4. Heights, bottom-up: pass 1 on Y, with wrapped heights.
 //   5. Heights, top-down: pass 2 on Y.
 //   6. Positions, top-down. Flow along `dir` with `gap`, `justify`, and `align`.
-//      A scrolling box offsets its children by Box.scroll, which the scrolling
-//      widget copied in during the build (a uniform_list writes the offset
-//      inside its top row; layout never reaches back into the caller's
-//      List_State). A box pinned in its parent goes by its insets from the
-//      parent's rect, which the scroll offset does not move. The other floating
-//      boxes are placed by their point or anchor, then flipped to the other
-//      side or clamped to stay in the window.
+//      A box shifts its children by Box.scroll, which the widget that scrolls
+//      copied in during the build (a uniform_list writes the offset inside its
+//      top row; layout never reaches back into the caller's List_State). A box
+//      pinned in its parent goes by its insets from the parent's rect, which
+//      the offset does not move. The other floating boxes are placed by their
+//      point or anchor, then flipped to the other side or clamped to stay in
+//      the window. Clip rects are intersected down the tree.
 //      Rects stay fractional; paint snaps them to physical pixels.
-//   7. Clips: intersect clip rects down the tree; record content extents.
+//
+// A box that layout scrolls (Box.scrolls: scroll_view, tab_bar) cannot be
+// placed in one go: how far it shifts its children depends on where they end
+// up. So for such a box and every box inside it, pass 6 comes in three steps,
+// and the boxes outside take only the last:
+//
+//   6a. Flow, top-down. The box places its children measured from its own top
+//       left corner, and not scrolled. Every size is final by now.
+//   6b. Scrolling, bottom-up. A box that layout scrolls gets the extent of
+//       what it shows (Box.content). Its offset is brought inside that extent
+//       and moved the least amount that shows a box that asked for it
+//       (Box.reveal), views inside other views first. Its Scroll_Room and its
+//       thumbs follow. All of this reads the positions of 6a, so no box is
+//       placed twice.
+//   6c. Rects in the window, top-down, for every box of the frame in one pass:
+//       a box of 6a moves its children by its own corner less the offset 6b
+//       resolved, and any other box flows them from its corner there.
 //
 // Each pass is a loop over a pre-order index list built once per frame, read
 // forwards or backwards: no recursion, no allocation per box. About seven visits
-// per box per pass; the workbench has about 3,000 boxes.
+// per box per pass, and three more for a box inside one that layout scrolls;
+// the workbench has about 3,000 boxes.
 //
 // After the passes: any box whose `assumed` size (what a widget built against,
 // such as a list's viewport height) differs from its final size by more than
 // half a pixel sets Frame.size_mismatch, which earns the frame its second build
-// pass. Final rects and content extents are copied into the boxes' slots, where
-// the next pass's or frame's signals read them; a slot whose rect changes sets
-// Frame.moved, which earns the second pass too (see Signal).
+// pass. Final rects are copied into the boxes' slots, where the next pass's or
+// frame's signals read them; a slot whose rect changes sets Frame.moved, which
+// earns the second pass too (see Signal). A box that layout scrolls leaves what
+// layout did with its offset in its slot (Scroll_Record), and sets
+// Frame.scroll_adjusted when that is not what the build sent and read, which
+// earns the second pass as well.
 @(private)
 layout :: proc(cx: ^Context, f: ^Frame) {
 	order := paint_order(f)
@@ -63,8 +84,27 @@ layout :: proc(cx: ^Context, f: ^Frame) {
 		}
 	}
 	#reverse for i in order {measure(cx, f, size, i, 1)}
-	for i in order {distribute(f, size, i, 1, window)}
-	for i in order {place(f, size, i, window)}
+	// The boxes that layout scrolls, and every box inside one: their children
+	// are measured from their corner before any rect goes into the window.
+	local := make([]bool, len(f.boxes), f.allocator)
+	scrolling := false
+	for i in order {
+		distribute(f, size, i, 1, window)
+		b := &f.boxes[i]
+		local[i] = b.scrolls != {} || local[b.parent]
+		scrolling ||= local[i]
+	}
+	if scrolling {
+		for i in order {
+			if local[i] {flow(f, size, i, {})}
+		}
+		// How far each of those boxes' subtrees reaches from the box's corner.
+		reach := make([][2]f32, len(f.boxes), f.allocator)
+		#reverse for i in order {
+			if local[i] {resolve_scrolling(f, size, reach, i)}
+		}
+	}
+	for i in order {place(f, size, i, window, local[i])}
 
 	for i in order {
 		b := &f.boxes[i]
@@ -73,9 +113,45 @@ layout :: proc(cx: ^Context, f: ^Frame) {
 		if b.slot != nil {
 			if b.slot.rect != b.rect {f.moved = true}
 			b.slot.rect = b.rect
-			b.slot.content = b.content
+			if b.scrolls != {} {scroll_record(f, b, size[i])}
 		}
 	}
+}
+
+// Leaves what this layout did with the offset of `b`, a box that layout
+// scrolls, in the box's slot, and sets Frame.scroll_adjusted when that is not
+// what the pass was built with (see Scroll_Record). Every comparison is
+// exact: a correction of a hundredth of a pixel is still one the build has
+// not seen.
+//
+// An offset that only differs from the one in the last record is no reason
+// for another pass. The build sent it and layout kept it, so a build that
+// reads this record sends the same offset again: a scroll view adopts
+// `applied` only where it equals what it sent, and a tab bar sends `applied`
+// on.
+@(private = "file")
+scroll_record :: proc(f: ^Frame, b: ^Box, size: [2]f32) {
+	now := Scroll_Record {
+		measured  = true,
+		requested = b.scroll,
+		applied   = b.scrolled,
+		max       = Logical(scroll_limit(b, size)),
+		viewport  = Logical(size),
+	}
+	was := &b.slot.scroll
+	if !was.measured || was.max != now.max || was.viewport != now.viewport || now.requested != now.applied {
+		f.scroll_adjusted = true
+	}
+	was^ = now
+}
+
+// The largest offset of `b`, a box that layout scrolls and that is `size`
+// large, on each axis: how far its content passes it. Zero on an axis whose
+// content fits, and on one the box does not scroll.
+@(private = "file")
+scroll_limit :: proc(b: ^Box, size: [2]f32) -> (limit: [2]f32) {
+	for axis in b.scrolls {limit[int(axis)] = max(b.content[int(axis)] - size[int(axis)], 0)}
+	return
 }
 
 // Every box of the frame in paint order: layer by layer, and in pre-order
@@ -124,7 +200,6 @@ measure :: proc(cx: ^Context, f: ^Frame, size: [][2]f32, i: Box_Index, axis: int
 		if main && count > 1 {content += b.style.gap * f32(count - 1)}
 	}
 	content += pad_sum(&b.style, axis)
-	b.content[axis] = content
 	s := axis_size(&b.style, axis)
 	switch s.kind {
 	case .Fit, .Grow:
@@ -142,12 +217,19 @@ measure :: proc(cx: ^Context, f: ^Frame, size: [][2]f32, i: Box_Index, axis: int
 // their minimum, widest first. Percent sizes use the parent's content box on
 // both axes. Across the flow, Grow and stretched Fit children fill the space
 // between their margins, and other Fit children shrink to that space.
+//
+// A box that layout scrolls along `axis` (Box.scrolls) shrinks nothing there:
+// what does not fit scrolls. Along its flow the children keep the sizes they
+// have once Percent is taken, and Grow children still split space that is
+// left over. Across its flow a Fit child keeps its own size and a Grow or
+// stretched child is at least as long as the space.
 @(private = "file")
 distribute :: proc(f: ^Frame, size: [][2]f32, i: Box_Index, axis: int, window: Logical) {
 	b := &f.boxes[i]
 	if b.style.float != nil || b.parent == 0 {float_size(f, size, i, axis, window)}
 	if b.first == 0 {return}
 	inner := size[i][axis] - pad_sum(&b.style, axis)
+	scrolls := Axis(axis) in b.scrolls
 
 	if axis != main_axis(&b.style) {
 		for c := b.first; c != 0; c = f.boxes[c].next {
@@ -155,6 +237,7 @@ distribute :: proc(f: ^Frame, size: [][2]f32, i: Box_Index, axis: int, window: L
 			if child.style.float != nil {continue}
 			s := axis_size(&child.style, axis)
 			available := inner - edge_sum(child.style.margin, axis)
+			if scrolls {available = max(available, size[c][axis])}
 			switch s.kind {
 			case .Percent:
 				size[c][axis] = clamp_size(s.value * inner, s)
@@ -180,7 +263,7 @@ distribute :: proc(f: ^Frame, size: [][2]f32, i: Box_Index, axis: int, window: L
 	}
 	if count > 1 {used += b.style.gap * f32(count - 1)}
 	free := inner - used
-	if free < 0 && b.role == .Tab_List {return} // overflow scrolls at the measured sizes
+	if free < 0 && scrolls {return}
 
 	// A growing round places all of `free` or pins a child at its maximum. A
 	// shrinking round fits the row, pins a child at its minimum, or brings the
@@ -297,22 +380,21 @@ can_shrink :: proc(b: ^Box, axis: int, v: f32) -> bool {
 	return b.style.float == nil && (s.kind == .Fit || s.kind == .Grow) && v > s.min
 }
 
-// Top-down: the children of box `i` flow along its main axis from its padded,
-// scrolled origin, spread by `justify` and placed across by `align`. Also sets
-// each child's clip from the clip it inherits. A floating child inherits it
-// too: an overlay's parent is its layer's root, whose clip is the window, and
-// a list's thumb stays inside the containers that clip the list.
+// The children of box `i` flow along its main axis, spread by `justify` and
+// placed across by `align`, from the box's padded origin. `corner` is what
+// their rects are measured from: the box's top left corner in the window less
+// the offset its children are scrolled by, which gives rects in the window, or
+// zero, which gives rects measured from the box's own corner and not scrolled
+// (see `place` for which box takes which). A floating child gets no rect here.
+//
+// Along an axis that layout scrolls, only space that is left over is spread:
+// content that overflows starts at the padded origin, where an offset of zero
+// shows its start.
 @(private = "file")
-place :: proc(f: ^Frame, size: [][2]f32, i: Box_Index, window: Logical) {
+flow :: proc(f: ^Frame, size: [][2]f32, i: Box_Index, corner: Logical) {
 	b := &f.boxes[i]
-	if b.parent == 0 {
-		b.rect = {{}, Logical(size[i])}
-		b.clip = {{}, window}
-	} else if b.style.float != nil {
-		b.rect = float_rect(f, i, Logical(size[i]), window)
-	}
-	child_clip := draw.rect_intersect(b.clip, b.rect) if b.style.clip else b.clip
-	if b.first == 0 && b.role != .Tab_List {return}
+	b.scrolled = b.scroll
+	if b.first == 0 {return}
 
 	main := main_axis(&b.style)
 	cross := 1 - main
@@ -327,11 +409,8 @@ place :: proc(f: ^Frame, size: [][2]f32, i: Box_Index, window: Logical) {
 	}
 	if count > 1 {used += b.style.gap * f32(count - 1)}
 	free := inner[main] - used
-	if b.role == .Tab_List {
-		place_tab_scroll(f, b, size, main, inner[main], max(-free, 0))
-		free = max(free, 0) // justify only the space left over in a scrolling strip
-	}
-	origin := cast([2]f32)(b.rect.min - b.scroll) + {b.style.pad[3], b.style.pad[0]}
+	if Axis(main) in b.scrolls {free = max(free, 0)}
+	origin := cast([2]f32)corner + {b.style.pad[3], b.style.pad[0]}
 	gap := b.style.gap
 	cursor := origin[main]
 	switch b.style.justify {
@@ -346,13 +425,13 @@ place :: proc(f: ^Frame, size: [][2]f32, i: Box_Index, window: Logical) {
 
 	for c := b.first; c != 0; c = f.boxes[c].next {
 		child := &f.boxes[c]
-		child.clip = child_clip
 		if child.style.float != nil {continue}
 		margin := child.style.margin
 		pos := [2]f32{margin[3], margin[0]}
 		pos[main] += cursor
 		pos[cross] += origin[cross]
 		cross_free := inner[cross] - size[c][cross] - edge_sum(margin, cross)
+		if Axis(cross) in b.scrolls {cross_free = max(cross_free, 0)}
 		switch b.style.align {
 		case .Start, .Stretch:
 		case .Center:
@@ -365,11 +444,196 @@ place :: proc(f: ^Frame, size: [][2]f32, i: Box_Index, window: Logical) {
 	}
 }
 
+// Bottom-up, for a box that layout scrolls and every box inside one:
+// `reach[i]`, how far the subtree of box `i` reaches from the box's top left
+// corner, and for a box that layout scrolls, everything that follows from it.
+// Reads the rects `flow` left in those boxes, which are measured from each
+// parent's corner and not scrolled.
+//
+// A box reaches as far as its own size, and as far as its children in the
+// flow do, unless it clips. So a child that overflows its own fixed size still
+// counts in the view around it, and a clipping child counts as its rect. A
+// floating child is not part of the flow and counts nowhere.
+//
+// A box that layout scrolls then gets, in this order:
+//   content   what it shows: its children with their margins and its own
+//             padding after them, or what a child shows past that
+//   scrolled  Box.scroll brought into [0, content - size] on the axes it
+//             scrolls and zero on the other, then moved to show Box.reveal
+//   room      the sides on which content is still out of view
+//   thumbs    the length and the place of each thumb it was built with
+// Views inside a view come first, so the view around them reads where they
+// ended up.
+@(private = "file")
+resolve_scrolling :: proc(f: ^Frame, size: [][2]f32, reach: [][2]f32, i: Box_Index) {
+	b := &f.boxes[i]
+	pad := b.style.pad
+	// How far the children's boxes reach, and where the flow ends: the
+	// children with their margins. Both from this box's corner, unscrolled.
+	shown: [2]f32
+	flow_end := [2]f32{pad[3], pad[0]}
+	for c := b.first; c != 0; c = f.boxes[c].next {
+		child := &f.boxes[c]
+		if child.style.float != nil {continue}
+		after := [2]f32{child.style.margin[1], child.style.margin[2]}
+		for axis in 0 ..< 2 {
+			shown[axis] = max(shown[axis], child.rect.min[axis] + reach[c][axis])
+			flow_end[axis] = max(flow_end[axis], child.rect.max[axis] + after[axis])
+		}
+	}
+	reach[i] = size[i]
+	if !b.style.clip {
+		for axis in 0 ..< 2 {reach[i][axis] = max(size[i][axis], shown[axis] - b.scroll[axis])}
+	}
+	if b.scrolls == {} {return}
+
+	b.content = {max(flow_end.x + pad[1], shown.x), max(flow_end.y + pad[2], shown.y)}
+	limit := scroll_limit(b, size[i])
+	for axis in 0 ..< 2 {
+		// Written so that an offset that is not a number comes out as zero.
+		b.scrolled[axis] = min(b.scroll[axis], limit[axis]) if b.scroll[axis] > 0 else 0
+	}
+	if b.reveal != 0 {reveal(f, size, i, limit)}
+
+	room: Scroll_Room
+	for axis in b.scrolls {
+		a := int(axis)
+		before, after := Side.Left, Side.Right
+		if axis == .Y {before, after = .Top, .Bottom}
+		if b.scrolled[a] > 0 {room += {before}}
+		if b.scrolled[a] < limit[a] - 0.01 {room += {after}}
+	}
+	// A row of tabs moves sideways by the vertical wheel too.
+	if b.scrolls == {.X} && .Scroll_Y in b.flags {
+		if .Left in room {room += {.Top}}
+		if .Right in room {room += {.Bottom}}
+	}
+	b.scroll_room = room
+
+	place_thumbs(f, size, i, limit)
+}
+
+// Moves the offset of scrolling box `i` the least amount that brings its
+// Box.reveal inside its padding, on the axes it scrolls: nothing when the
+// box is in view already, and to the box's start when the box is longer than
+// the view. The target must be in the flow of `i`: reached through no
+// floating box, which the scrolling does not move.
+//
+// The target's rect is followed up through its parents, which are measured
+// from each parent's corner and shifted by each parent's own offset. Those
+// offsets are final: a view between the two was resolved before this one.
+@(private = "file")
+reveal :: proc(f: ^Frame, size: [][2]f32, i: Box_Index, limit: [2]f32) {
+	b := &f.boxes[i]
+	target := &f.boxes[b.reveal]
+	if target.style.float != nil {return}
+	rect := target.rect
+	p := target.parent
+	for ; p != i && p != 0; p = f.boxes[p].parent {
+		through := &f.boxes[p]
+		if through.style.float != nil {return}
+		rect = draw.rect_offset(rect, through.rect.min - through.scrolled)
+	}
+	if p != i {return}
+	pad := b.style.pad
+	for axis in b.scrolls {
+		a := int(axis)
+		before, after := pad[3], pad[1]
+		if axis == .Y {before, after = pad[0], pad[2]}
+		// The offsets that put the target's start at the view's start and its end at the view's end.
+		at_start := rect.min[a] - before
+		at_end := rect.max[a] - (size[i][a] - after)
+		v := b.scrolled[a]
+		if at_start < v {
+			v = at_start
+		} else if at_end > v {
+			v = min(at_end, at_start)
+		}
+		b.scrolled[a] = clamp(v, 0, limit[a])
+	}
+}
+
+// Gives each thumb of scrolling box `i` (Box_Flag.Thumb, built by
+// scroll_view) its length and its place along its track, from this layout:
+// the box's size, its content, and the offset just resolved. A thumb on an
+// axis where nothing overflows gets no size, and `place` hides it.
+//
+// A thumb is a box pinned in its view (see thumb_style). What is written here
+// is its length along its axis and the inset of its leading edge, and `place`
+// then puts it where any pinned box goes.
+@(private = "file")
+place_thumbs :: proc(f: ^Frame, size: [][2]f32, i: Box_Index, limit: [2]f32) {
+	b := &f.boxes[i]
+	thumbs: [2]Box_Index
+	for c := b.first; c != 0; c = f.boxes[c].next {
+		if .Thumb in f.boxes[c].flags {thumbs[thumb_axis(&f.boxes[c].style)] = c}
+	}
+	shows := [2]bool{thumbs[0] != 0 && limit[0] > THUMB_MIN_OVERFLOW, thumbs[1] != 0 && limit[1] > THUMB_MIN_OVERFLOW}
+	for axis in 0 ..< 2 {
+		c := thumbs[axis]
+		if c == 0 {continue}
+		if !shows[axis] {
+			size[c] = {}
+			continue
+		}
+		thumb := &f.boxes[c]
+		track := thumb_track(b.style.pad, size[i][axis], axis, &f.boxes[thumbs[1 - axis]].style if shows[1 - axis] else nil)
+		start, length := thumb_span(axis_size(&thumb.style, axis).min, track, f64(size[i][axis]), f64(b.content[axis]), f64(b.scrolled[axis]))
+		size[c][axis] = length
+		pin, _ := thumb.style.float.(Float_Pin)
+		if axis == 0 {pin.left = b.style.pad[3] + start} else {pin.top = b.style.pad[0] + start}
+		thumb.style.float = pin
+	}
+}
+
+// Top-down, in paint order: box `i` gets its clip from its parent and, when it
+// is a root or floats, its rect in the window. Then its children in the flow
+// get theirs. A floating box inherits its parent's clip too: an overlay's
+// parent is its layer's root, whose clip is the window, and a thumb stays
+// inside the containers that clip the box it scrolls.
+//
+// `flowed` says that `flow` has been here: the box is one that layout scrolls
+// or is inside one, its children's rects are measured from its corner, and the
+// offset it shifts them by is resolved (Box.scrolled). They move by its corner
+// less that offset. Any other box shifts its children by Box.scroll as its
+// widget wrote it, so it flows them here, straight into the window.
+//
+// Either way a box in the flow has its rect in the window once its parent was
+// visited, and a root or a floating box once it was visited itself. anchor_box
+// states that rule for a box that is placed by another.
+@(private = "file")
+place :: proc(f: ^Frame, size: [][2]f32, i: Box_Index, window: Logical, flowed: bool) {
+	b := &f.boxes[i]
+	if b.parent == 0 {
+		b.rect = {{}, Logical(size[i])}
+		b.clip = {{}, window}
+	} else {
+		parent := &f.boxes[b.parent]
+		b.clip = draw.rect_intersect(parent.clip, parent.rect) if parent.style.clip else parent.clip
+		if b.style.float != nil {
+			b.rect = float_rect(f, i, Logical(size[i]), window)
+			// A thumb of an axis on which nothing overflows: no rect, and no
+			// clip to paint anything in.
+			if .Thumb in b.flags && size[i] == {} {b.rect, b.clip = {}, {}}
+		}
+	}
+	if !flowed {
+		flow(f, size, i, b.rect.min - b.scroll)
+		return
+	}
+	origin := b.rect.min - b.scrolled
+	for c := b.first; c != 0; c = f.boxes[c].next {
+		child := &f.boxes[c]
+		if child.style.float == nil {child.rect = draw.rect_offset(child.rect, origin)}
+	}
+}
+
 // Where floating box `i` goes: by its insets inside its parent's rect when it
 // is pinned there, else by its point or anchor, flipped to the other side of
-// it or clamped so that it stays inside the window. A Float_Beside whose
-// anchor cannot be used goes where a Float_Below with no anchor goes, the
-// window's top left corner.
+// it or clamped so that it stays inside the window. A box whose anchor cannot
+// be used (anchor_box) goes to the window's top left corner. Such an anchor's
+// rect is not read: until `place` reaches a box, its rect is not one in the
+// window.
 @(private = "file")
 float_rect :: proc(f: ^Frame, i: Box_Index, size: Logical, window: Logical) -> Rect {
 	b := &f.boxes[i]
@@ -381,12 +645,10 @@ float_rect :: proc(f: ^Frame, i: Box_Index, size: Logical, window: Logical) -> R
 			if at[axis] + size[axis] > window[axis] {at[axis] = v.point[axis] - size[axis]}
 		}
 	case Float_Below:
-		for &other in f.boxes[1:] {
-			if other.id == v.anchor {
-				at = {other.rect.min.x, other.rect.max.y}
-				if at.y + size.y > window.y {at.y = other.rect.min.y - size.y}
-				break
-			}
+		if anchor, unusable := anchor_box(f, i, v.anchor); unusable == nil {
+			other := &f.boxes[anchor]
+			at = {other.rect.min.x, other.rect.max.y}
+			if at.y + size.y > window.y {at.y = other.rect.min.y - size.y}
 		}
 	case Float_Window_Top_Center:
 		at = {(window.x - size.x) / 2, (window.y - size.y) / 5}
@@ -468,10 +730,15 @@ float_anchor :: proc(float: Float) -> (anchor: Id, anchored: bool) {
 
 // The box that `anchor` names for floating box `i` to be placed by, or why
 // there is none to use: no box of the frame has that Id, or layout reaches it
-// after `i`. Layout walks the boxes in paint order, parents first, and a box
-// in the flow gets its size and its rect when its parent is visited. So the
-// anchor has both once the box that lays it out came before `i`: its parent,
-// or itself when it floats or is a root.
+// after `i`. Layout walks the boxes in paint order, parents first, both when
+// it hands out sizes (`distribute`) and when it puts rects in the window
+// (`place`), and a box in the flow gets each when its parent is visited. So
+// the anchor has both once the box that lays it out came before `i`: its
+// parent, or itself when it floats or is a root. Before that its size is not
+// final and its rect is none in the window: it is zero, or, inside a box that
+// layout scrolls, still the one `flow` measured from its parent's corner.
+// Scrolling does not change the rule: every offset is resolved before the
+// first rect goes into the window.
 @(private)
 anchor_box :: proc(f: ^Frame, i: Box_Index, anchor: Id) -> (at: Box_Index, unusable: Maybe(Unanchored_Reason)) {
 	if anchor == 0 {return 0, .Not_Built}
@@ -526,7 +793,8 @@ clamp_size :: proc(v: f32, s: Size) -> f32 {
 // against: hit boxes and focus stops in paint order (layer, then pre-order),
 // clipped by their ancestors, and the Dispatch boxes with their parent links.
 // It copies what routing will need out of each box while the box is valid
-// (rect, senses, Scroll_Room, key context), so that `route` never reads a box.
+// (rect, senses, Scroll_Room, the axes it scrolls on, key context), so that
+// `route` never reads a box.
 // Also fills Window_Out.regions from boxes with window
 // senses and the interactive boxes on top of them. A title bar with more than
 // MAX_HIT_REGIONS such boxes is a programmer error (assert): dropping one
@@ -549,9 +817,16 @@ collect :: proc(cx: ^Context, f: ^Frame) {
 		if b.role == .Dialog && .Focus_Scope in b.flags {r.modal, r.modal_layer = b.id, b.layer}
 		// A disabled control takes a press whether or not it senses anything.
 		if b.senses == {} && .Disabled not_in b.flags {continue}
+		// A thumb that layout hid: nothing overflows on its axis.
+		if .Thumb in b.flags && b.rect == {} {continue}
 		room := b.scroll_room
-		if .Scroll in b.senses && b.flags & {.Scroll_X, .Scroll_Y} == {} {room = ~Scroll_Room{}}
-		append(&r.hitboxes, Hitbox{id = b.id, box = i, rect = draw.rect_intersect(b.rect, b.clip), senses = b.senses, room = room, layer = b.layer, overlay = f.boxes[f.layer_roots[b.layer]].id if b.layer > 0 else 0, disabled = .Disabled in b.flags})
+		if .Scroll in b.senses && b.flags & {.Scroll_X, .Scroll_Y} == {} && b.scrolls == {} {room = ~Scroll_Room{}}
+		// The Scroll flags add the vertical axis for a row of tabs, which moves
+		// sideways by the vertical wheel, and name the axis of a uniform_list.
+		axes := b.scrolls
+		if .Scroll_X in b.flags {axes += {.X}}
+		if .Scroll_Y in b.flags {axes += {.Y}}
+		append(&r.hitboxes, Hitbox{id = b.id, box = i, rect = draw.rect_intersect(b.rect, b.clip), senses = b.senses, room = room, axes = axes, layer = b.layer, overlay = f.boxes[f.layer_roots[b.layer]].id if b.layer > 0 else 0, disabled = .Disabled in b.flags})
 		if .Focus in b.senses {
 			scope: Id
 			for p := i; p != 0; p = f.boxes[p].parent {

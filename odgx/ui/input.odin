@@ -62,6 +62,10 @@ Pointer_Event :: struct {
 	time_ns: i64,
 }
 
+// A scroll of the wheel or the touchpad, as the device sent it. A platform
+// does not turn a wheel sideways for Shift: routing does (see `route`), so
+// every OS ends up the same. One that gets the wheel sideways from the OS
+// already, as macOS does with Shift held, passes that on as it is.
 Scroll_Event :: struct {
 	pos:     Logical,
 	delta:   Logical, // +y scrolls content up (wheel down)
@@ -197,11 +201,13 @@ Event :: union {
 // ---------------------------------------------------------------------------
 
 // The sides of a scrolling box on which content is still out of view: a scroll
-// toward one of them has somewhere to go. The widget that scrolls writes it at
-// build time, next to Box.scroll, because only the widget knows (a virtualized
-// list has more rows than boxes, so layout cannot tell). A box that senses
-// Scroll without scrolling anything itself (a canvas) gets all four sides from
-// `collect`: what it does with a scroll is its own business.
+// toward one of them has somewhere to go. A widget that scrolls itself writes
+// it at build time, next to Box.scroll, because only the widget knows (a
+// virtualized list has more rows than boxes, so layout cannot tell). For a box
+// that layout scrolls (Box.scrolls: a scroll view, a tab bar) layout writes
+// it, from the offset it applied. A box that senses Scroll without scrolling
+// anything itself (a canvas) gets all four sides from `collect`: what it does
+// with a scroll is its own business.
 Scroll_Room :: distinct bit_set[Side; u8]
 
 Hitbox :: struct {
@@ -212,6 +218,14 @@ Hitbox :: struct {
 	room:    Scroll_Room, // for a box with Scroll: where a scroll can still go
 	layer:   u8,
 	overlay: Id, // the overlay root this box belongs to; 0 = base layer
+	// The axes the box scrolls on: those layout scrolls it on (Box.scrolls),
+	// and those of its Scroll flags, which a widget that scrolls itself sets
+	// (a uniform_list) and a row of tabs sets for the vertical wheel it moves
+	// sideways by. Empty for a box that takes a scroll as it comes, such as a
+	// canvas. A run of scrolls whose target scrolls on both axes holds to one
+	// of them (Scroll_Latch.axis). The field sits here, in what was padding,
+	// so that a hit box is no larger for it.
+	axes:    Axes,
 	// A disabled control takes a press and clicks nothing: no box under it is
 	// pressed. It has a hit box even when it senses nothing (a list item that
 	// holds only a label). Hover and scrolls still reach it and the boxes under
@@ -279,6 +293,12 @@ CHORD_TIMEOUT_MS :: 1000
 SCROLL_LATCH_MS :: 500
 SCROLL_LATCH_SLOP :: 10 // logical px
 
+// When a run of scrolls that holds to one axis turns to the other: a scroll
+// whose part along the other axis is at least this many times its part along
+// the held one, and at least this long. The values are GPUI's (OngoingScroll).
+SCROLL_AXIS_UNLOCK_RATIO :: 1.9
+SCROLL_AXIS_UNLOCK_PX :: 6 // logical px
+
 // A run of scrolls in progress. Without it the target would be picked afresh
 // for every event: a list would hand a touchpad swipe to its parent the moment
 // it reached its end, and content moving under a still pointer would take the
@@ -287,6 +307,15 @@ Scroll_Latch :: struct {
 	target:      Id,
 	origin:      Logical, // where the pointer was when the run began
 	deadline_ns: i64, // the run is over unless another scroll arrives before this
+	// The axis the run holds to, while its target scrolls on both axes
+	// (Hitbox.axes): the larger axis of its first scroll, and the vertical one
+	// when both parts are equal. Each scroll of the run keeps only that axis,
+	// so a swipe that drifts does not drag the content the other way. A scroll
+	// that leads the other way (SCROLL_AXIS_UNLOCK_RATIO, SCROLL_AXIS_UNLOCK_PX)
+	// turns the run to the other axis. nil = the run keeps both axes: its
+	// target scrolls on one, or takes scrolls as they come, or no scroll of
+	// the run had a direction yet (a pinch began it).
+	axis:        Maybe(Axis),
 }
 
 MAX_ROUTED_TEXT :: 256 // bytes of typed text one frame delivers; the rest waits for the next frame
@@ -334,6 +363,9 @@ Routed :: struct {
 	click_count:   int, // 2 on a double click
 	drag_delta:    Logical,
 	scroll_target: Id,
+	// The summed scroll deltas for scroll_target, after routing's two rules: a
+	// wheel notch with Shift held and no sideways part moves sideways, and a
+	// run that holds to one axis keeps only that axis (see `route`).
 	scroll:        Logical,
 	pinch_log2:    f32, // summed Pinch_Event deltas, delivered to scroll_target
 	actions:       [MAX_ROUTED_ACTIONS]Routed_Action,
@@ -347,6 +379,9 @@ Routed :: struct {
 	dismissed:    Id, // the overlay an outside press closed this frame; the press is consumed
 	window:        bit_set[Window_Event_Kind],
 	drop:          Maybe(Drop_Event),
+	// Tab or Shift+Tab put focus on a tab stop in this batch. The frame then
+	// scrolls that box into view (Context.focus_moved_frame).
+	focus_moved:   bool,
 }
 
 // Routes the longest prefix of `input.events` that holds at most one discrete
@@ -383,7 +418,13 @@ Routed :: struct {
 //           While anything is held, the stack is cut to the held box and what
 //           lies under it, and it is empty while the pointer is off the held box
 //           (capture): no other box lights up during a press or a drag.
-//   Scroll  A run of scrolls keeps one target. The first scroll of a run picks
+//   Scroll  A wheel notch (not `precise`) with Shift held and no sideways part
+//           is turned sideways first: {0, y} becomes {y, 0}. That happens
+//           before the target is picked, so the run goes to a box that can
+//           move sideways, and for every target alike: a box that does not
+//           scroll sideways (a uniform_list) ignores such a scroll, and a
+//           canvas gets it sideways.
+//           A run of scrolls keeps one target. The first scroll of a run picks
 //           it: the first box in the stack with Scroll that has room on the
 //           side the delta's larger axis moves toward (Hitbox.room), else the
 //           first with Scroll. So a nested list hands the wheel outward only
@@ -397,6 +438,13 @@ Routed :: struct {
 //           modal's scrim), wherever the pointer is. A box with Block painted
 //           below it (the menu that holds a list) does not end it. A
 //           Scroll_Event carries no time, so the run is timed by the frame's.
+//           A run whose target scrolls on both axes (Hitbox.axes) holds to
+//           one: the larger axis of its first scroll. Every scroll of the run
+//           keeps only its part along that axis, until one whose other part
+//           is SCROLL_AXIS_UNLOCK_RATIO times that and SCROLL_AXIS_UNLOCK_PX
+//           long or more turns the run to the other axis. So a swipe that
+//           drifts moves a two-axis view one way. A target that scrolls on
+//           one axis, or takes scrolls as they come, gets both parts.
 //   Pinch   same target as a scroll; deltas sum into pinch_log2.
 //
 // Keys: the focus path is the chain of prev.dispatch nodes from the one for
@@ -418,7 +466,8 @@ Routed :: struct {
 //   Std.Focus_Next and Std.Focus_Prev are handled here: the next stop in
 //   prev.focus_order within the focused stop's scope, wrapping. With nothing
 //   focused, the scope is that of the topmost stop. Focus moved this way shows
-//   its focus look (Interaction.focus_visible).
+//   its focus look (Interaction.focus_visible), and Routed.focus_moved says
+//   that it happened.
 //   Any other action: target = the innermost box on the focus path that
 //   declared a handler for it in the previous frame (prev.handlers), else the
 //   root. That is
@@ -478,14 +527,16 @@ route :: proc(prev: ^Routing_Snapshot, ix: ^Interaction, km: ^Keymap, input: Fra
 			}
 		case Scroll_Event:
 			ix.mods = e.mods
-			target := scroll_target(prev, ix, e.pos, e.delta, input.time_ns)
+			delta := e.delta
+			if !e.precise && .Shift in e.mods && delta.x == 0 {delta = {delta.y, 0}}
+			target := scroll_target(prev, ix, e.pos, delta, input.time_ns)
 			if r.scroll_target != 0 && target != r.scroll_target {
 				taken = i
 				break batch
 			}
 			ix.pointer, ix.pointer_inside, ix.modality = e.pos, true, .Pointer
 			r.scroll_target = target
-			r.scroll += e.delta
+			r.scroll += scroll_axis_filter(ix, delta)
 		case Pinch_Event:
 			target := scroll_target(prev, ix, e.pos, {}, input.time_ns)
 			if r.scroll_target != 0 && target != r.scroll_target {
@@ -634,7 +685,7 @@ modal_allows :: proc(s: ^Routing_Snapshot, id: Id) -> bool {
 @(private = "file")
 deliver :: proc(s: ^Routing_Snapshot, ix: ^Interaction, r: ^Routed, a: Action, focused: Id, path: ^Focus_Path) {
 	if a == action_of(Std.Focus_Next) || a == action_of(Std.Focus_Prev) {
-		move_focus(s, ix, focused, +1 if a == action_of(Std.Focus_Next) else -1)
+		if move_focus(s, ix, focused, +1 if a == action_of(Std.Focus_Next) else -1) {r.focus_moved = true}
 		return
 	}
 	if len(s.dispatch) == 0 || r.action_count == MAX_ROUTED_ACTIONS {return}
@@ -655,11 +706,13 @@ deliver :: proc(s: ^Routing_Snapshot, ix: ^Interaction, r: ^Routed, a: Action, f
 // The next focus stop after `focused` in `step`'s direction, wrapping, among
 // the stops of the same focus scope. While a modal is open, `focused` is the
 // modal itself unless the modal allows the focused box, so Tab goes into it.
+// Returns whether a stop took focus. That is also true for a scope's only
+// stop, which takes it again.
 @(private = "file")
-move_focus :: proc(s: ^Routing_Snapshot, ix: ^Interaction, focused: Id, step: int) {
+move_focus :: proc(s: ^Routing_Snapshot, ix: ^Interaction, focused: Id, step: int) -> bool {
 	stops := s.focus_order[:]
 	n := len(stops)
-	if n == 0 {return}
+	if n == 0 {return false}
 	at := -1
 	for stop, i in stops {
 		if stop.id == focused {
@@ -674,8 +727,9 @@ move_focus :: proc(s: ^Routing_Snapshot, ix: ^Interaction, focused: Id, step: in
 		stop := stops[((start + step * k) % n + n) % n]
 		if stop.scope != scope {continue}
 		ix.focused, ix.focus_visible = stop.id, true
-		return
+		return true
 	}
+	return false
 }
 
 // The hover stack for the pointer against the snapshot of a frame just laid
@@ -860,7 +914,8 @@ release_capture :: proc(ix: ^Interaction, button: Mouse_Button) {
 }
 
 // Picks the target of a scroll at `pos` and keeps the run going (see route).
-// A zero delta, as a pinch has, wants no particular side.
+// A zero delta, as a pinch has, wants no particular side, and picks no axis
+// for the run to hold to.
 @(private = "file")
 scroll_target :: proc(s: ^Routing_Snapshot, ix: ^Interaction, pos, delta: Logical, now_ns: i64) -> Id {
 	LATCH_NS :: SCROLL_LATCH_MS * 1_000_000
@@ -868,7 +923,7 @@ scroll_target :: proc(s: ^Routing_Snapshot, ix: ^Interaction, pos, delta: Logica
 		for &h, i in s.hitboxes {
 			if h.id != latch.target {continue}
 			if blocked_above(s, pos, i) {break}
-			ix.scroll_latch = Scroll_Latch{latch.target, latch.origin, now_ns + LATCH_NS}
+			ix.scroll_latch = Scroll_Latch{latch.target, latch.origin, now_ns + LATCH_NS, run_axis(h.axes, latch.axis, delta)}
 			return latch.target
 		}
 	}
@@ -881,19 +936,57 @@ scroll_target :: proc(s: ^Routing_Snapshot, ix: ^Interaction, pos, delta: Logica
 	case delta.y < 0:
 		want = {.Top}
 	}
-	first, roomy: Id
+	first, roomy: ^Hitbox
 	u := under(s, pos)
 	for h in under_next(&u) {
 		if .Scroll not_in h.senses {continue}
-		if first == 0 {first = h.id}
+		if first == nil {first = h}
 		if want != {} && want <= h.room {
-			roomy = h.id
+			roomy = h
 			break
 		}
 	}
-	target := roomy if roomy != 0 else first
-	ix.scroll_latch = Scroll_Latch{target, pos, now_ns + LATCH_NS} if target != 0 else nil
-	return target
+	target := roomy if roomy != nil else first
+	if target == nil {
+		ix.scroll_latch = nil
+		return 0
+	}
+	ix.scroll_latch = Scroll_Latch{target.id, pos, now_ns + LATCH_NS, run_axis(target.axes, nil, delta)}
+	return target.id
+}
+
+// The axis a run of scrolls holds to once a scroll of `delta` has joined it.
+// `axes` are the axes its target scrolls on, and `held` is the axis the run
+// held to before this scroll. Only a run whose target scrolls on both axes
+// holds to one: the one it has, or else the larger axis of `delta`, and the
+// vertical one when both parts are equal. A zero delta picks none.
+@(private = "file")
+run_axis :: proc(axes: Axes, held: Maybe(Axis), delta: Logical) -> Maybe(Axis) {
+	if axes != {.X, .Y} {return nil}
+	if held != nil || delta == {} {return held}
+	return Axis.X if abs(delta.x) > abs(delta.y) else Axis.Y
+}
+
+// The part of a scroll's `delta` that the run in progress keeps: all of it,
+// unless the run holds to one axis (Scroll_Latch.axis). Then it keeps the
+// part along that axis and drops the other. A scroll whose other part is
+// SCROLL_AXIS_UNLOCK_RATIO times the held one and SCROLL_AXIS_UNLOCK_PX long
+// or more turns the run: from this scroll on it holds to the other axis.
+// `route` calls it once scroll_target has begun the run or kept it going.
+@(private = "file")
+scroll_axis_filter :: proc(ix: ^Interaction, delta: Logical) -> Logical {
+	latch, running := &ix.scroll_latch.?
+	if !running {return delta}
+	axis, held := latch.axis.?
+	if !held {return delta}
+	along, across := abs(delta[int(axis)]), abs(delta[1 - int(axis)])
+	if across >= SCROLL_AXIS_UNLOCK_PX && across >= along * SCROLL_AXIS_UNLOCK_RATIO {
+		axis = Axis(1 - int(axis))
+		latch.axis = axis
+	}
+	kept: Logical
+	kept[int(axis)] = delta[int(axis)]
+	return kept
 }
 
 // Whether a box that blocks the pointer at `p` (a modal's scrim, a menu) is
@@ -941,9 +1034,9 @@ far :: proc(a, b: Logical, distance: f32) -> bool {
 }
 
 // Keeps hover and held state from `r`, drops everything event-derived (presses,
-// releases, clicks, drag and scroll deltas, pinch, actions, text, IME, clipboard,
-// dismissals, window events, drops): the second build pass sees no events,
-// because each event is delivered once.
+// releases, clicks, drag and scroll deltas, pinch, actions, a focus move, text,
+// IME, clipboard, dismissals, window events, drops): the second build pass
+// sees no events, because each event is delivered once.
 //
 // Held buttons and drags live in Interaction, not in Routed, so they carry over
 // by themselves; of a Routed only the hover stack is state.
@@ -980,7 +1073,7 @@ request_focus :: proc(cx: ^Context, id: Id, priority: Focus_Priority) {
 // Applies the frame's requests after a pass, against that pass's routing
 // snapshot, which only exists after layout and collect; that is why
 // resolution happens here and not inside the widget call. Returns whether
-// focus moved.
+// focus moved, and whether it moved the way the keyboard moves it.
 //
 //   Explicit   the box it names
 //   Keyboard   the box it names, showing keyboard focus
@@ -991,8 +1084,14 @@ request_focus :: proc(cx: ^Context, id: Id, priority: Focus_Priority) {
 //
 // Focus that a press or take_focus moved is not shown as a focus look
 // (Interaction.focus_visible); the other priorities leave that as it was.
+//
+// `by_keyboard` is true when a Keyboard or an Autofocus request moved focus
+// while the focus look shows. `frame` then has the box scrolled into view
+// (Context.focus_moved_frame), as it does for Tab. An Explicit request hides
+// the look, and a Restore gives focus back to a box the person left, so
+// neither scrolls anything.
 @(private)
-resolve_focus :: proc(cx: ^Context) -> (moved: bool) {
+resolve_focus :: proc(cx: ^Context) -> (moved, by_keyboard: bool) {
 	s := &cx.curr.routing
 	for priority in ([?]Focus_Priority{.Explicit, .Keyboard, .Autofocus, .Restore}) {
 		target := cx.focus_requests[priority]
@@ -1009,6 +1108,7 @@ resolve_focus :: proc(cx: ^Context) -> (moved: bool) {
 		}
 		moved = target != cx.ix.focused
 		cx.ix.focused = target
+		by_keyboard = moved && cx.ix.focus_visible && (priority == .Keyboard || priority == .Autofocus)
 		return
 	}
 	return

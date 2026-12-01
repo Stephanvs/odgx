@@ -32,6 +32,7 @@
 //   theme.odin    Zed-derived theme tokens and metrics
 //   widgets.odin  buttons, text fields, lists, tabs, title bar
 //   form_controls.odin  unstyled form controls with application-owned values
+//   scroll.odin   the scroll view, its thumbs, and scrolling a box into view
 //   choices.odin  radio groups and listboxes
 //   overlay.odin  popups, context menus, modals, tooltips
 //   canvas.odin   custom drawing and retained layers
@@ -84,7 +85,7 @@ Limits :: struct {
 	max_depth:       int, // open boxes; 0 = 256
 	max_slots:       int, // live State_Table entries; 0 = 16_384
 	max_instances:   int, // immediate instances per frame; 0 = 262_144
-	frame_arena_mib: int, // reserve per Frame; 0 = 64
+	frame_arena_mib: int, // reserve per Frame; 0 = 64. A canvas recording leaves an eighth of it free for the rest of the frame, and is cut short past that (Limit.Instances)
 }
 
 Limit :: enum u8 {
@@ -168,6 +169,15 @@ Context :: struct {
 	request:        bool, // request_frame was called this frame
 	wake_at:        Maybe(i64), // the earliest request_frame_at of this frame; nil = none was made
 	in_frame:       bool,
+	// The frame that scrolls the box with keyboard focus into view: in each of
+	// its passes, every scroll view around that box gets it as the box to show
+	// (scroll_into_view). It is the frame in which keyboard focus moved, by Tab
+	// or Shift+Tab or by a focus request at Keyboard or Autofocus priority while
+	// the focus look showed. When the move came out of that frame's last pass,
+	// it is the frame after, which that pass asks for. A frame number and not a
+	// flag, so that every pass of the frame agrees and no later frame scrolls
+	// anything: the person can scroll the box out of view again.
+	focus_moved_frame: u64,
 }
 
 // One frame's worth of boxes and everything derived from them. Two of these
@@ -185,6 +195,7 @@ Frame :: struct {
 	consumed_input:  bool, // a widget reported an input-derived signal this pass
 	size_mismatch:   bool, // a widget built against a size that layout did not confirm
 	moved:           bool, // layout put a box with state somewhere other than the rect its signal reported
+	scroll_adjusted: bool, // layout scrolled a box by another offset than the build sent, or found another extent or size for it than the build read (see Scroll_Record)
 	deferred_glyphs: bool, // some glyphs are not drawn yet (see text.Glyph_Status): ask for another frame
 	over_limit:      Limits_Hit, // limits this frame ran into, in any of its passes
 	findings:        [dynamic]Finding, // what the checks found in this frame; empty unless Context_Desc.checks
@@ -237,8 +248,8 @@ Unsettled_Reason :: enum u8 {
 }
 
 // The build procedure is not repeatable. A pass came out settled (it consumed
-// no input, layout confirmed every size it assumed and every rect its signals
-// reported, and hover did not change),
+// no input, layout confirmed every size it assumed, every rect its signals
+// reported, and every scroll offset it sent, and hover did not change),
 // so building again from the same state has to describe the same window. The
 // check built once more, and it did not. The usual causes: work outside
 // `if !ui.settling(cx)`, a clock other than ui.now_ns, a random number, or
@@ -250,9 +261,11 @@ Unsettled :: struct {
 }
 
 // A box that a person can tab to and activate (it senses Focus and Click) has
-// an empty name. A screen reader would announce nothing for it, and a test or
-// a script cannot address it. Give the widget a label or a placeholder, or
-// pass `name` (an icon-only button).
+// an empty name, and so has a scroll view that is a tab stop (a view is one
+// while it holds none: see scroll_view). A screen reader would announce
+// nothing for it, and a test or a script cannot address it. Give the widget a
+// label or a placeholder, or pass `name` (an icon-only button). Name a scroll
+// view with set_accessible_name, called inside it.
 Unnamed_Control :: struct {
 	role: Role,
 	id:   Id,
@@ -371,6 +384,7 @@ frame :: proc(cx: ^Context, input: Frame_Input, build: Build_Proc, user: rawptr)
 	// Routing reads only the previous frame's snapshot.
 	routed, taken := route(&cx.prev.routing, &cx.ix, cx.desc.keymap, input, cx.desc.settings)
 	cx.routed = routed
+	if routed.focus_moved {cx.focus_moved_frame = cx.frame}
 
 	// A click mutates application state partway through the build, so widgets
 	// built before it saw the old state. Rebuilding once without the events
@@ -378,9 +392,12 @@ frame :: proc(cx: ^Context, input: Frame_Input, build: Build_Proc, user: rawptr)
 	unsettled: bool
 	for cx.pass = 0;; cx.pass += 1 {
 		run_pass(cx, build, user, build_allocator)
-		refocused := resolve_focus(cx)
+		refocused, by_keyboard := resolve_focus(cx)
+		// The pass after this one scrolls the newly focused box into view. With
+		// no pass left, the frame this one asks for does.
+		if by_keyboard {cx.focus_moved_frame = cx.frame if cx.pass + 1 < MAX_PASSES else cx.frame + 1}
 		hover := route_hover(&cx.curr.routing, &cx.ix)
-		unsettled = f.consumed_input || f.size_mismatch || f.moved || refocused || hover.hover_len != cx.routed.hover_len || hover.hover != cx.routed.hover
+		unsettled = f.consumed_input || f.size_mismatch || f.moved || f.scroll_adjusted || refocused || hover.hover_len != cx.routed.hover_len || hover.hover != cx.routed.hover
 		if !unsettled || cx.pass + 1 >= MAX_PASSES {
 			cx.routed.hover, cx.routed.hover_len, cx.routed.hot = hover.hover, hover.hover_len, hover.hot
 			// Out of passes: show this one, and settle in the next frame.
@@ -393,7 +410,8 @@ frame :: proc(cx: ^Context, input: Frame_Input, build: Build_Proc, user: rawptr)
 	if cx.desc.checks {
 		if !unsettled {settle_check(cx, build, user, build_allocator)}
 		for &b, i in f.boxes[1:] {
-			if b.senses >= {.Focus, .Click} && b.name == "" && b.label == "" {
+			reached := b.senses >= {.Focus, .Click} || (b.role == .Scroll_View && .Focus in b.senses)
+			if reached && b.name == "" && b.label == "" {
 				append(&f.findings, Unnamed_Control{role = b.role, id = b.id, loc = b.loc})
 			}
 			if anchor, anchored := float_anchor(b.style.float); anchored {
@@ -455,6 +473,7 @@ run_pass :: proc(cx: ^Context, build: Build_Proc, user: rawptr, build_allocator:
 	f.consumed_input = false
 	f.size_mismatch = false
 	f.moved = false
+	f.scroll_adjusted = false
 
 	append(&f.boxes, Box{})
 	append(
@@ -574,7 +593,7 @@ first_difference :: proc(a, b: []Box, a_canvases, b_canvases: []Canvas_Rec) -> (
 		if x.id != y.id || x.parent != y.parent || x.role != y.role || x.layer != y.layer {
 			return {reason = .Structure, id = y.id, loc = y.loc}, true
 		}
-		if x.style.properties != y.style.properties || !slice.equal(x.style.shadows, y.style.shadows) || x.label != y.label || x.name != y.name || x.range_value != y.range_value || x.flags != y.flags || x.senses != y.senses || x.scroll != y.scroll || x.scroll_room != y.scroll_room || x.key_context != y.key_context || x.deco != y.deco {
+		if x.style.properties != y.style.properties || !slice.equal(x.style.shadows, y.style.shadows) || x.label != y.label || x.name != y.name || x.range_value != y.range_value || x.flags != y.flags || x.senses != y.senses || x.scroll != y.scroll || x.scrolls != y.scrolls || x.scroll_room != y.scroll_room || x.key_context != y.key_context || x.deco != y.deco {
 			return {reason = .Content, id = y.id, loc = y.loc}, true
 		}
 		recorded, again := a_canvases[x.canvas], b_canvases[y.canvas]
@@ -642,8 +661,9 @@ now_ns :: proc(cx: ^Context) -> i64 {
 // The contract a build procedure lives by: it may run twice in one frame. The
 // first pass delivers this frame's input. If that pass consumed input, or the
 // layout it produced contradicts what the build assumed (hover, a list's
-// viewport height), the build runs once more with no input, and only that
-// second result is shown. Two rules follow:
+// viewport height, a scroll offset past the end of its content), the build
+// runs once more with no input, and only that second result is shown. Two
+// rules follow:
 //   1. React to input through signals and ui.action. They fire in the first
 //      pass only, so every handler runs once.
 //   2. Do work that is not a reaction to input (draining a channel, advancing a
@@ -658,7 +678,8 @@ theme :: proc(cx: ^Context) -> ^Theme {
 	return cx.desc.theme
 }
 
-// Names the current semantic scope, including a dialog or menu with custom contents.
+// Names the current semantic scope, including a dialog or menu with custom
+// contents, and a scroll view: call it inside the view, before its content.
 set_accessible_name :: proc(cx: ^Context, name: string) {
 	current_box(cx).name = strings.clone(name, cx.curr.allocator)
 }

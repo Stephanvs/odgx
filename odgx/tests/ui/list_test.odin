@@ -6,7 +6,7 @@ import "odgx:ui"
 import "odgx:uitest"
 import fixtures "odgx:tests"
 
-LIST_THUMB :: ui.List_Scrollbar{width = 6, min_height = 25, inset = 2, style = {bg = {120, 130, 140, 255}}}
+LIST_THUMB :: ui.Scrollbar{thickness = 6, min_length = 25, inset = 2, style = {bg = {120, 130, 140, 255}}}
 
 List_App :: struct {
 	list:   ui.List_State,

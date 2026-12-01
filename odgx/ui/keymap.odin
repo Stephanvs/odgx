@@ -37,7 +37,9 @@ Std :: enum u16 {
 	Activate, // a focused button or list item: space, or enter where no field takes it
 	Confirm,
 	Cancel,
-	// Selection in lists, menus, pickers.
+	// Selection in lists, menus, pickers. A scroll view that is a tab stop
+	// takes Page_Up and Page_Down as a page, and Select_First and Select_Last
+	// as its start and its end.
 	Select_Next,
 	Select_Prev,
 	Select_First,
@@ -68,6 +70,12 @@ Std :: enum u16 {
 	Undo,
 	Redo,
 	Close_Tab, // Delete on a tab with a close control
+	// A scroll view that is a tab stop moves by SCROLL_LINE along the axis
+	// of the action. It does nothing along an axis it does not scroll.
+	Scroll_Up,
+	Scroll_Down,
+	Scroll_Left,
+	Scroll_Right,
 }
 
 // Contexts declared by built-in widgets, and the one pickers use.
@@ -79,6 +87,7 @@ CTX_SLIDER :: "Slider" // arrow and page keys adjust the focused slider
 CTX_CHOICE :: "Choice" // radio groups and single-select listboxes
 CTX_TAB_BAR :: "TabBar" // horizontal tab selection and close
 CTX_VERTICAL_TAB_BAR :: "VerticalTabBar" // Up/Down navigation in a column of tabs
+CTX_SCROLL :: "Scroll" // scroll_view, while it is a tab stop: the arrow and page keys, Home, and End scroll it
 
 Keystroke :: struct {
 	key:  Key,
@@ -125,7 +134,10 @@ keymap_destroy :: proc(km: ^Keymap) {
 // word and line moves with their shift variants, backspace and delete, mod-a,
 // mod-c, mod-x, mod-v, mod-z, mod-shift-z, enter (Confirm). List, Menu, Picker:
 // up and down (Select_Prev, Select_Next), page up and down, home and end,
-// enter (Confirm). Applications bind after this so their bindings win.
+// enter (Confirm). Scroll: up, down, left, and right (Scroll_Up, Scroll_Down,
+// Scroll_Left, Scroll_Right), page up and down (Page_Up, Page_Down), home and
+// end (Select_First, Select_Last). Applications bind after this so their
+// bindings win.
 keymap_add_defaults :: proc(km: ^Keymap) {
 	for d in DEFAULT_BINDINGS {
 		chord := d.mac if km.os == .Mac && d.mac != "" else d.chord
@@ -183,6 +195,14 @@ DEFAULT_BINDINGS := [?]Default_Binding {
 	{"end", "", .Select_Last, CTX_SLIDER},
 	{"pageup", "", .Page_Up, CTX_SLIDER},
 	{"pagedown", "", .Page_Down, CTX_SLIDER},
+	{"up", "", .Scroll_Up, CTX_SCROLL},
+	{"down", "", .Scroll_Down, CTX_SCROLL},
+	{"left", "", .Scroll_Left, CTX_SCROLL},
+	{"right", "", .Scroll_Right, CTX_SCROLL},
+	{"pageup", "", .Page_Up, CTX_SCROLL},
+	{"pagedown", "", .Page_Down, CTX_SCROLL},
+	{"home", "", .Select_First, CTX_SCROLL},
+	{"end", "", .Select_Last, CTX_SCROLL},
 	{"left", "", .Move_Left, CTX_TEXT_INPUT},
 	{"right", "", .Move_Right, CTX_TEXT_INPUT},
 	{"shift-left", "", .Select_Left, CTX_TEXT_INPUT},

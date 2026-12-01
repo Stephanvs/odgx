@@ -223,7 +223,7 @@ finding_text :: proc(finding: ui.Finding) -> string {
 	case ui.Unsettled:
 		return fmt.tprintf("the build is not repeatable (%v): box %x built at %v describes the window differently when built again", f.reason, f.id, f.loc)
 	case ui.Unnamed_Control:
-		return fmt.tprintf("a %v that can be focused and clicked has no name: built at %v", f.role, f.loc)
+		return fmt.tprintf("a %v that the keyboard can reach has no name: built at %v", f.role, f.loc)
 	case ui.Unanchored_Float:
 		switch f.reason {
 		case .Not_Built:

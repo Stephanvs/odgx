@@ -33,7 +33,7 @@ The arguments after the context are the list's state, the number of rows, and th
 
 ## What the list does
 
-- It scrolls with the wheel and the touchpad, and clips its rows.
+- It scrolls with the wheel and the touchpad, and clips its rows. It scrolls up and down only. A wheel notch with Shift held is a sideways scroll, as it is everywhere, so the list does not move by it, and a [scroll view](/guides/scrolling#the-wheel-and-the-touchpad) around the list that scrolls sideways takes it.
 - It writes `state.visible`, the half open range of rows to build in this frame.
 - It is a tab stop. While it has focus, Up and Down move the selection, Page Up and Page Down move it by a screenful, and Home and End go to the first and the last row. A selection moved this way scrolls into view.
 - A press on a row gives the list focus, unless the row holds a tab stop of its own, such as a text field.
@@ -132,11 +132,11 @@ Call it when the filter field reports `changed`.
 
 ## The scrollbar
 
-Pass a `ui.List_Scrollbar` to get a thumb on the right edge. The list sets the thumb's height from how much of the content is visible, and dragging it scrolls in proportion.
+Pass a `ui.Scrollbar` to get a thumb on the right edge. The list sets the thumb's length from how much of the content is visible, and dragging it scrolls in proportion.
 
 ```odin
-scrollbar := ui.List_Scrollbar {
-	width = 6, min_height = 25, inset = 2,
+scrollbar := ui.Scrollbar {
+	thickness = 6, min_length = 25, inset = 2,
 	style = {radius = 3, bg = THUMB, hover = {bg = HOVER}, active = {bg = HOVER}},
 }
 if ui.uniform_list(cx, &files.list, len(files.names), 28, scrollbar, {w = ui.grow(), h = ui.grow()}) {
@@ -146,12 +146,12 @@ if ui.uniform_list(cx, &files.list, len(files.names), 28, scrollbar, {w = ui.gro
 
 | Field | Meaning |
 | --- | --- |
-| `width` | The thumb's width. 0 leaves the thumb out. |
-| `min_height` | The shortest the thumb gets in a long list. |
+| `thickness` | The thumb's width. 0 leaves the thumb out. |
+| `min_length` | The shortest the thumb gets in a long list. |
 | `inset` | The space between the thumb and the list's right edge. |
 | `style` | The thumb's paint, with its hover and pressed looks. |
 
-The thumb shows only when the rows do not fit.
+The thumb shows only when the rows do not fit. A [scroll view](/guides/scrolling#thumbs) takes the same `ui.Scrollbar` for its thumbs.
 
 ## Height
 
@@ -197,13 +197,15 @@ if ui.uniform_list(cx, list, len(files.names), 28, style = {w = ui.grow(), h = u
 
 ## Things to watch for
 
-- Every row has the same height. There is no list with rows of varying height yet.
+- Every row has the same height. There is no list with rows of varying height yet. A [scroll view](/guides/scrolling) scrolls boxes of any height, and builds all of them in every frame.
 - Build only the rows in `visible`. Building every row defeats the list and runs into the [box limit](/guides/layout#limits).
 - The count and the gap must not be negative, and the row height must be positive. A debug build stops on other values.
+- Shift with the wheel does not scroll a list. It turns the wheel sideways, and a list has no sideways scroll.
 - For a handful of choices where every option is built, a [`listbox`](/guides/controls#listbox) is simpler.
 
 ## Next
 
+- [Scrolling](/guides/scrolling) covers content that is not rows of one height.
 - [Overlays](/guides/overlays) shows a context menu opened from a row.
 - [`examples/workbench`](https://github.com/Stephanvs/odgx/blob/main/odgx/examples/workbench/workbench.odin) filters and scrolls a list of 100,000 symbols.
 - [`ui/list.odin`](https://github.com/Stephanvs/odgx/blob/main/odgx/ui/list.odin) holds the list and its state.

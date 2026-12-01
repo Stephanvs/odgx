@@ -37,7 +37,7 @@ Command :: enum u8 {
 }
 ```
 
-The enum's type is part of an action's identity, so two enums with the same numbers never collide. Odgx has an enum of its own, `ui.Std`, for what its controls handle: activation, confirm and cancel, selection moves, and text editing.
+The enum's type is part of an action's identity, so two enums with the same numbers never collide. Odgx has an enum of its own, `ui.Std`, for what its controls handle: activation, confirm and cancel, selection moves, text editing, and scrolling.
 
 ## Bind the keys
 
@@ -172,9 +172,12 @@ A binding's third argument limits it to a key context. The controls declare thes
 | `ui.CTX_SLIDER` | `slider` | Arrows, Page Up, Page Down, Home, End. |
 | `ui.CTX_TAB_BAR` | A `tab_bar` that is a row | Left, Right, Home, End, and Delete to close. |
 | `ui.CTX_VERTICAL_TAB_BAR` | A `tab_bar` that is a column | Up, Down, Home, End, and Delete to close. |
+| `ui.CTX_SCROLL` | A `scroll_view` that holds no tab stop | Up, Down, Left, Right, Page Up, Page Down, Home, End. |
 | `ui.CTX_PICKER` | Your own palette | The same as a list. |
 
 With no context, the defaults bind Tab and Shift+Tab to focus moves, Escape to `ui.Std.Cancel`, and Space and Enter to `ui.Std.Activate`.
+
+In `ui.CTX_SCROLL` the four arrows are bound to `ui.Std.Scroll_Up`, `Scroll_Down`, `Scroll_Left`, and `Scroll_Right`, the page keys to `Page_Up` and `Page_Down`, and Home and End to `Select_First` and `Select_Last`. [Scrolling](/guides/scrolling#the-keyboard) says how far each one moves a view.
 
 ### A context of your own
 
@@ -246,6 +249,8 @@ One box has keyboard focus at a time.
 - **Closing a popup** gives focus back to the box that had it before. A `take_focus` in the same frame wins over that.
 
 A radio group, a listbox, a tab bar, and a list are each one tab stop. Tab enters and leaves them in one step, and the arrow keys move inside.
+
+A scroll view is a tab stop only while nothing inside it is one. Then Tab stops on the view, and the arrow and page keys scroll it. Focus that the keyboard moves to a control inside a scroll view is scrolled into view. [Scrolling](/guides/scrolling#following-the-focus) has both rules.
 
 The `focused` look of a style shows for focus that the keyboard moved. [Styling](/guides/styling#when-the-focused-look-shows) has the detail.
 

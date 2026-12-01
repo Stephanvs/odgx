@@ -54,7 +54,7 @@ build :: proc(cx: ^ui.Context, proof: ^Proof) {
 }
 ```
 
-Controls such as `ui.button` and `ui.tab` report activation through `signal.clicked`. Use a stable `id` for controls built in a loop. `ui.Style` supplies size, per-edge padding and margins, gaps, borders, shadows, and interaction colors. A child's margin stays outside its paint and hit rectangle. Applications supply field decorations through `ui.Field_Paint`, overlay placement through `ui.Float`, and virtual list scrollbar geometry through `ui.List_Scrollbar`.
+Controls such as `ui.button` and `ui.tab` report activation through `signal.clicked`. Use a stable `id` for controls built in a loop. `ui.Style` supplies size, per-edge padding and margins, gaps, borders, shadows, and interaction colors. A child's margin stays outside its paint and hit rectangle. Applications supply field decorations through `ui.Field_Paint`, overlay placement through `ui.Float`, and the thumbs of scroll views and virtual lists through `ui.Scrollbar`.
 
 Pass `host.Desc.theme` for the window clear color, fallback text, icon and border colors, base text and icon sizes, and fade and caret timing. The host uses zero-initialized settings when the application omits the theme. Each frame also records names, roles, focus, and control state such as checked, expanded, and selected. Headless tests can query these through `uitest.find`. A native accessibility adapter is on the roadmap. [Theme settings](ui/theme.odin) · [UI interaction tests](tests/ui) · [Roadmap](docs/plan.md)
 
@@ -67,6 +67,7 @@ Pass `host.Desc.theme` for the window clear color, fallback text, icon and borde
 | Choose one value | `radio_group` and `radio_option`, `listbox` and `option`, or `select` and `select_listbox` with `option` children |
 | Adjust or display a numeric value | `slider`, `progress` (determinate or indeterminate) |
 | Browse rows or switch documents | `uniform_list` and `list_item`, `tab_bar`, `tab`, and `tab_close` |
+| Scroll content that does not fit | `scroll_view`, with `scroll_into_view` and `scroll_to_end` |
 | Open an overlay | `context_menu` and `menu_item`, `modal`, `tooltip` |
 | Compose a window | `div`, `h_flex`, `v_flex`, `label`, `icon`, `divider`, `spacer`, `canvas`, `title_bar`, and `caption_region` |
 | Ask the OS for a file or folder | `dialog_open`, then `dialog_answer` in a later frame |

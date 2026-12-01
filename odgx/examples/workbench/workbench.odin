@@ -3,9 +3,10 @@
 //
 // An editor-style window in the manner of Zed: custom title bar, a symbol panel
 // with a filter field over a virtualized list of 100,000 symbols, a tab bar, a
-// status bar, and a command palette that opens on a key binding as a modal
-// overlay. Keyboard first: every command has a binding, Tab moves focus, the
-// list and the palette navigate with the arrow keys.
+// document view that scrolls, a status bar, and a command palette that opens
+// on a key binding as a modal overlay. Keyboard first: every command has a
+// binding, Tab moves focus, the list and the palette navigate with the arrow
+// keys.
 package workbench
 
 import "core:fmt"
@@ -107,6 +108,7 @@ Doc :: struct {
 	id:     u32, // stable tab identity, so a tab keeps its look when others close
 	symbol: u32,
 	title:  string,
+	scroll: ui.Scroll_State, // how far this document is scrolled: each document keeps its own place
 }
 
 Palette :: struct {
@@ -299,11 +301,30 @@ doc_tabs :: proc(cx: ^ui.Context, app: ^Workbench) {
 
 doc_view :: proc(cx: ^ui.Context, app: ^Workbench) {
 	th := &example_style.palette
-	if ui.v_flex(cx, {w = ui.grow(), h = ui.grow(), pad = ui.pad_all(16), gap = 8}) {
-		if len(app.docs) == 0 {
+	if len(app.docs) == 0 {
+		if ui.v_flex(cx, {w = ui.grow(), h = ui.grow(), pad = ui.pad_all(16), gap = 8}) {
 			ui.label(cx, "Open a symbol from the list", {text_color = th.colors.text_muted})
-		} else {
-			doc := app.docs[app.active_doc]
+		}
+		return
+	}
+	// A document taller than the view scrolls, by the wheel or by its thumb.
+	// The position is the document's own, so each tab comes back to where it
+	// was left. The view builds all of its content, which suits a page like
+	// this one. The symbol list builds only the rows in view.
+	//
+	// The page holds no control, so the view is a tab stop itself: Tab reaches
+	// it after the tabs, and the arrow keys, the page keys, Home, and End
+	// scroll it. A tab stop has a name, and a look that shows where focus is.
+	doc := &app.docs[app.active_doc]
+	view := ui.Style {
+		w = ui.grow(), h = ui.grow(), dir = .Column,
+		border = ui.Color{}, border_w = 1, focused = {border = th.colors.border_focused},
+	}
+	if ui.scroll_view(cx, &doc.scroll, {.Y}, view, bars = {y = list_scrollbar(th)}, id = int(doc.id)) {
+		ui.set_accessible_name(cx, doc.title)
+		// The padding belongs to the page and not to the view, so the thumb
+		// runs along the view's own edge.
+		if ui.v_flex(cx, {w = ui.grow(), pad = ui.pad_all(16), gap = 8}) {
 			sym := app.symbols[doc.symbol]
 			ui.label(cx, sym.name, {font = .Mono, text_size = th.metrics.text_lg})
 			ui.label(cx, fmt.tprintf("%v in %s", sym.kind, sym.file), {text_color = th.colors.text_muted})

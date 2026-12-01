@@ -23,20 +23,12 @@ List_State :: struct {
 	visible:    Row_Range, // written by uniform_list: the rows to build this frame
 }
 
-// Geometry and paint for a draggable thumb on the right of the viewport.
-// A zero width omits the thumb. The list sets its final width and height.
-List_Scrollbar :: struct {
-	width:      f32,
-	min_height: f32,
-	inset:      f32,
-	style:      Style,
-}
-
 // A virtualized list of `count` rows of equal height (GPUI's uniform_list).
 // Writes state.visible and expects only those rows to be built, so the cost of
 // a frame does not depend on `count`. Owns wheel and drag scrolling, an optional
-// overlay scrollbar, and, while focused (context List), Select_Next,
-// Select_Prev, Page_Up, Page_Down, Select_First, and Select_Last. A tab stop.
+// thumb over its right edge (`scrollbar`, see Scrollbar), and, while focused
+// (context List), Select_Next, Select_Prev, Page_Up, Page_Down, Select_First,
+// and Select_Last. A tab stop.
 //
 // The visible range is computed from the viewport height of the last layout;
 // when this frame's layout disagrees (a resize), the frame is rebuilt once
@@ -58,7 +50,7 @@ uniform_list :: proc(
 	state: ^List_State,
 	count: int,
 	row_height: f32, // positive logical pixels
-	scrollbar := List_Scrollbar{},
+	scrollbar := Scrollbar{},
 	style := Style{},
 	id: Id_Source = nil,
 	loc := #caller_location,
@@ -133,7 +125,7 @@ _uniform_list_end :: proc(
 	state: ^List_State,
 	count: int,
 	rh: f32,
-	scrollbar: List_Scrollbar,
+	scrollbar: Scrollbar,
 	style: Style,
 	id: Id_Source,
 	loc: runtime.Source_Code_Location,
@@ -214,29 +206,26 @@ list_scroll_to :: proc(state: ^List_State, pos, stride, max_pos: f64) {
 	state.top_offset = f32(p - f64(row) * stride)
 }
 
-// The thumb over the right edge of list `at`, placed from the list's rect of
-// the last layout. Dragging it scrolls the list in proportion.
+// The thumb over the right edge of list `at`: a child pinned inside the list
+// (Float_Pin), so it is laid out with the list and stays put while the rows
+// move. Its length and its place come from the list's own numbers, because a
+// list's extent is virtual: layout sees only the rows that were built.
+// Dragging it scrolls the list in proportion.
 @(private = "file")
-list_scrollbar :: proc(cx: ^Context, state: ^List_State, at: Box_Index, stride, extent: f64, scrollbar: List_Scrollbar, loc: runtime.Source_Code_Location) {
+list_scrollbar :: proc(cx: ^Context, state: ^List_State, at: Box_Index, stride, extent: f64, scrollbar: Scrollbar, loc: runtime.Source_Code_Location) {
 	list := &cx.curr.boxes[at]
 	viewport := list_viewport(list)
-	if scrollbar.width <= 0 || viewport <= 0 || extent <= f64(viewport) + 0.5 || list.slot == nil {return}
-	rect := list.slot.rect
-	width := scrollbar.width
-	// In a list shorter than two minimum thumbs, the minimum gives way, so the
-	// thumb keeps room to travel.
-	thumb := clamp(f32(f64(viewport) * f64(viewport) / extent), clamp(scrollbar.min_height, 0, viewport / 2), viewport)
-	travel := viewport - thumb
-	scrollable := extent - f64(viewport)
+	if scrollbar.thickness <= 0 || viewport <= 0 || extent <= f64(viewport) + THUMB_MIN_OVERFLOW {return}
 	pos := list_position(state, stride)
-	corner := Logical{rect.max.x - list.style.pad[1] - width - scrollbar.inset, rect.min.y + list.style.pad[0] + f32(pos / scrollable) * travel}
+	start, length := thumb_span(scrollbar.min_length, viewport, f64(viewport), extent, pos)
 	look := scrollbar.style
-	look.w, look.h = px(width), px(thumb)
-	bar := open_box(cx, look, .None, {}, "scrollbar", loc)
-	if bar == nil {return}
+	look.w, look.h = px(scrollbar.thickness), px(length)
+	look.float = Float_Pin{top = list.style.pad[0] + start, right = list.style.pad[1] + scrollbar.inset}
+	if open_box(cx, look, .None, {}, "scrollbar", loc) == nil {return}
 	defer close_box(cx)
-	bar.style.float = Float_At_Point{corner}
 	s := interact(cx, {.Hover, .Drag})
+	travel := viewport - length
+	scrollable := extent - f64(viewport)
 	if s.drag_delta.y != 0 && travel > 0 {list_scroll_to(state, pos + f64(s.drag_delta.y) * scrollable / f64(travel), stride, scrollable)}
 }
 

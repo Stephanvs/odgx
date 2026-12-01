@@ -55,6 +55,7 @@ The same holds for larger values. Each is a plain struct that you declare as a f
 | `radio_group`, `listbox` | An `int`, the selected index |
 | `text_field` | A `ui.Text_Field`: the bytes, the caret, the selection, and the undo history |
 | `uniform_list` | A `ui.List_State`: the scroll position, the selection, and the rows to build |
+| `scroll_view` | A `ui.Scroll_State`: how far the content is scrolled |
 | `select` | A `ui.Select_State`: the chosen value and whether the list is open |
 | `context_menu`, `modal` | A `ui.Popup`: whether the overlay is open |
 
@@ -185,7 +186,7 @@ Labels, icons, spacers, and dividers have none. They hold no state, cannot be cl
 
 Apart from its identity, every control carries a name and a role: a `Button` called "Save", a `Switch` called "Proof marks". They are recorded in every frame together with the focus and with states such as checked, expanded, and selected.
 
-A [headless test](/guides/testing) finds a control by them. A control that can be focused and activated but has no name is reported as an `Unnamed_Control` finding in debug builds and in tests. A native accessibility adapter that hands the same record to the OS is planned and not built yet.
+A [headless test](/guides/testing) finds a control by them. A control that can be focused and activated but has no name is reported as an `Unnamed_Control` finding in debug builds and in tests. So is a [scroll view that is a tab stop](/guides/scrolling#name-the-view-and-show-its-focus) and has no name. A native accessibility adapter that hands the same record to the OS is planned and not built yet.
 
 The samples on this page use these colors:
 

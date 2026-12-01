@@ -117,6 +117,114 @@ filter_narrows_the_list_and_arrows_move_the_selection :: proc(t: ^testing.T) {
 	testing.expect(t, list.focused)
 }
 
+// In a window 152 px tall the document view is 60 px tall: it spans y = 66 to
+// 126, under the 34 px title bar and the 32 px tab bar and above the 26 px
+// status bar, right of the 300 px symbol panel. A document's page has 16 px of
+// padding, so its title starts at (316, 82), and its three labels are taller
+// than the view.
+@(test)
+a_document_scrolls_and_each_document_keeps_its_own_place :: proc(t: ^testing.T) {
+	f: Fixture
+	fixture_init(&f)
+	defer fixture_destroy(&f)
+	wb.open_symbol(&f.app, 3) // the document Symbol_Table_3
+	wb.open_symbol(&f.app, 7) // the document load_blob_7, which is the active one
+	uitest.resize(&f.h, {1280, 152})
+	step(&f)
+	view, found := uitest.find(&f.h, {role = .Scroll_View})
+	if !testing.expect(t, found, "a document is shown in a scroll view") {return}
+	spans := [4]f32{300, 66, 1280, 126} // left, top, right, bottom
+	for edge, i in ([4]f32{view.rect.min.x, view.rect.min.y, view.rect.max.x, view.rect.max.y}) {
+		testing.expectf(t, abs(edge - spans[i]) < 0.01, "the view spans %v, expected %v", view.rect, spans)
+	}
+	title, _ := uitest.find(&f.h, {role = .Label, name = "load_blob_7", within = .Scroll_View})
+	testing.expect_value(t, title.rect.min, ui.Logical{316, 82})
+
+	uitest.scroll(&f.h, {700, 100}, {0, 30})
+	step(&f)
+	testing.expect_value(t, f.app.docs[1].scroll.offset, ui.Logical{0, 30})
+	title, _ = uitest.find(&f.h, {role = .Label, name = "load_blob_7", within = .Scroll_View})
+	testing.expect_value(t, title.rect.min, ui.Logical{316, 52})
+
+	// The other document was never scrolled.
+	tab, _ := uitest.find(&f.h, {role = .Tab, name = "Symbol_Table_3"})
+	uitest.click(&f.h, tab)
+	step(&f)
+	testing.expect_value(t, f.app.active_doc, 0)
+	testing.expect_value(t, f.app.docs[0].scroll.offset, ui.Logical{0, 0})
+	title, _ = uitest.find(&f.h, {role = .Label, name = "Symbol_Table_3", within = .Scroll_View})
+	testing.expect_value(t, title.rect.min, ui.Logical{316, 82})
+
+	// The first one is where it was left.
+	tab, _ = uitest.find(&f.h, {role = .Tab, name = "load_blob_7"})
+	uitest.click(&f.h, tab)
+	step(&f)
+	testing.expect_value(t, f.app.docs[1].scroll.offset, ui.Logical{0, 30})
+	title, _ = uitest.find(&f.h, {role = .Label, name = "load_blob_7", within = .Scroll_View})
+	testing.expect_value(t, title.rect.min, ui.Logical{316, 52})
+
+	// Far past the end, the page's bottom padding ends at the view's bottom
+	// edge: the last label ends 16 px above it, at y = 110. The thumb is 6 px
+	// wide, 2 px inside the view's right edge, and its track ends where the
+	// view does.
+	uitest.scroll(&f.h, {700, 100}, {0, 10_000})
+	r := step(&f)
+	doc := f.app.docs[1]
+	testing.expect(t, doc.scroll.max_offset.y > 30, "the page is taller than the view")
+	testing.expect_value(t, doc.scroll.offset, doc.scroll.max_offset)
+	about, _ := uitest.find(&f.h, {role = .Label, contains = "tree-sitter", within = .Scroll_View})
+	testing.expectf(t, abs(about.rect.max.y - 110) < 0.01, "the last label ends at %v", about.rect.max.y)
+	thumbs := 0
+	for inst in r.draw.instances {
+		if inst.kind != .Rect || inst.color != {0xc8, 0xcc, 0xd4, 0x4c} || inst.rect[0] != 1272 {continue}
+		thumbs += 1
+		testing.expect_value(t, inst.rect[2], f32(1278))
+		testing.expect_value(t, inst.rect[3], f32(126))
+	}
+	testing.expect_value(t, thumbs, 1)
+}
+
+// A document's page holds no control, so its view is a tab stop itself: the
+// third one after the filter, behind the list and the tabs. It is named after
+// its document. The window is the one of the test above, where the view is
+// 60 px tall and the title starts at (316, 82). With focus, Down scrolls the
+// document by a line of 40 px, End to where the last label ends 16 px above
+// the view's bottom edge, at y = 110, and Home back to the start.
+@(test)
+the_keyboard_reaches_a_document_and_scrolls_it :: proc(t: ^testing.T) {
+	f: Fixture
+	fixture_init(&f)
+	defer fixture_destroy(&f)
+	wb.open_symbol(&f.app, 3) // the document Symbol_Table_3
+	wb.open_symbol(&f.app, 7) // the document load_blob_7, which is the active one
+	uitest.resize(&f.h, {1280, 152})
+	step(&f)
+
+	uitest.key(&f.h, "mod-p") // focus the filter
+	for _ in 0 ..< 3 {uitest.key(&f.h, "tab")}
+	step(&f)
+	view, _ := uitest.find(&f.h, {role = .Scroll_View})
+	testing.expect(t, view.focused, "Tab reaches the document's view")
+	testing.expect_value(t, view.name, "load_blob_7")
+
+	uitest.key(&f.h, "down")
+	step(&f)
+	testing.expect_value(t, f.app.docs[1].scroll.offset, ui.Logical{0, 40})
+	title, _ := uitest.find(&f.h, {role = .Label, name = "load_blob_7", within = .Scroll_View})
+	testing.expect_value(t, title.rect.min, ui.Logical{316, 42})
+
+	uitest.key(&f.h, "end")
+	step(&f)
+	about, _ := uitest.find(&f.h, {role = .Label, contains = "tree-sitter", within = .Scroll_View})
+	testing.expectf(t, abs(about.rect.max.y - 110) < 0.01, "the last label ends at %v", about.rect.max.y)
+
+	uitest.key(&f.h, "home")
+	step(&f)
+	testing.expect_value(t, f.app.docs[1].scroll.offset, ui.Logical{0, 0})
+	title, _ = uitest.find(&f.h, {role = .Label, name = "load_blob_7", within = .Scroll_View})
+	testing.expect_value(t, title.rect.min, ui.Logical{316, 82})
+}
+
 @(test)
 an_idle_window_asks_for_no_frames :: proc(t: ^testing.T) {
 	f: Fixture

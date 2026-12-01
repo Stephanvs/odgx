@@ -1,0 +1,323 @@
+---
+title: Scrolling
+description: Scroll any content with scroll_view, keep its position in your own state, bring a child into view, jump to the end, scroll by the keyboard, and add thumbs.
+---
+
+`ui.scroll_view` is a box whose content scrolls. Build anything inside it. The view clips what does not fit and moves it with the wheel, the touchpad, the keyboard, or a thumb.
+
+```odin
+Settings :: struct {
+	scroll: ui.Scroll_State,
+	jump:   Maybe(Section), // set by the sidebar: bring this section into view once
+}
+
+settings_page :: proc(cx: ^ui.Context, s: ^Settings) {
+	if ui.scroll_view(cx, &s.scroll, {.Y}, {w = ui.grow(), h = ui.grow(), dir = .Column, pad = ui.pad_all(16), gap = 12}) {
+		for section in Section {
+			if ui.v_flex(cx, {w = ui.grow(), gap = 8}, id = int(section)) {
+				ui.label(cx, SECTION_TITLES[section], {font = .Ui_Semibold})
+				section_fields(cx, s, section)
+			}
+		}
+	}
+}
+```
+
+The arguments after the context are the view's state, the axes it scrolls on, and its style.
+
+## What the view does
+
+- It clips its children to its rectangle.
+- On an axis it scrolls, its children keep their own size. Nothing is shrunk to make it fit.
+- It moves with [the wheel and the touchpad](#the-wheel-and-the-touchpad).
+- It keeps the position inside the content. When the content shrinks or the view grows, the frame that shows the change is already scrolled back, and your state holds the new position.
+- It scrolls a control into view when [keyboard focus moves to it](#following-the-focus).
+- With no control inside, it takes focus itself and [scrolls by the keyboard](#the-keyboard).
+- It draws optional thumbs that the pointer can drag.
+
+A scroll view builds every child in every frame. For rows by the thousand, use [`ui.uniform_list`](#scroll-view-or-list).
+
+## The state
+
+A `ui.Scroll_State` belongs to your application. Its zero value is scrolled to the start.
+
+| Field | Meaning |
+| --- | --- |
+| `offset` | How far the content is scrolled on each axis, in logical pixels from its start. You may write it at any time. |
+| `max_offset` | Written by the view: the largest offset the content allows. It is 0 on an axis whose content fits. |
+| `viewport` | Written by the view: its own size. |
+
+Writing `offset` jumps there. To go back to the start, write zero.
+
+```odin
+top: ui.Signal
+if ui.button(cx, "Back to top", &top, BUTTON) {ui.label(cx, "Back to top")}
+if top.clicked {s.scroll.offset = {}}
+```
+
+An offset outside the content is never shown. Layout brings it back inside, and the view writes the corrected value into your state before the frame is shown. So you can write a value without knowing how long the content is.
+
+`max_offset` and `viewport` come from the last layout. In the frame that changes the content they still hold the sizes from before.
+
+Each view needs a state of its own. To scroll two views together, copy one offset into the other state before you build the second view.
+
+## Axes
+
+The second argument says which way the view scrolls.
+
+| Axes | The view scrolls |
+| --- | --- |
+| `{.Y}` | Up and down. |
+| `{.X}` | Sideways. |
+| `{.X, .Y}` | Both ways. |
+
+```odin
+if ui.scroll_view(cx, &app.code_scroll, {.X, .Y}, {w = ui.grow(), h = ui.px(240), dir = .Column, pad = ui.pad_all(8)}) {
+	ui.set_accessible_name(cx, "Example code")
+	for line in app.code_lines {ui.label(cx, line, {font = .Mono})}
+}
+```
+
+A line wider than the view keeps its width here, and the view scrolls sideways to show the rest of it. The view holds only labels, so it is a tab stop and has a name. [The keyboard](#the-keyboard) explains why.
+
+On an axis the view does not scroll, it lays its children out as any box does: what does not fit shrinks or is clipped, and the offset stays 0. The view takes only the part of a scroll that runs along its axes.
+
+## Size
+
+Size the view like any other box.
+
+| Style | Result |
+| --- | --- |
+| `h = ui.grow()` | The view fills the space its parent has left. |
+| `h = ui.px(n)` | A fixed height. |
+| `h = ui.fit(max = n)` | As tall as its content, up to `n` pixels. Beyond that it scrolls. |
+
+```odin
+if ui.scroll_view(cx, &app.notes_scroll, {.Y}, {w = ui.grow(), h = ui.fit(max = 320), dir = .Column, gap = 4}) {
+	ui.set_accessible_name(cx, "Notes")
+	for note in app.notes {ui.label(cx, note.text, {w = ui.grow(), wrap = true})}
+}
+```
+
+A view with `fit` and no `max` is as large as its content, so it never scrolls.
+
+Inside the view, sizes work as in the [layout guide](/guides/layout#sizes), with one difference on a scrolling axis: children are not shrunk. A growing child still fills a view that is larger than its content, and a percent child takes its share of the view. `justify` and `align` spread only the space that is left over, so content that overflows starts at the view's start.
+
+What scrolls is everything the view shows:
+
+- Its children in the flow, with their margins, and the view's padding around them.
+- Whatever a child shows past its own rectangle. A child that clips counts as its rectangle.
+
+A [floating box](/guides/layout#placing-a-box-out-of-the-flow) is not part of it. A box pinned in the view with `ui.Float_Pin` stays in place while the content moves under it, which suits a button that floats over a log.
+
+## Bringing a child into view
+
+Call `ui.scroll_into_view` inside the child's scope.
+
+```odin
+for section in Section {
+	if ui.v_flex(cx, {w = ui.grow(), gap = 8}, id = int(section)) {
+		if s.jump == section {
+			ui.scroll_into_view(cx)
+			s.jump = nil
+		}
+		ui.label(cx, SECTION_TITLES[section], {font = .Ui_Semibold})
+		section_fields(cx, s, section)
+	}
+}
+```
+
+The view moves by the least amount that shows the whole child. A child larger than the view is shown from its start. The child comes to lie inside the view's padding.
+
+It happens in the layout of the same frame, so the frame that is shown already shows the child. That also holds for a child that was created in this frame.
+
+- Call it once, in the frame the child should come into view. Called in every frame, it holds the view on that child.
+- Every scroll view around the child moves, the innermost first.
+- A floating box is not brought into view, and a child inside a floating box moves only the views inside that box.
+
+## Following the focus
+
+When keyboard focus moves to a control inside a view, the view scrolls that control into view. You call nothing for it.
+
+| Focus moved by | The view scrolls |
+| --- | --- |
+| Tab or Shift+Tab | Yes. |
+| A key that moves inside a control: the arrows of a radio group, a listbox, or a tab strip | Yes. |
+| A dialog that opens and focuses its first control, while the focus look shows | Yes. |
+| A click on a control | No. The person sees what they clicked. |
+| `take_focus = true` | No. |
+
+It works like `ui.scroll_into_view`: the view moves by the least amount, every view around the control moves, and none past a floating box. It happens once, when the focus moves. Afterwards the wheel can take the control out of view again.
+
+To show a control that you focus with `take_focus`, call `ui.scroll_into_view` inside it in the same frame.
+
+```odin
+// app.focus_retry is set for one frame, when the request fails.
+retry: ui.Signal
+if ui.button(cx, "Retry", &retry, BUTTON, take_focus = app.focus_retry) {
+	if app.focus_retry {ui.scroll_into_view(cx)}
+	ui.label(cx, "Retry")
+}
+app.focus_retry = false
+```
+
+## Jumping to the end
+
+`ui.scroll_to_end` moves a state to the end of its content.
+
+```odin
+append_line :: proc(app: ^App, line: string) {
+	// Follow the end, unless the person has scrolled away from it.
+	log := &app.log_scroll
+	if log.offset.y >= log.max_offset.y - 1 {ui.scroll_to_end(log)}
+	append(&app.lines, line)
+}
+```
+
+The end is measured when the view is next built, so content that grew in the meantime is followed to its new end. It scrolls down unless you pass other axes: `ui.scroll_to_end(&state, {.X, .Y})`.
+
+It only writes to the state, so you can call it anywhere, also outside a build procedure.
+
+## The wheel and the touchpad
+
+| Input | What it moves |
+| --- | --- |
+| A vertical wheel or swipe | A view that scrolls up and down. |
+| A sideways wheel or swipe | A view that scrolls sideways. |
+| A wheel notch with Shift held | The same as a sideways wheel, on every OS. |
+| A swipe over a view that scrolls both ways | The view, along one axis: the one the swipe began on. |
+
+**A vertical wheel is not turned sideways.** Over a view that scrolls only sideways it goes to a view around it that can still move up or down. When there is none, nothing moves.
+
+**Shift turns a wheel notch sideways.** That happens before odgx picks the box the scroll goes to, so it applies everywhere: the scroll goes to a view that can move sideways, and a view or a list that scrolls only up and down does not move by it. A touchpad reports both axes itself, so its scrolls are left as they are.
+
+**A run of scrolls holds to one axis** over a view that scrolls both ways. The axis is the larger one of the run's first scroll, so a swipe that drifts does not drag the content the other way. The run turns to the other axis when a scroll leads that way by 1.9 times and is 6 pixels long or more. A run ends half a second after its last scroll, and the next one picks its axis afresh. A view that scrolls on one axis needs no such rule, since it takes only that axis.
+
+## The keyboard
+
+A view with controls inside needs no keys of its own. Tab moves through the controls, and the view [follows the focus](#following-the-focus).
+
+A view with nothing to focus inside is different: a block of code, a license text, a log. Without help, the keyboard could never reach what lies past its first screen. So such a view is a tab stop itself.
+
+| The view holds | Tab | The arrow and page keys |
+| --- | --- | --- |
+| A tab stop: a button, a field, a list | Moves between the stops inside. The view takes no focus. | Go to the focused control. |
+| No tab stop | Stops on the view. | Scroll the view. |
+
+Which of the two a view is, is decided in every frame from what was built inside it. A press does not give a view focus. Only Tab does.
+
+With focus, the view scrolls by these keys.
+
+| Key | Moves the view |
+| --- | --- |
+| Up, Down, Left, Right | By one line, which is 40 pixels (`ui.SCROLL_LINE`). |
+| Page Up, Page Down | By its own length less one line, and by at least one line. |
+| Home, End | To its start, and to its end. |
+
+- A key along an axis the view does not scroll does nothing.
+- The page keys, Home, and End move the view up and down. In a view that scrolls only sideways they move it sideways.
+- The keys are bindings in the key context `ui.CTX_SCROLL`, to `ui.Std.Scroll_Up`, `Scroll_Down`, `Scroll_Left`, `Scroll_Right`, `Page_Up`, `Page_Down`, `Select_First`, and `Select_Last`. [Actions and keys](/guides/actions#key-contexts) shows how to bind others.
+
+### Name the view and show its focus
+
+A view that is a tab stop needs a name, like every control the keyboard reaches. Call `ui.set_accessible_name` inside it. A debug build and a [headless test](/guides/testing) report a view that is a tab stop and has no name as an `Unnamed_Control` finding.
+
+Give it a `focused` look as well, so the person sees where the keyboard is.
+
+```odin
+if ui.scroll_view(cx, &app.terms_scroll, {.Y}, {
+	w = ui.grow(), h = ui.px(240), dir = .Column, pad = ui.pad_all(12), gap = 8,
+	border_w = 1, border = RULE, focused = {border = FOCUS},
+}) {
+	ui.set_accessible_name(cx, "Terms of service")
+	for paragraph in app.terms {ui.label(cx, paragraph, {w = ui.grow(), wrap = true})}
+}
+```
+
+Whether a view holds a control can change with its content, for example when every field of a form is disabled. Name every view that may hold none.
+
+Inside the view, `ui.interact(cx, {}).focused` says whether it has focus.
+
+## Thumbs
+
+Pass `bars` to get a thumb per axis. A thumb is a `ui.Scrollbar`.
+
+```odin
+THUMB :: ui.Scrollbar {
+	thickness = 6, min_length = 24, inset = 2,
+	style = {radius = 3, bg = {120, 128, 140, 255}, hover = {bg = {150, 158, 170, 255}}},
+}
+
+if ui.scroll_view(cx, &s.scroll, {.Y}, {w = ui.grow(), h = ui.grow(), dir = .Column}, bars = {y = THUMB}) {
+	sections(cx, s)
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `thickness` | The thumb's thickness. 0 leaves the thumb out. |
+| `min_length` | The shortest the thumb gets over long content. |
+| `inset` | The space between the thumb and the edge it runs along. |
+| `style` | The thumb's paint, with its hover and pressed looks. |
+
+`bars.y` runs down the right edge and `bars.x` along the bottom edge.
+
+- A thumb lies over the content and takes no room.
+- It shows only while the content overflows on its axis.
+- Its length is the share of the content that is in view, and dragging it scrolls in proportion.
+- With both thumbs showing, each stops short of the other, so the corner stays free.
+- It sits inside the view's padding. To have it at the view's own edge, give the padding to a box inside the view.
+
+```odin
+if ui.scroll_view(cx, &doc.scroll, {.Y}, {w = ui.grow(), h = ui.grow(), dir = .Column}, bars = {y = THUMB}) {
+	ui.set_accessible_name(cx, doc.title)
+	if ui.v_flex(cx, {w = ui.grow(), pad = ui.pad_all(16), gap = 8}) {
+		page(cx, doc)
+	}
+}
+```
+
+[`ui.uniform_list`](/guides/lists#the-scrollbar) takes the same `ui.Scrollbar`.
+
+## Nesting
+
+A scroll view can hold other scroll views and lists.
+
+- A scroll goes to the innermost one under the pointer that can still move that way.
+- A run of scrolls stays with the box it began on. A swipe is not handed to the view around a list the moment the list reaches its end. The next run goes outward.
+- A vertical wheel over a view that scrolls only sideways goes to the view around it.
+- A wheel notch with Shift held goes to the innermost view that can still move sideways, also when the pointer is over a list or a view inside it that scrolls only up and down.
+- Keyboard focus that moves to a control is followed by every view around it. An inner view that holds no tab stop is a tab stop, so the view around it is none.
+
+Give a view inside another one a size that bounds it, such as `ui.px(n)` or `ui.fit(max = n)`. A view that fits its content never scrolls, and the view around it scrolls instead.
+
+## Scroll view or list
+
+| | `scroll_view` | `uniform_list` |
+| --- | --- | --- |
+| Content | Any boxes, of any size. | Rows of one height. |
+| Built per frame | Every child. | Only the rows in view. |
+| Scrolls | Up and down, sideways, or both. | Up and down. |
+| Selection | No. | Yes. |
+| Tab stop | Only while nothing inside it is one. | Always. |
+| Arrow and page keys | Scroll the view, while it is a tab stop. | Move the selection, which scrolls into view. |
+| Cost | Grows with the content. | The same for a hundred rows as for a hundred thousand. |
+
+Use a scroll view for a page: a form, a document, a panel of settings, a log of a few hundred lines. Use [`ui.uniform_list`](/guides/lists) for data that can grow without bound. A scroll view over thousands of rows runs into the [box limit](/guides/layout#limits).
+
+## Things to watch for
+
+- `axes` must not be empty. A debug build stops on an empty set.
+- A scroll view built in a loop needs an `id`, like any box with state.
+- A view sized `fit` with no `max` never scrolls.
+- Read `max_offset` and `viewport` as the sizes of the last layout.
+- Call `scroll_into_view` once per jump, not in every frame.
+- A view that holds no control is a tab stop. Give it a name and a `focused` look.
+- Shift with the wheel scrolls sideways. A view that scrolls only up and down does not move by it.
+
+## Next
+
+- [Lists](/guides/lists) covers rows by the thousand.
+- [Layout](/guides/layout) covers sizes, padding, and boxes placed out of the flow.
+- [`examples/workbench`](https://github.com/Stephanvs/odgx/blob/main/odgx/examples/workbench/workbench.odin) scrolls each document with a position of its own.
+- [`ui/scroll.odin`](https://github.com/Stephanvs/odgx/blob/main/odgx/ui/scroll.odin) holds the view, its state, and its thumbs.
