@@ -56,10 +56,22 @@ Canvas_Instance :: struct {
 	xform:    Canvas_Xform_Index,
 }
 
+// A picture recorded on a canvas, in the units of its transform. Paint asks
+// the text system for its level and its place on the atlas, so the recording
+// holds the handle and never an atlas slot.
+Canvas_Picture :: struct {
+	picture: text.Picture,
+	rect:    draw.Rect, // canvas pixels, or world units under the transform
+	crop:    [4]f32, // u0, v0, u1, v1 of the picture; zero = all of it
+	tint:    Color,
+	xform:   Canvas_Xform_Index,
+}
+
 Canvas_Item :: union {
 	Canvas_Instance,
 	Canvas_Retained,
 	Canvas_Text,
+	Canvas_Picture,
 }
 
 Canvas_Rec :: struct {
@@ -147,6 +159,23 @@ draw_text_run :: proc(cx: ^Context, run: ^text.Shaped_Run, origin: [2]f32, size:
 	index, ok := canvas_xform(cx, rec, xf)
 	if !ok {return}
 	record(cx, rec, Canvas_Text{run = run, origin = origin, size = size, color = color, xform = index})
+}
+
+// Picture `p` stretched over `r`, in canvas pixels, or in world units under
+// xf. `crop` is the part of the picture drawn, u0, v0, u1, v1 from 0 to 1, and
+// zero draws all of it; `tint` multiplies its texels. Its level is chosen at
+// paint from the size `r` lands at on screen (its size times the transform's
+// scale and the window's), so a continuous zoom moves through the levels and
+// reuses each one that is resident. Its corners are square, and a handle that
+// names no live picture draws nothing.
+//
+// A picture cannot go into a retained layer: where it sits on the atlas
+// changes when its page is reset, and a layer's instances are written once.
+draw_picture :: proc(cx: ^Context, p: text.Picture, r: draw.Rect, tint := Color{255, 255, 255, 255}, crop := [4]f32{}, xf: Maybe(draw.Xform) = nil) {
+	rec := innermost_canvas(cx)
+	index, ok := canvas_xform(cx, rec, xf)
+	if !ok {return}
+	record(cx, rec, Canvas_Picture{picture = p, rect = r, crop = crop, tint = tint, xform = index})
 }
 
 // A whole retained layer under one transform: the cost of the frame is one

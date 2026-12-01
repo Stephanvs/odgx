@@ -666,6 +666,9 @@ same_decoration :: proc(a, b: Decoration) -> bool {
 	case Styled_Text:
 		y, ok := b.(Styled_Text)
 		return ok && slice.equal(x.ranges, y.ranges)
+	case Picture_Decoration:
+		y, ok := b.(Picture_Decoration)
+		return ok && x == y
 	}
 	return false
 }

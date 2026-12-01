@@ -85,7 +85,7 @@ animate :: proc(cx: ^Context) -> bool {
 		now := painted_colors(th, &b, {slot.hot_t, slot.active_t, slot.focus_t})
 		end := painted_colors(th, &b, targets[owner])
 		if b.style.border_w == 0 {now[1], end[1] = {}, {}}
-		if b.role != .Label && b.role != .Icon {now[2], end[2] = {}, {}}
+		if b.role != .Label && b.role != .Icon && b.role != .Image {now[2], end[2] = {}, {}}
 		changing[owner] = now != end
 	}
 	moving := false
@@ -127,6 +127,7 @@ painted_colors :: proc(th: ^Theme, b: ^Box, t: [3]f32) -> (c: [3]Color) {
 	#partial switch b.role {
 	case .Label: default_text = th.colors.text
 	case .Icon:  default_text = th.colors.icon
+	case .Image: default_text = {255, 255, 255, 255} // a picture's tint: white leaves it as it is
 	}
 	c = {b.style.bg, b.style.border.? or_else th.colors.border, b.style.text_color.? or_else default_text}
 	for look, k in ([3]Paint_Delta{b.style.hover, b.style.active, b.style.focused}) {
@@ -144,6 +145,7 @@ painted_colors :: proc(th: ^Theme, b: ^Box, t: [3]f32) -> (c: [3]Color) {
 Decoration :: union {
 	Edit_Decoration,
 	Styled_Text,
+	Picture_Decoration,
 }
 
 // The ranges of a styled_label that it kept, copied into the frame arena:
@@ -194,6 +196,8 @@ Edit_Decoration :: struct {
 //           Limit.Instances or Limit.Clips in f.over_limit and stop emitting;
 //           the frame shows what fit.
 //   decoration (caret, selection, composition underline)
+//   picture one Image instance of a picture box's picture (picture_instance),
+//           tinted by its painted text color; Deferred asks for another frame
 //   canvas  splice the recording: each of its transforms composed with the
 //           canvas origin and the scale and pushed once (a Canvas_Xform_Index
 //           becomes a draw.Xform_Index here and nowhere else), its instances
@@ -272,6 +276,8 @@ paint_box :: proc(cx: ^Context, f: ^Frame, b: ^Box) -> Maybe(Limit) {
 		return nil
 	case .Icon:
 		return paint_icon(cx, f, b, clip_px, text_color)
+	case .Image:
+		if inst, drawn := picture_instance(cx, b, text_color); drawn {return emit(f, inst, clip_px)}
 	}
 	return nil
 }
@@ -689,6 +695,11 @@ paint_canvas :: proc(cx: ^Context, f: ^Frame, b: ^Box, opacity: f32) -> Maybe(Li
 				inst.xform = xform
 				emit(f, inst, clip) or_return
 			}
+		case Canvas_Picture:
+			inst, drawn := canvas_picture_instance(cx, v, rec.xforms[v.xform].scale * scale)
+			if !drawn {continue}
+			inst.xform = list_xform(f, rec, pushed, v.xform, origin, scale) or_return
+			emit(f, inst, clip) or_return
 		}
 	}
 	return nil

@@ -62,6 +62,7 @@ Host :: struct {
 	upgrade:        ^gpu.Device_Creation,
 	retired:        ^gpu.Device,
 	text_system:    text.System,
+	atlas:          text.System_Desc, // text_desc of the host's Desc: the atlas shape of the text system and of every device
 	fonts:          ^text.Font_Set,
 	theme:          ^ui.Theme,
 	keymap:         ^ui.Keymap,
@@ -135,6 +136,27 @@ Desc :: struct {
 	wait_for_hardware: bool,
 	limits:      ui.Limits,
 	capture_dir: string, // where F12 (or ODGX_CAPTURE) writes presented frames as PNG
+	// The Color atlas, whose pages pictures share with color glyphs: how many
+	// pages, and their side in texels. One description made from these
+	// (text_desc) feeds the text system and every GPU device, so the two
+	// cannot disagree. A page holds a picture level of at most its side less
+	// 2. The text system adds pages as they fill, and a GPU device holds every
+	// page from the start: 4 MiB per page of 1024. 0 = 2 pages of 1024. A count
+	// is brought into 1 ..= text.MAX_PAGES and a side into 64 ..= 4096.
+	// gpu.capture_list and gpu.reference_render draw with the default shape only.
+	color_atlas_pages:     int,
+	color_atlas_page_size: i32,
+}
+
+// The text system's description for `desc`: the atlas shape that the text
+// system and every GPU device of a host are made from.
+text_desc :: proc(desc: Desc) -> text.System_Desc {
+	return {
+		mono_page_size  = 2048,
+		mono_pages_max  = 8,
+		color_page_size = clamp(desc.color_atlas_page_size, 64, 4096) if desc.color_atlas_page_size != 0 else 1024,
+		color_pages_max = clamp(desc.color_atlas_pages, 1, text.MAX_PAGES) if desc.color_atlas_pages != 0 else 2,
+	}
 }
 
 Error :: union #shared_nil {
@@ -156,6 +178,7 @@ init :: proc(h: ^Host, desc: Desc) -> (err: Error) {
 		adapter     = desc.adapter,
 		limits      = desc.limits,
 		capture_dir = desc.capture_dir,
+		atlas       = text_desc(desc),
 	}
 	h.observe.startup.lap = platform.process_start_ns()
 	startup_lap(h, .Before_Init)
@@ -182,7 +205,7 @@ init :: proc(h: ^Host, desc: Desc) -> (err: Error) {
 		if len(desc.icon_font) > 0 {text.font_set_add_face(h.fonts, .Icons, desc.icon_font) or_return}
 	}
 	startup_lap(h, .Fonts)
-	text.system_init(&h.text_system, h.fonts, TEXT_DESC) or_return
+	text.system_init(&h.text_system, h.fonts, h.atlas) or_return
 	startup_lap(h, .Text_System)
 	h.theme = desc.theme
 	if h.theme == nil {
@@ -203,23 +226,16 @@ init :: proc(h: ^Host, desc: Desc) -> (err: Error) {
 	return nil
 }
 
-// The text system's atlases. The device's atlas arrays must have the same
-// shape, and the device is created before the text system exists.
-TEXT_DESC :: text.System_Desc {
-	mono_page_size  = 2048,
-	mono_pages_max  = 8,
-	color_page_size = 1024,
-	color_pages_max = 2,
-}
-
+// The device's atlas arrays have the shape of the text system's, h.atlas. The
+// device is created before the text system exists, so both read that record.
 @(private)
 device_desc :: proc(h: ^Host, adapter: gpu.Adapter) -> gpu.Device_Desc {
 	return {
 		adapter         = adapter,
-		mono_page_size  = TEXT_DESC.mono_page_size,
-		mono_pages      = TEXT_DESC.mono_pages_max,
-		color_page_size = TEXT_DESC.color_page_size,
-		color_pages     = TEXT_DESC.color_pages_max,
+		mono_page_size  = h.atlas.mono_page_size,
+		mono_pages      = h.atlas.mono_pages_max,
+		color_page_size = h.atlas.color_page_size,
+		color_pages     = h.atlas.color_pages_max,
 		max_instances   = clamp(h.limits.max_instances, 0, gpu.MAX_INSTANCES),
 	}
 }

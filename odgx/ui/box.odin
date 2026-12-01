@@ -255,6 +255,7 @@ Role :: enum u8 {
 	Combobox,
 	Disclosure,
 	Progress_Bar,
+	Image, // a picture (ui.picture): a leaf, named for a screen reader or left decorative
 }
 
 // What a box responds to. Recorded into the frame's hit boxes, which route the
@@ -651,7 +652,7 @@ add_box :: proc(cx: ^Context, style: Style, role: Role, id: Id, loc: runtime.Sou
 	if last := f.boxes[parent].last; last != 0 {f.boxes[last].next = index} else {f.boxes[parent].first = index}
 	f.boxes[parent].last = index
 	#partial switch role {
-	case .Group, .Label, .Icon, .None, .Canvas:
+	case .Group, .Label, .Icon, .None, .Canvas, .Image:
 		CONTROL_ROLES :: bit_set[Role]{
 			.Button, .Text_Field, .Tab, .List_Item, .Menu_Item, .Checkbox, .Switch, .Slider, .Radio, .Option, .Combobox, .Disclosure,
 		}

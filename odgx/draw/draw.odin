@@ -174,6 +174,13 @@ List :: struct {
 	clear:         Color,
 	size_px:       [2]i32,
 	max_instances: int, // a limit, not a hint: `push` refuses instances past it
+	// A count that changes whenever the texels behind an atlas slot may have
+	// changed: text.flush_uploads writes the text system's generation here,
+	// which grows each time a page of either atlas is reset. A list that
+	// samples no atlas leaves it 0, which list_reset sets. list_hash covers
+	// it, so a frame drawn after a page reset is never taken for one drawn
+	// before it, even when its instances are the same bytes.
+	atlas_generation: u64,
 }
 
 Error :: enum u8 {
@@ -236,6 +243,7 @@ list_reset :: proc(l: ^List, size_px: [2]i32, clear: Color) {
 	append(&l.xforms, XFORM_IDENTITY)
 	l.clear = clear
 	l.size_px = size_px
+	l.atlas_generation = 0
 }
 
 // Returns the index for `r` (target pixels). Consecutive equal clips share an
@@ -316,31 +324,37 @@ fade :: proc(inst: Instance, opacity: f32) -> Instance {
 
 @(private)
 Hash_Header :: struct {
-	counts:  [4]u32, // cmds, instances, clips, xforms: keeps the table boundaries in the hash
-	size_px: [2]i32,
-	clear:   Color,
+	counts:           [4]u32, // cmds, instances, clips, xforms: keeps the table boundaries in the hash
+	size_px:          [2]i32,
+	clear:            Color,
+	_:                u32, // explicit, so the hash never reads padding
+	atlas_generation: u64,
 }
 
 // XXH3 over cmds (with each retained layer's version), instances, clips, xforms,
-// clear color, and size. Equal hashes mean the frame would draw identical
-// pixels, so the host can skip the submit and the present (the whole-painter
-// skip described for Blick).
+// clear color, size, and the atlas generation. Equal hashes mean the frame
+// would draw identical pixels, so the host can skip the submit and the present
+// (the whole-painter skip described for Blick).
 //
 // Uploads are deliberately not hashed. They are not what a frame looks like:
-// the same frame is drawn with or without them once the glyphs are resident,
-// and they are applied whether or not the frame is presented. What makes the
-// claim hold is the atlas's own rule: the pixels behind an Atlas_Slot never
-// change while any cached glyph maps to it (a page reset bumps its generation,
-// which invalidates every glyph on it), so equal instances sample equal texels.
+// the same frame is drawn with or without them once the glyphs and pictures
+// are resident, and they are applied whether or not the frame is presented.
+// What makes the claim hold is the atlas's own rule: the texels behind an
+// atlas slot change only when its page is reset, and every reset changes
+// atlas_generation. A glyph or a picture whose pixels change takes a new slot
+// instead (text.picture_replace), so its instances change. Between two resets
+// equal instances sample equal texels; across a reset the generation differs,
+// and so does the hash.
 list_hash :: proc(l: ^List) -> u64 {
 	state: xxhash.XXH3_state
 	xxhash.XXH3_init_state(&state)
 	xxhash.XXH3_64_reset(&state)
 
 	header := Hash_Header {
-		counts  = {u32(len(l.cmds)), u32(len(l.instances)), u32(len(l.clips)), u32(len(l.xforms))},
-		size_px = l.size_px,
-		clear   = l.clear,
+		counts           = {u32(len(l.cmds)), u32(len(l.instances)), u32(len(l.clips)), u32(len(l.xforms))},
+		size_px          = l.size_px,
+		clear            = l.clear,
+		atlas_generation = l.atlas_generation,
 	}
 	xxhash.XXH3_64_update(&state, mem.ptr_to_bytes(&header))
 

@@ -4,6 +4,7 @@ package gallery_test
 import "core:testing"
 import "odgx:draw"
 import "odgx:gpu"
+import "odgx:text"
 import "odgx:ui"
 import "odgx:uitest"
 import gallery "../gallery"
@@ -247,6 +248,44 @@ the_reverse_print_switch_slides_and_then_asks_for_no_frame :: proc(t: ^testing.T
 	r = uitest.run(&h, &state, gallery.build)
 	testing.expect_value(t, r.next, ui.Next_Frame{})
 	testing.expect(t, !r.present, "a switch at rest draws the same frame again")
+}
+
+// The pixel at (x, y) of the last frame as the reference renderer draws it.
+@(private)
+proof_pixel :: proc(t: ^testing.T, h: ^uitest.Harness, x, y: int, loc := #caller_location) -> [3]u8 {
+	print, err := gpu.reference_render(uitest.last_draw(h), nil)
+	defer delete(print.pixels)
+	if !testing.expect_value(t, err, gpu.Error.None, loc = loc) {return {}}
+	at := 4 * (y * print.width + x)
+	return {print.pixels[at], print.pixels[at + 1], print.pixels[at + 2]}
+}
+
+// The press mark heads the proof, 16 px square, and prints in the proof's
+// ink. It is drawn from its level of 16 texels, one texel to a pixel, so the
+// pixel one right of its corner and seven down, inside its ring, is the ink
+// itself, and its corner, outside the ring, is the paper.
+@(test)
+the_press_mark_prints_in_the_ink_of_the_proof :: proc(t: ^testing.T) {
+	settings := gallery.theme()
+	h: uitest.Harness
+	uitest.init(&h, {size = {920, 620}, theme = &settings, icon_font = gallery.ICON_FONT})
+	defer uitest.destroy(&h)
+	state: gallery.State
+	gallery.init(&state)
+	testing.expect_value(t, gallery.load_press_mark(&state, &h.text_system), text.Picture_Error.None)
+	r := uitest.run(&h, &state, gallery.build)
+	mark, found := uitest.find(&h, {role = .Image, name = "Press mark"})
+	if !testing.expect(t, found) {return}
+	expect_rect(t, mark, {278, 149.1, 294, 165.1})
+	testing.expect_value(t, r.next, ui.Next_Frame{})
+	testing.expect_value(t, proof_pixel(t, &h, 279, 156), [3]u8{44, 103, 73}) // FERN
+	testing.expect_value(t, proof_pixel(t, &h, 278, 149), [3]u8{249, 247, 237}) // PAPER
+
+	if !click(t, &h, &state, {role = .Tab, name = "Ink"}) {return}
+	if !click(t, &h, &state, {role = .Option, name = "Burnt sienna"}) {return}
+	testing.expect_value(t, proof_pixel(t, &h, 279, 156), [3]u8{168, 69, 45}) // RUST
+	r = uitest.run(&h, &state, gallery.build)
+	testing.expect(t, !r.present, "a proof at rest draws the same frame again")
 }
 
 @(test)

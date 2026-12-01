@@ -448,7 +448,7 @@ export const faqs: Faq[] = [
   },
   {
     q: "What is left out on purpose?",
-    a: "Retained widget objects, text style inheritance, rotation in transforms, and subpixel text. There is no image widget yet.",
+    a: "Retained widget objects, text style inheritance, rotation in transforms, and subpixel text.",
   },
   {
     q: "What is the license?",

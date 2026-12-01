@@ -301,6 +301,24 @@ any_drawn_input_changes_the_hash :: proc(t: ^testing.T) {
 	testing.expect(t, draw.list_hash(&f.list) != base_hash, "a new retained layer version left the hash unchanged")
 }
 
+// The atlas generation is part of what a frame draws: the same instances
+// sample other texels after a page reset. list_reset clears it.
+@(test)
+the_atlas_generation_changes_the_hash_and_a_reset_clears_it :: proc(t: ^testing.T) {
+	f: Hash_Fixture
+	hash_fixture_init(&f)
+	defer hash_fixture_destroy(&f)
+	build_frame(&f.list, &f.store, f.base)
+	base_hash := draw.list_hash(&f.list)
+	testing.expect_value(t, f.list.atlas_generation, u64(0))
+
+	f.list.atlas_generation = 1
+	testing.expect(t, draw.list_hash(&f.list) != base_hash, "a new atlas generation left the hash unchanged")
+	build_frame(&f.list, &f.store, f.base)
+	testing.expect_value(t, f.list.atlas_generation, u64(0))
+	testing.expect_value(t, draw.list_hash(&f.list), base_hash)
+}
+
 @(test)
 uploads_do_not_change_the_hash :: proc(t: ^testing.T) {
 	f: Hash_Fixture

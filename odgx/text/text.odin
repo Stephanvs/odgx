@@ -1,4 +1,5 @@
-// Package text turns strings into positioned glyphs and glyphs into atlas pixels.
+// Package text turns strings into positioned glyphs, and glyphs and pictures
+// into atlas pixels.
 //
 //   Shaping      vendor:kb_text_shape on every OS: OpenType GSUB/GPOS, bidi,
 //                line-break opportunities, and fallback through each logical
@@ -16,6 +17,10 @@
 //                atlas keeps the table of its glyphs, and a page leaves it with
 //                its pixels. Each page keeps a CPU copy, so a lost GPU device
 //                re-uploads instead of re-rasterizing.
+//   Pictures     application pixels in the RGBA8 pages, beside color glyphs:
+//                decoded and shrunk into levels off the main thread, registered
+//                once, and packed, or baked with rounded corners, the first
+//                time a frame draws them (see picture.odin).
 //
 // Threads. Font_Set is immutable after loading: share it freely. A Shaper holds
 // per-thread state: one per thread. System (shape cache, glyph cache, atlas) is
@@ -31,6 +36,7 @@
 //   lines.odin                  wrap, measure, caret and hit positions, cluster cells (pure)
 //   glyph_cache.odin            Glyph_Key table, per-frame raster budget, glyphs made ahead
 //   atlas.odin                  pages, skyline packer, shortfalls, eviction, uploads
+//   picture.odin                pictures: decoding, levels, the picture table, residency
 //   raster_stb.odin             portable rasterizer: coverage and SDF
 //   raster_dwrite_windows.odin  later: IDWriteGlyphRunAnalysis over in-memory font files
 //   raster_coretext_darwin.odin later: CTFontDrawGlyphs into a CGBitmapContext
@@ -222,12 +228,20 @@ System_Desc :: struct {
 	raster:          Raster_Backend,
 	mono_page_size:  i32, // 0 = 2048
 	mono_pages_max:  int, // 0 = 8   (32 MiB of R8 at most)
-	color_page_size: i32, // 0 = 1024
-	color_pages_max: int, // 0 = 2
+	color_page_size: i32, // 0 = 1024; a picture level is at most this less 2 on a side
+	color_pages_max: int, // 0 = 2; color glyphs and pictures share these pages
 	raster_budget:   int, // new rasterizations per frame; 0 = 256
 	shape_cache_max: int, // cached runs per generation; 0 = 16_384
 	shape_cache_mib: int, // storage per generation, reserved up front; 0 = 64
 	sdf_ref_px:      int, // SDF rasterization size; 0 = 48
+	// Pictures alive at once: the size of the picture table, which system_init
+	// allocates. 0 = 1_024; at most MAX_PICTURES.
+	pictures_max:    int,
+	// Texels a frame may copy into the Color atlas for pictures, counted
+	// before each copy. A picture asked for after the budget is spent is
+	// Deferred, so the frame asks for another. One copy may pass the budget,
+	// so any picture can be drawn. 0 = 4_194_304 (16 MiB of RGBA8).
+	picture_budget_texels: int,
 }
 
 // Two generations of shaped runs. The key is (string hash, string length,
@@ -306,7 +320,8 @@ System :: struct {
 	raster:       Rasterizer,
 	frame:        u64,
 	raster_spent: int,
-	generation:   u64, // bumps when begin_frame resets pages
+	picture_spent: int, // texels copied for pictures this frame (System_Desc.picture_budget_texels)
+	generation:   u64, // bumps when begin_frame resets pages; flush_uploads copies it into draw.List.atlas_generation
 	unmakeable:   Unmakeable_Glyphs, // what prepare_sdf_glyphs found it cannot make
 }
 
@@ -317,7 +332,9 @@ System :: struct {
 // as it fills, so atlas pages are committed as they are added. One allocation
 // escapes the rule: stb_truetype calls the C library's malloc while it
 // rasterizes a glyph. Odgx cannot route that call, and a tracking allocator
-// cannot see it.
+// cannot see it. The levels of a picture are not the system's memory: the
+// application makes them in an allocator of its choice, picture_create takes
+// them, and the system frees them with that allocator.
 //
 // On an error the system holds nothing and system_destroy is still safe to call.
 system_init :: proc(s: ^System, fonts: ^Font_Set, desc := System_Desc{}, allocator := context.allocator) -> Error {
@@ -330,8 +347,11 @@ system_init :: proc(s: ^System, fonts: ^Font_Set, desc := System_Desc{}, allocat
 	if d.shape_cache_max == 0 {d.shape_cache_max = 16_384}
 	if d.shape_cache_mib == 0 {d.shape_cache_mib = 64}
 	if d.sdf_ref_px == 0 {d.sdf_ref_px = 48}
+	if d.pictures_max == 0 {d.pictures_max = 1_024}
+	if d.picture_budget_texels == 0 {d.picture_budget_texels = 4_194_304}
 	assert(d.mono_page_size > 2 && d.color_page_size > 2, "an atlas page holds at least one texel and its padding")
 	assert(d.mono_pages_max <= MAX_PAGES && d.color_pages_max <= MAX_PAGES, "an atlas holds at most MAX_PAGES pages")
+	assert(d.pictures_max > 0 && d.pictures_max <= MAX_PICTURES, "a system holds at most MAX_PICTURES pictures")
 
 	s^ = {fonts = fonts, desc = d}
 	s.shaper = shaper_create(fonts, allocator)
@@ -344,6 +364,7 @@ system_init :: proc(s: ^System, fonts: ^Font_Set, desc := System_Desc{}, allocat
 	if err == .None {err = shape_cache_init(&s.shapes, d.shape_cache_max, uint(d.shape_cache_mib) << 20, allocator)}
 	if err == .None {err = atlas_init(&s.mono, .Mono, d.mono_page_size, d.mono_pages_max, allocator)}
 	if err == .None {err = atlas_init(&s.color, .Color, d.color_page_size, d.color_pages_max, allocator)}
+	if err == .None {err = picture_table_init(&s.color.pictures, d.pictures_max, allocator)}
 	if err != .None {system_destroy(s)}
 	return err
 }
@@ -362,8 +383,9 @@ system_destroy :: proc(s: ^System) {
 }
 
 // Starts one window's frame. The system is shared by every window, so it
-// counts frames itself: s.frame += 1. Resets the raster budget, and acts on how
-// the previous frame left each atlas's glyphs out (atlas_settle). Eviction
+// counts frames itself: s.frame += 1. Resets the raster and picture budgets,
+// and acts on how the previous frame left each atlas's glyphs and pictures out
+// (atlas_settle). Eviction
 // happens only here, never mid-frame, so instances already
 // emitted this frame never point at a reset page. A page evicted while another
 // window still shows its glyphs is harmless: that window's next frame misses,
@@ -371,6 +393,7 @@ system_destroy :: proc(s: ^System) {
 begin_frame :: proc(s: ^System) {
 	s.frame += 1
 	s.raster_spent = 0
+	s.picture_spent = 0
 	for atlas in ([2]^Atlas{&s.mono, &s.color}) {
 		if atlas_settle(atlas, s.frame - 1) {s.generation += 1}
 	}

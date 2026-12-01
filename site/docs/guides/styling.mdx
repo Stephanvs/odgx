@@ -72,7 +72,7 @@ if ui.div(cx, {bg = PAPER, radius = {6, 6, 0, 0}}) {} // a tab: round on top, sq
 
 The fill, the border, and every shadow of the box follow the corners. A corner is never rounded past half the box's shorter side, so `radius = 999` makes a pill. Children are clipped to the box's rectangle, not to its rounded corners.
 
-`ui.draw_rect` on a [canvas](/guides/canvas) takes the same `ui.Corners`.
+`ui.draw_rect` on a [canvas](/guides/canvas) takes the same `ui.Corners`, and a [picture](/guides/pictures#corners) rounds the picture itself with them too.
 
 ## Opacity
 
@@ -334,4 +334,5 @@ ui.icon(cx, ICON_COMMAND, {text_size = 14, text_color = MUTED})
 ## Next
 
 - [Controls](/guides/controls) shows the style of each control in use.
+- [Pictures](/guides/pictures) tints a picture with `text_color` and rounds it with `radius`.
 - [`examples/gallery`](https://github.com/Stephanvs/odgx/tree/main/odgx/examples/gallery) and [`examples/workbench`](https://github.com/Stephanvs/odgx/tree/main/odgx/examples/workbench) use the same controls with two different looks.

@@ -33,6 +33,7 @@ Coordinates are logical pixels from the canvas's top left corner. The canvas cli
 | `ui.draw_rect(cx, rect, fill, radius, border, border_w)` | A rounded rectangle with an optional border. `radius` is one number or a `ui.Corners` of four, as in a [style](/guides/styling#corners). |
 | `ui.draw_line(cx, a, b, width_px, color)` | A line segment. |
 | `ui.draw_text_run(cx, run, origin, size, color)` | Shaped text. `origin` is the start of the baseline. |
+| `ui.draw_picture(cx, picture, rect, tint, crop)` | A [picture](/guides/pictures#on-a-canvas) stretched over `rect`. |
 | `ui.draw_retained(cx, layer, xf)` | A whole [retained layer](#retained-layers). |
 
 ```odin
@@ -292,10 +293,11 @@ On a canvas the nodes are instances in a retained layer. The graph view example 
 
 - A canvas records at most 262,144 items in a frame, not counting what its retained layers hold. Raise it with `max_instances` in `host.Desc.limits`.
 - A transform has a uniform scale and an offset. There is no rotation.
-- There is no image drawing yet.
+- A picture on a canvas has square corners and cannot go into a retained layer. [Pictures](/guides/pictures#on-a-canvas) says why.
 
 ## Next
 
+- [Pictures](/guides/pictures) registers the pictures a canvas draws.
 - [Background work](/guides/background-work) loads data on another thread and wakes the window.
 - [`examples/graph_view`](https://github.com/Stephanvs/odgx/blob/main/odgx/examples/graph_view/graph_view.odin) is the complete program: loader thread, retained layers, labels, and picking.
 - [`ui/canvas.odin`](https://github.com/Stephanvs/odgx/blob/main/odgx/ui/canvas.odin) and [`draw/camera.odin`](https://github.com/Stephanvs/odgx/blob/main/odgx/draw/camera.odin) hold the procedures on this page.

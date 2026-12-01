@@ -14,6 +14,7 @@ export default defineMeta({
     "overlays",
     "actions",
     "canvas",
+    "pictures",
     "dialogs",
     "window-chrome",
     "background-work",

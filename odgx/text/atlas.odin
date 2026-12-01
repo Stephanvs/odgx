@@ -15,17 +15,20 @@ Page :: struct {
 	dirty:      [4]i32, // x, y, w, h written since the last flush; w == 0 means clean
 }
 
-// An atlas owns its glyphs twice over: their pixels on the pages, and the table
-// that finds them. Both make room together, a page at a time.
+// An atlas owns what it holds twice over: the pixels on the pages, and the
+// tables that find them, one for glyphs and one for pictures. They make room
+// together, a page at a time: a page reset removes the page's entries from
+// both tables, so a lookup never checks whether its pixels are still there.
 Atlas :: struct {
 	kind:      draw.Atlas_Kind,
 	page_size: i32,
 	pages:     [dynamic]Page, // grows to pages_max, never beyond
 	pages_max: int,
 	memory:    virtual.Arena, // reserved for pages_max pages, committed as pages are added
-	glyphs:    Glyph_Cache, // every glyph on the pages, and nothing else
-	shortfall: Shortfall, // the worst way this frame has left one of its glyphs out
-	refilling: bool, // no frame has drawn all of its glyphs since it was last empty
+	glyphs:    Glyph_Cache, // every glyph on the pages
+	pictures:  Picture_Table, // every picture, and which of its levels and rounded bakes are on the pages; empty in the Mono atlas
+	shortfall: Shortfall, // the worst way this frame has left one of its glyphs or pictures out
+	refilling: bool, // no frame has drawn all of its glyphs and pictures since it was last empty
 }
 
 // The worst way the current frame has left one of an atlas's glyphs out. The
@@ -58,6 +61,7 @@ atlas_init :: proc(a: ^Atlas, kind: draw.Atlas_Kind, page_size: i32, pages_max: 
 @(private)
 atlas_destroy :: proc(a: ^Atlas, allocator: mem.Allocator) {
 	glyph_cache_destroy(&a.glyphs, allocator)
+	picture_table_destroy(&a.pictures, allocator)
 	if a.memory.curr_block != nil {virtual.arena_destroy(&a.memory)}
 	delete(a.pages)
 	a^ = {}
@@ -230,7 +234,8 @@ atlas_settle :: proc(a: ^Atlas, frame: u64) -> (reset: bool) {
 // least recently used page that `frame` did not use. When it used every page,
 // its glyphs share each page with older ones, and only emptying the atlas is
 // sure to make room: the next frames pack their glyphs afresh in the order
-// they ask for them. A page's glyphs leave the table with its pixels.
+// they ask for them. A page's glyphs and picture levels leave their tables
+// with its pixels.
 @(private = "file")
 atlas_evict :: proc(a: ^Atlas, frame: u64) {
 	oldest := -1
@@ -241,9 +246,13 @@ atlas_evict :: proc(a: ^Atlas, frame: u64) {
 	if oldest >= 0 {
 		atlas_reset_page(a, oldest)
 		glyph_cache_remove_page(&a.glyphs, draw.Page_Index(oldest))
+		picture_table_remove_page(&a.pictures, draw.Page_Index(oldest))
 		return
 	}
-	for i in 0 ..< len(a.pages) {atlas_reset_page(a, i)}
+	for i in 0 ..< len(a.pages) {
+		atlas_reset_page(a, i)
+		picture_table_remove_page(&a.pictures, draw.Page_Index(i))
+	}
 	glyph_cache_clear(&a.glyphs)
 	a.refilling = true
 }
@@ -269,20 +278,29 @@ atlas_write :: proc(a: ^Atlas, page: draw.Page_Index, at: [2]i32, bitmap: Raster
 		dst := ((int(at.y) + y) * int(a.page_size) + int(at.x)) * texel
 		copy(p.pixels[dst:][:row], bitmap.pixels[y * row:][:row])
 	}
-	padded := [4]i32{at.x - 1, at.y - 1, bitmap.size.x + 2, bitmap.size.y + 2}
+	atlas_dirty(p, {at.x - 1, at.y - 1, bitmap.size.x + 2, bitmap.size.y + 2})
+}
+
+// Widens the page's dirty rectangle to cover `written` (x, y, w, h).
+@(private)
+atlas_dirty :: proc(p: ^Page, written: [4]i32) {
 	if p.dirty.z == 0 {
-		p.dirty = padded
+		p.dirty = written
 		return
 	}
-	x0 := min(p.dirty.x, padded.x)
-	y0 := min(p.dirty.y, padded.y)
-	x1 := max(p.dirty.x + p.dirty.z, padded.x + padded.z)
-	y1 := max(p.dirty.y + p.dirty.w, padded.y + padded.w)
+	x0 := min(p.dirty.x, written.x)
+	y0 := min(p.dirty.y, written.y)
+	x1 := max(p.dirty.x + p.dirty.z, written.x + written.z)
+	y1 := max(p.dirty.y + p.dirty.w, written.y + written.w)
 	p.dirty = {x0, y0, x1 - x0, y1 - y0}
 }
 
 // Appends one Texture_Upload per dirty page rectangle, then marks pages clean.
+// Writes the system's generation into list.atlas_generation, which the frame
+// hash covers: it grows with every page reset, so a frame drawn after one
+// never hashes equal to a frame drawn before it.
 flush_uploads :: proc(s: ^System, list: ^draw.List) {
+	list.atlas_generation = s.generation
 	for atlas in ([2]^Atlas{&s.mono, &s.color}) {
 		texel := atlas_texel_bytes(atlas.kind)
 		stride := int(atlas.page_size) * texel

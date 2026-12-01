@@ -49,6 +49,12 @@ import "odgx:text"
 // which is known before any layout. The height follows in pass 4, from the
 // final width. Passes 2 and 5 leave the axis that follows as it is.
 //
+// A picture (ui.picture) measures its content by its picture's ratio the same
+// way: a Fit height from the final width, a Fit width from a Fixed height, or
+// from the height of the last layout (Box.assumed) when its height is Grow or
+// Percent. Unlike `aspect`, the parent may still stretch or shrink it, and its
+// fit mode maps the picture into what it gets.
+//
 // A box that layout scrolls (Box.scrolls: scroll_view, tab_bar) cannot be
 // placed in one go: how far it shifts its children depends on where they end
 // up. So for such a box and every box inside it, pass 6 comes in three steps,
@@ -206,6 +212,8 @@ measure :: proc(cx: ^Context, f: ^Frame, size: [][2]f32, i: Box_Index, axis: int
 		}
 	case .Icon:
 		content = text_px(cx, b)
+	case .Image:
+		content = picture_content(cx, b, size[i], axis)
 	case:
 		if axis == 1 && b.style.dir == .Row_Wrap {
 			content = lines_height(f, size, i)

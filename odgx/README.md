@@ -18,7 +18,7 @@ mkdir -p build
 odin run examples/gallery -collection:odgx=. -out:build/gallery
 ```
 
-The Type room gallery is a print specimen editor. Use its Type, Ink, and Glyphs tabs to edit the title, change the ink and paper, and mark glyphs as reviewed. The gallery supplies its own typography, colors, and control faces. The workbench uses the same controls for an editor with a different appearance. [Gallery source](examples/gallery) · [Gallery interaction tests](examples/gallery_test/headless_test.odin) · [Workbench](examples/workbench)
+The Type room gallery is a print specimen editor. Use its Type, Ink, and Glyphs tabs to edit the title, change the ink and paper, and mark glyphs as reviewed. Its press mark, a PNG, prints in the chosen ink. The gallery supplies its own typography, colors, and control faces. The workbench uses the same controls for an editor with a different appearance. [Gallery source](examples/gallery) · [Gallery interaction tests](examples/gallery_test/headless_test.odin) · [Workbench](examples/workbench)
 
 ## Run it on Linux
 
@@ -73,6 +73,7 @@ Pass `host.Desc.theme` for the window clear color, fallback text, icon and borde
 | Open an overlay | `context_menu` and `menu_item`, `modal`, `tooltip` |
 | Compose a window | `div`, `h_flex`, `v_flex`, `label`, `icon`, `divider`, `spacer`, `canvas`, `title_bar`, and `caption_region` |
 | Color, highlight, or link parts of a label | `styled_label` |
+| Show a picture | `picture` in a layout, `draw_picture` on a canvas, after `text.picture_pixels_from_png` and `text.picture_create` |
 | Ask the OS for a file or folder | `dialog_open`, then `dialog_answer` in a later frame |
 
 A file or folder dialog never blocks a frame. `ui.dialog_open` asks for one, and the window keeps drawing while it is open. `ui.dialog_answer` returns the chosen paths, or that the person cancelled, in the frame the answer arrives. One dialog is open at a time, of any window, and a second request is answered `Busy` at once. On Windows the dialog runs on the window's own thread between frames, and the frames of every window go on inside its loop, as they do during a live resize. A headless test answers a request with `uitest.dialog_choose` or `uitest.dialog_cancel`, and a script with `dialog <path>` or `dialog-cancel`. Both make a relative path absolute against the working directory, as the OS's dialog would give it, and remove `.` and `..` without asking the file system whether the path exists. [Example](examples/open_folder/open_folder.odin)
@@ -114,7 +115,7 @@ uitest ──► ui, text, draw
 | Package | What it knows | Used by an application? |
 | --- | --- | --- |
 | `draw` | Pixels: geometry, units (logical pixels have a type of their own), color, the 64-byte `Instance`, the per-frame `List`, retained layers, the camera | Only by code that draws on a canvas |
-| `text` | Fonts, shaping, the glyph cache, the atlas, rasterizers | Only to shape text off the main thread |
+| `text` | Fonts, shaping, the glyph cache, the atlas, rasterizers, pictures | To register pictures, and to shape text off the main thread |
 | `ui` | Boxes, layout, input routing, focus, paint, and controls. `button` provides button behavior for caller-defined content. | Yes |
 | `platform` | OS windows, events, wake, the display's refresh signal, clipboard, file and folder dialogs, IME, DPI, title-bar hit tests | No |
 | `gpu` | Rendering a `draw.List` with Direct3D 11 on Windows, Metal on macOS, and OpenGL 3.3 on Linux, and a CPU reference renderer for comparisons | No |

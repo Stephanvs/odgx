@@ -35,6 +35,24 @@ State :: struct {
 	summary_open: bool,
 	details_open: bool,
 	reviewed: [27]bool,
+	press_mark: text.Picture, // printed at the head of the proof; 0 until load_press_mark
+}
+
+// The press mark: a ring around a leaf, white on transparent, 64 texels
+// square. The proof prints it in its ink, as a tint.
+PRESS_MARK_PNG :: #load("press_mark.png")
+
+// Decodes the press mark and registers it with the text system the windows
+// draw with. Without it the proof leaves the mark's place empty.
+load_press_mark :: proc(state: ^State, ts: ^text.System) -> text.Picture_Error {
+	pixels := text.picture_pixels_from_png(PRESS_MARK_PNG) or_return
+	picture, err := text.picture_create(ts, &pixels)
+	if err != .None {
+		text.picture_pixels_destroy(&pixels)
+		return err
+	}
+	state.press_mark = picture
+	return .None
 }
 
 // init starts a specimen with its editable title already on the proof.
@@ -67,6 +85,7 @@ main :: proc() {
 	defer host.destroy(&app)
 	state: State
 	init(&state)
+	if err := load_press_mark(&state, &app.text_system); err != .None {fmt.eprintln("Cannot load the press mark:", err)}
 	if _, err := host.open_window(&app, {
 		title = "Type room | ODGX component gallery", size = {920, 620},
 		min_size = {720, 600}, chrome = .Custom,
@@ -144,6 +163,7 @@ proof :: proc(cx: ^ui.Context, state: ^State) {
 		bg = paper, border_w = 1, border = RULE,
 	}) {
 		if ui.h_flex(cx, {w = ui.grow(), align = .Center}) {
+			ui.picture(cx, state.press_mark, {w = ui.px(16), h = ui.px(16), margin = {0, 8, 0, 0}, text_color = ink}, name = "Press mark")
 			ui.label(cx, "TYPE SPECIMEN", {font = .Mono, text_size = 13, text_color = ink})
 			ui.spacer(cx)
 			ui.label(cx, "IBM Plex Sans" if state.typeface == 0 else "Lilex", {text_size = 14, text_color = ink})

@@ -1,0 +1,209 @@
+---
+title: Pictures
+description: Decode a PNG or hand over RGBA pixels once, then place the picture in a layout or on a canvas with a fit mode, a tint, rounded corners, and a size that keeps its aspect.
+---
+
+A picture is pixels your application registers once and draws by a handle, in any number of frames and places. Decode a PNG, or hand over RGBA pixels from any decoder, and register them with the text system. Then place the picture with `ui.picture` in a layout, or with `ui.draw_picture` on a canvas.
+
+```odin
+PHOTO :: #load("harbor.png")
+
+Gallery :: struct {
+	photo: text.Picture,
+}
+
+// Once, after host.init.
+gallery_init :: proc(g: ^Gallery, ts: ^text.System) -> text.Picture_Error {
+	pixels := text.picture_pixels_from_png(PHOTO) or_return
+	photo, err := text.picture_create(ts, &pixels)
+	if err != .None {
+		text.picture_pixels_destroy(&pixels)
+		return err
+	}
+	g.photo = photo
+	return .None
+}
+
+// In every frame.
+gallery_build :: proc(cx: ^ui.Context, g: ^Gallery) {
+	if ui.v_flex(cx, {w = ui.grow(), pad = ui.pad_all(16), gap = 12}) {
+		ui.picture(cx, g.photo, {w = ui.grow(), radius = 6}, name = "The harbor at dusk")
+		ui.label(cx, "The harbor at dusk", {text_color = MUTED})
+	}
+}
+```
+
+Call `gallery_init(&g, &h.text_system)` with the host's text system. A picture belongs to the text system that registered it, which is the one every window of a host shares.
+
+## Register a picture
+
+Registering takes two steps. The first makes the picture's pixels, and touches no shared state. The second hands them to the text system.
+
+| Procedure | Does | Thread |
+| --- | --- | --- |
+| `text.picture_pixels_from_png(bytes, density, limits, allocator)` | Decodes a PNG into `text.Picture_Pixels`. | Any |
+| `text.picture_pixels_from_rgba8(rgba, size, alpha, density, allocator)` | The same from RGBA8 rows, top row first, from any decoder. `alpha` says whether the color channels are `.Straight` or `.Premultiplied`. | Any |
+| `text.picture_pixels_destroy(&pixels)` | Frees pixels you did not register. | Any |
+| `text.picture_create(ts, &pixels)` | Registers the pixels and returns a `text.Picture`. | Main |
+| `text.picture_replace(ts, picture, &pixels)` | Gives a picture new pixels under the same handle. | Main |
+| `text.picture_destroy(ts, picture)` | Frees a picture. | Main |
+| `text.picture_size(ts, picture)` | The picture's size in logical pixels. | Main |
+
+`text.Picture_Pixels` holds the picture premultiplied, as a chain of levels: the picture, then the picture at half the size, and so on down to one pixel. Making the levels is the slow part of a picture, so it happens here, where it can run on a thread of your own. Decode on a loader thread, send the pixels through a channel, and register them in the build under `if !ui.settling(cx)`. [Background work](/guides/background-work) shows the channel and the waker.
+
+`picture_create` and `picture_replace` take the pixels: on success they leave your value empty, and the text system frees the levels later, with the allocator that made them. On an error your value is as it was, and freeing it is yours.
+
+`density` is how many pixels of the file make one logical pixel. An asset drawn for 200 percent takes `density = 2`, so its intrinsic size is half its pixel size.
+
+### Errors
+
+Every procedure answers with a `text.Picture_Error`, and a call that fails changes nothing.
+
+| Value | Means |
+| --- | --- |
+| `.Bad_Size` | A side of 0, pixels that do not hold 4 bytes for each pixel, or empty pixels. |
+| `.Too_Large` | A side longer than `text.MAX_PICTURE_SIDE`, 8,192, or a PNG past its `text.Png_Limits`. |
+| `.Png_Invalid` | The bytes are not a PNG that `core:image/png` decodes. |
+| `.Table_Full` | `text.System_Desc.pictures_max` pictures are alive, 1,024 by default. |
+| `.Stale` | The handle names no live picture of this text system. |
+| `.Out_Of_Memory` | An allocation failed. |
+
+`text.Png_Limits` bounds what a PNG may claim, the length of the file and either side, and both are checked before anything is inflated. A file from the network gets limits that fit what you expect of it.
+
+```odin
+pixels, err := text.picture_pixels_from_png(bytes, limits = {max_bytes = 4 << 20, max_side = 2048})
+```
+
+## In a layout
+
+`ui.picture(cx, picture, style, fit, name)` adds a box that shows the picture. It is a leaf, like a label, and takes the style of any box.
+
+Its size starts from the picture's: its pixels over its density. Where layout decides one side, the other follows the picture's aspect.
+
+| Width | Height | Size |
+| --- | --- | --- |
+| Fit | Fit | The picture's own size. |
+| any | Fit | The height follows the final width. |
+| Fit | Fixed | The width follows the height. |
+| Fit | Grow or Percent | The width follows the height layout gave the box. |
+| any other | any other | As layout gives it. `fit` maps the picture into it. |
+
+Padding sits outside the picture. A parent can still stretch or shrink the box, as it does any box, and `fit` then decides what shows.
+
+```odin
+ui.picture(cx, g.photo, {w = ui.px(160)})                 // 160 wide, as tall as the picture's aspect makes it
+ui.picture(cx, g.photo, {h = ui.px(48)})                  // 48 tall, as wide as the aspect makes it
+ui.picture(cx, g.photo, {w = ui.grow()})                  // as wide as the parent lets it grow
+```
+
+A picture whose height is Grow or Percent and whose width is Fit takes its width from the height of the last layout. Its first frame is built against the picture's own width, and the second pass of that frame against the height of the first, so the frame shows the right size. The frame then asks for one more, which settles and draws the same. Such a box keeps that height between frames, so it has an identity like a container: give it an `id` when you build it in a loop.
+
+### Fit
+
+`fit` decides how the picture fills its box, less the padding.
+
+| Fit | Shows |
+| --- | --- |
+| `.Contain` | The whole picture, as large as fits, centered. The box's background shows around it. The default. |
+| `.Cover` | The whole box, the picture cut around its center. |
+| `.Fill` | The whole box, the picture stretched to it. |
+| `.Scale_Down` | `.None` when the picture fits the box, else `.Contain`. |
+| `.None` | The picture at its own size, centered, cut to the box. |
+
+The picture never paints outside its box: a fit that would put part of it outside draws only the part inside. Its edges sit on whole pixels.
+
+### Tint
+
+A picture's pixels are multiplied by the box's `text_color`, which is white when you leave it out. A white mark drawn with a tint takes any color, and its hover, pressed, and focused looks fade as text does. Inside a control, a picture follows that control's looks.
+
+```odin
+ui.picture(cx, logo, {w = ui.px(16), h = ui.px(16), text_color = INK, hover = {text_color = FERN}})
+```
+
+[Opacity](/guides/styling#opacity) fades a picture with the boxes around it, once, as it fades text.
+
+### Corners
+
+`radius` rounds a picture as it rounds a box: its background, its border, and the picture itself. The corners are those of the rect the fit draws the picture in, so a `.Contain` picture smaller than its box is rounded at its own corners.
+
+```odin
+ui.picture(cx, avatar, {w = ui.px(32), h = ui.px(32), radius = 16, bg = SURFACE}, .Cover, name = user.name)
+```
+
+A rounded picture is baked: the part that shows is resampled to the size it is drawn at, up to 1,022 pixels a side, with the corners cut out, and then drawn one pixel for one pixel. Its edge is the edge of a background with the same corners. An avatar baked once is drawn from the bake in every later frame. A box whose size changes in every frame, as in an animation, bakes again for every size.
+
+### When it is not drawn
+
+The box shows its background in place of the picture until the picture can be drawn. A handle of 0 or of a destroyed picture draws nothing and measures nothing of its own, so set a size or a background where a picture is still loading.
+
+### Accessibility
+
+`name` is what a screen reader says for the picture, and what `uitest.find` matches. Leave it empty for a picture that only decorates. A picture is a box of role `.Image`:
+
+```odin
+avatar, found := uitest.find(&h, {role = .Image, name = "Ada Lovelace"})
+```
+
+## On a canvas
+
+`ui.draw_picture(cx, picture, rect, tint, crop, xf)` draws a picture stretched over `rect` on a [canvas](/guides/canvas), in canvas pixels, or in world units under a camera's transform. `crop` is the part to draw, from 0 to 1 on each axis, and zero draws all of it.
+
+```odin
+if ui.canvas(cx, {w = ui.grow(), h = ui.grow(), bg = BACKGROUND}) {
+	xf := draw.camera_xform(b.camera)
+	for note in b.notes {
+		ui.draw_picture(cx, note.icon, {note.pos, note.pos + 24}, xf = xf)
+	}
+}
+```
+
+A canvas picture takes its size on screen from the transform, so a zoom draws it from the level that fits. Its corners stay square. It cannot go into a retained layer: where a picture sits on the atlas changes over time, and a layer's instances are written once.
+
+## Change or remove a picture
+
+`text.picture_replace` gives a picture new pixels, of any size, and keeps the handle. The next frame that draws it shows the new pixels. `text.picture_destroy` frees a picture. A handle kept after that names nothing for the life of the text system: it draws nothing, `text.picture_size` gives it no size, and `text.picture_replace` and `text.picture_destroy` answer `.Stale`. A handle never comes back for a newer picture.
+
+## Shrunk pictures stay sharp
+
+A picture drawn smaller than its pixels is drawn from the level that is still at least as large as it is drawn, so no more than two pixels fall on one, and a fine pattern does not shimmer. A picture squeezed much more along one axis than the other takes its level from the axis squeezed less, and can shimmer along the other.
+
+A picture drawn larger than its pixels is drawn from its largest level and blurs as it grows. Its edge keeps its color to the last pixel.
+
+## How many pictures fit
+
+Pictures are drawn from the same atlas as color glyphs: by default two pages of 1,024 by 1,024 pixels. Each picture takes a page area as large as the level it is drawn from, with one pixel of border around it.
+
+| Shown | Takes | One page holds |
+| --- | --- | --- |
+| 256 px pictures at 64 px | Level 2, 66 by 66 | 225 |
+| 256 px pictures at 96 px | Level 1, 130 by 130 | 49 |
+| 256 px pictures at 256 px | Level 0, 258 by 258 | 9 |
+
+So fifty 96 px thumbnails of 256 px pictures fill one page, and the fiftieth opens the second. Only the pictures a frame paints take room: a picture scrolled out of view or clipped away takes none.
+
+A picture that finds no room waits for the next frame, which the window asks for and which makes room by emptying the page drawn longest ago. A frame that needs more than the whole atlas draws what fits and asks for no further frame, so the window does not spin. The next frame that runs for another reason tries again.
+
+`host.Desc` sets the size of the atlas, and the text system and the GPU device are both made from it.
+
+| Field | Default | Range |
+| --- | --- | --- |
+| `color_atlas_pages` | 2 | 1 to 64 |
+| `color_atlas_page_size` | 1,024 | 64 to 4,096 |
+
+A page holds a level of at most its size less 2 on a side: 1,022 by default. A larger picture draws from its largest level that fits, so it shows less detail than it has. A GPU device holds every page from the start, 4 MiB for each page of 1,024.
+
+A frame copies at most `text.System_Desc.picture_budget_texels` pixels of pictures into the atlas, 4 million by default. A picture past that waits for the next frame, which the window asks for.
+
+## Limits
+
+- PNG is the one decoder. Any other format arrives through `text.picture_pixels_from_rgba8`.
+- No animated pictures, no filters such as grayscale, and no color management: pixels are taken as sRGB.
+- Odgx keeps no cache by file name or address. Your application holds the handles.
+- `gpu.capture_list` and `gpu.reference_render` draw with the default atlas, so a headless test does too.
+
+## Next
+
+- [Canvas](/guides/canvas) draws pictures beside rectangles and text, under a camera.
+- [Styling](/guides/styling) covers the corners, opacity, and looks a picture shares with every box.
+- [`examples/gallery`](https://github.com/Stephanvs/odgx/tree/main/odgx/examples/gallery) prints a press mark at the head of its proof, tinted with the proof's ink.
+- [`text/picture.odin`](https://github.com/Stephanvs/odgx/blob/main/odgx/text/picture.odin) and [`ui/picture.odin`](https://github.com/Stephanvs/odgx/blob/main/odgx/ui/picture.odin) hold the procedures on this page.
