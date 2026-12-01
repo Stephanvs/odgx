@@ -36,7 +36,7 @@ The program the [Quickstart](/getting-started/quickstart) is modeled on. Its com
 
 ### gallery
 
-A print specimen editor called Type room. Its Type, Ink, and Glyphs tabs edit a title, change the ink and the paper, and mark glyphs as reviewed. The reviewed pairs line up as chips in a row that wraps. It uses tabs, a text field, a slider, a checkbox, a toggle, a radio group, a select, a listbox, a list, a disclosure, a progress bar, a menu, a tooltip, and a modal dialog. The gallery supplies its own typography, colors, and control faces, so it is the place to see how an application gives the controls a look.
+A print specimen editor called Type room. Its Type, Ink, and Glyphs tabs edit a title, change the ink and the paper, and mark glyphs as reviewed. The reviewed pairs line up as chips in a row that wraps, and the switch that reverses the print slides. It uses tabs, a text field, a slider, a checkbox, a toggle, a radio group, a select, a listbox, a list, a disclosure, a progress bar, a menu, a tooltip, and a modal dialog. The gallery supplies its own typography, colors, and control faces, so it is the place to see how an application gives the controls a look.
 
 ### workbench
 
@@ -65,7 +65,7 @@ Each of these packages imports an example and drives its build procedure with sy
 | Test package | Drives |
 | --- | --- |
 | [`hello_test`](https://github.com/Stephanvs/odgx/blob/main/odgx/examples/hello_test/headless_test.odin) | `hello`: clicks the button, checks the count, and compares the frame's outline with a checked in one. |
-| [`gallery_test`](https://github.com/Stephanvs/odgx/blob/main/odgx/examples/gallery_test/headless_test.odin) | `gallery`: works its tabs, select, tooltip, and dialog, checks the proof they change, and checks where the chips of the reviewed pairs wrap. |
+| [`gallery_test`](https://github.com/Stephanvs/odgx/blob/main/odgx/examples/gallery_test/headless_test.odin) | `gallery`: works its tabs, select, tooltip, and dialog, checks the proof they change, checks where the chips of the reviewed pairs wrap, and follows the slide of a switch frame by frame. |
 | [`workbench_test`](https://github.com/Stephanvs/odgx/blob/main/odgx/examples/workbench_test/headless_test.odin) | `workbench`: runs a palette command from the keyboard, copies a name through the context menu, filters the list, scrolls a document by the wheel and by the keyboard, and checks that an idle window asks for no frames. |
 | [`graph_view_test`](https://github.com/Stephanvs/odgx/blob/main/odgx/examples/graph_view_test/headless_test.odin) | `graph_view`, with its real loader thread streaming the graph: hovers a node while a drag pans and a scroll zooms. |
 

@@ -33,6 +33,7 @@
 //   widgets.odin  buttons, text fields, lists, tabs, title bar
 //   form_controls.odin  unstyled form controls with application-owned values
 //   scroll.odin   the scroll view, its thumbs, and scrolling a box into view
+//   motion.odin   tweens and cycles: values that move over time, owned by the application
 //   choices.odin  radio groups and listboxes
 //   overlay.odin  popups, context menus, modals, tooltips
 //   canvas.odin   custom drawing and retained layers
@@ -123,6 +124,12 @@ OS_Settings :: struct {
 	double_click_ms: i64, // 0 = 500
 	drag_threshold:  f32, // logical px; 0 = 4
 	caret_blink_ms:  i64, // 0 = 530; negative = never blink
+	// The person asked the OS for less motion. `tween` then rests at its
+	// target at once and `cycle` stays at 0, and neither asks for a frame. The
+	// fades of hover, press, focus, and an opening overlay change colors and
+	// move nothing, so they run as they do without it. No platform reports it
+	// yet.
+	reduce_motion:   bool,
 }
 
 // What a Context is built from. The services are shared by every window of a
@@ -196,6 +203,8 @@ Frame :: struct {
 	size_mismatch:   bool, // a widget built against a size that layout did not confirm
 	moved:           bool, // layout put a box with state somewhere other than the rect its signal reported
 	scroll_adjusted: bool, // layout scrolled a box by another offset than the build sent, or found another extent or size for it than the build read (see Scroll_Record)
+	in_motion:       bool, // a tween or a cycle that this pass called still moves. The last pass built is the one shown, so its answer decides whether the frame asks for the next refresh (see motion.odin)
+	next_step:       Maybe(i64), // when the first of the stepped cycles that this pass called takes its next step; nil = none was called. The last pass's answer decides, as for in_motion
 	deferred_glyphs: bool, // some glyphs are not drawn yet (see text.Glyph_Status): ask for another frame
 	over_limit:      Limits_Hit, // limits this frame ran into, in any of its passes
 	findings:        [dynamic]Finding, // what the checks found in this frame; empty unless Context_Desc.checks
@@ -212,8 +221,8 @@ Frame_Input :: struct {
 }
 
 Next_Frame :: struct {
-	asap:        bool, // an animation is running or request_frame was called: next vsync
-	deadline_ns: i64, // 0 = none; else the earliest timer (caret blink, tooltip delay, chord timeout, the application's request_frame_at)
+	asap:        bool, // an animation is running (a fade, a tween, a cycle) or request_frame was called: next vsync
+	deadline_ns: i64, // 0 = none; else the earliest timer (caret blink, tooltip delay, chord timeout, the next step of a stepped cycle, the application's request_frame_at)
 }
 
 Frame_Result :: struct {
@@ -431,9 +440,12 @@ frame :: proc(cx: ^Context, input: Frame_Input, build: Build_Proc, user: rawptr)
 	text.end_frame(ts)
 	state_evict(&cx.state, cx.frame, cx.pass)
 	if cx.ix.pending_len > 0 {request_frame_at(cx, cx.ix.pending_deadline_ns)}
+	// What the last pass built is what is shown, so its tweens and cycles are
+	// the ones that ask. A pass before it may have called others.
+	if step, stepped := f.next_step.?; stepped {request_frame_at(cx, step)}
 
 	next := Next_Frame {
-		asap        = animating || cx.request || f.deferred_glyphs,
+		asap        = animating || cx.request || f.deferred_glyphs || f.in_motion,
 		deadline_ns = cx.wake_at.? or_else 0,
 	}
 	hash := draw.list_hash(&f.draw)
@@ -474,6 +486,8 @@ run_pass :: proc(cx: ^Context, build: Build_Proc, user: rawptr, build_allocator:
 	f.size_mismatch = false
 	f.moved = false
 	f.scroll_adjusted = false
+	f.in_motion = false
+	f.next_step = nil
 
 	append(&f.boxes, Box{})
 	append(

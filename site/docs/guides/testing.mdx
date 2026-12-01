@@ -106,6 +106,7 @@ odin test src/counter_test -collection:odgx=vendor/odgx/odgx
 | `icon_font` | Your icon font, added to the harness's own fonts. | None. |
 | `store` | Your retained store, for a canvas with layers. | An internal one. |
 | `frame_ms` | How far each frame moves the clock. | One sixtieth of a second. |
+| `settings` | What a platform would report of the OS, as a `ui.OS_Settings`: the double click time, the drag threshold, the caret's blink rate, and [reduced motion](/guides/animation#reduced-motion). | The defaults of odgx. |
 
 By default the harness loads the embedded fonts with no fallback to the fonts of the OS, so a layout comes out the same on every machine.
 
@@ -232,7 +233,7 @@ The harness turns on the checks of the UI core, and a frame that reports a findi
 
 ## Time
 
-The harness has a clock of its own. Each frame moves it by `frame_ms`, and `uitest.advance(&h, ms)` moves it without running a frame. Use it for a tooltip delay, a chord timeout, or a timer of your own made with `ui.request_frame_at`. Your build procedure sees the same clock through `ui.now_ns`.
+The harness has a clock of its own. Each frame moves it by `frame_ms`, and `uitest.advance(&h, ms)` moves it without running a frame. Use it for a tooltip delay, a chord timeout, or a timer of your own made with `ui.request_frame_at`. Your build procedure sees the same clock through `ui.now_ns`. An [animation](/guides/animation#testing) reads that clock too, so a test knows its value in every frame.
 
 Two clicks queued before one `run` are a double click, because they carry the same time. An `advance` between them pulls them apart.
 

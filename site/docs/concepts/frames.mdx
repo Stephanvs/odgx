@@ -147,7 +147,7 @@ A frame caused by an animation waits for the window's own display to refresh. Tw
 
 Input, a timer, and a wake never wait for a refresh. They run their frame at once.
 
-Hover and press looks fade in real time over the `hover_fade_ms` of your theme. The fade is what asks for those animation frames, and when it ends the window is idle again.
+Hover and press looks fade in real time over the `hover_fade_ms` of your theme. The fade is what asks for those animation frames, and when it ends the window is idle again. An [animation](/guides/animation) of your own asks the same way: `ui.tween` while its value moves, and `ui.cycle` for as long as you call it.
 
 ## From an OS event to pixels
 

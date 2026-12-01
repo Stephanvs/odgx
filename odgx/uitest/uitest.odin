@@ -31,6 +31,7 @@ Desc :: struct {
 	icon_font: []u8, // the application's icon font, added to the harness's own font set; empty = none; ignored when `fonts` is given
 	store:  ^draw.Retained_Store, // nil = an internal store
 	frame_ms: f32, // time each frame advances the clock; zero = 1000/60
+	settings: ui.OS_Settings, // what a platform would report of the OS: the double-click time, reduced motion; zero = the framework's defaults
 }
 
 Harness :: struct {
@@ -90,7 +91,7 @@ init :: proc(h: ^Harness, desc := Desc{}) {
 		ui.keymap_add_defaults(&h.keymap)
 		keymap = &h.keymap
 	}
-	err := ui.context_init(&h.cx, {text_system = &h.text_system, theme = theme, keymap = keymap, store = store, os = d.os, checks = true})
+	err := ui.context_init(&h.cx, {text_system = &h.text_system, theme = theme, keymap = keymap, store = store, os = d.os, settings = d.settings, checks = true})
 	ensure(err == .None, "uitest: the context cannot allocate")
 	h.queue = make([dynamic]ui.Event)
 }

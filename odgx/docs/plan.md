@@ -420,7 +420,8 @@ Canopy's own work (tree-sitter parsing, graph layout) can run alongside from M8.
 - Text cursor, selection, IME composition, and undo: `Text_Field`, owned by the application, fixed capacity.
 - Open or closed: `Popup`, and application booleans.
 - The graph camera: `draw.Camera`, owned by the application.
-- Animation values, tooltip timers, caret blink phase, the last rect, and what the last layout did with a scrolled box's offset: the core's `State_Table`, a fixed-capacity open-addressing table allocated once per context. A slot is freed at the end of the first frame its box is not built.
+- A value the application animates: `Tween`, owned by the application like everything else it could read or write. `ui.tween` borrows it for one call and returns its value at the frame clock, so the core keeps nothing of it, and it goes on by the clock while its box is not built. The phase of something that repeats (`ui.cycle`) is read from the frame clock and stored nowhere.
+- The fades of hover, press, and focus, the fade of an opening overlay, tooltip timers, caret blink phase, the last rect, and what the last layout did with a scrolled box's offset: the core's `State_Table`, a fixed-capacity open-addressing table allocated once per context. A slot is freed at the end of the first frame its box is not built.
 
 Widgets borrow application state by pointer for one call. The core never keeps a pointer to application memory across frames. Frame memory comes from two arenas that alternate, each freed whole two frames later.
 

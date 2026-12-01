@@ -1,6 +1,7 @@
 package gallery
 
 import "core:fmt"
+import "odgx:draw"
 import "odgx:ui"
 
 @(private, rodata)
@@ -30,11 +31,17 @@ ink_controls :: proc(cx: ^ui.Context, state: ^State) {
 		w = ui.grow(), h = ui.px(36), align = .Center, pad = ui.pad_xy(3, 0), gap = 10,
 		border_w = 1, border = SURFACE, focused = {border = RUST}, cursor = .Pointer,
 	}, id = "reverse-print") {
+		// The switch slides. One value, 0 when off and 1 when on, moves the
+		// knob the 14 px its track leaves it and tints the track. The toggle
+		// has written `reverse` already, so a click starts the slide in its
+		// own frame, and a second click on the way turns it around from where
+		// it is.
+		slide := ui.tween(cx, &state.reverse_slide, 1 if state.reverse else 0, {duration_ms = 120})
 		if ui.h_flex(cx, {
 			w = ui.px(32), h = ui.px(18), align = .Center, pad = ui.pad_xy(3, 0),
-			justify = .End if state.reverse else .Start, bg = FERN if state.reverse else MUTED, radius = 9,
+			bg = draw.color_lerp(MUTED, FERN, slide), radius = 9,
 		}) {
-			ui.divider(cx, {w = ui.px(12), h = ui.px(12), bg = PAPER, radius = 6})
+			ui.divider(cx, {w = ui.px(12), h = ui.px(12), margin = {0, 0, 0, 14 * slide}, bg = PAPER, radius = 6})
 		}
 		ui.label(cx, "Reverse print", {text_size = 15})
 	}

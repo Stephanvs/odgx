@@ -1,0 +1,288 @@
+---
+title: Animation
+description: Move a value toward a target with tween, keep its state in your own struct, turn it around on the way, drive a color, a size, and an inset from one number, repeat with cycle, and keep the window idle when nothing moves.
+---
+
+`ui.tween` moves a number toward a target over a time. Its state is a `ui.Tween` in your own struct, and what the call returns goes wherever a style takes a number.
+
+```odin
+App :: struct {
+	sidebar_open: bool,
+	sidebar:      ui.Tween, // the sidebar's width
+}
+
+SLIDE :: ui.Motion{duration_ms = 180}
+
+workspace :: proc(cx: ^ui.Context, app: ^App) {
+	if ui.h_flex(cx, {w = ui.grow(), h = ui.grow(), align = .Stretch}) {
+		width := ui.tween(cx, &app.sidebar, 240 if app.sidebar_open else 0, SLIDE)
+		if width > 0 {
+			if ui.v_flex(cx, {w = ui.px(width), h = ui.grow(), clip = true, bg = PANEL}) {
+				ui.set_accessible_name(cx, "Sidebar")
+				sidebar(cx, app)
+			}
+		}
+		editor(cx, app)
+	}
+}
+```
+
+The arguments after the context are the tween, the target, and how to move there. The call returns the value for this frame.
+
+When `sidebar_open` changes, the width starts to move. While it moves, odgx runs a frame at every refresh of the display. When it has arrived, the window is idle again. The sidebar is built while it closes, and not at all once it is closed.
+
+## What a tween does
+
+- It returns its value at the time of the frame. Both [build passes](/concepts/frames#a-build-procedure-may-run-twice) of a frame see the same time, so both get the same value.
+- A new target starts a move from the value the tween has at that moment. The value never jumps.
+- It asks for the next frame while it moves, and for nothing at rest.
+- It keeps nothing inside odgx. A tween goes on by the clock while its box is not built.
+
+## The state
+
+A `ui.Tween` belongs to your application. Keep one for each value that animates.
+
+| Written as | The tween |
+| --- | --- |
+| `ui.Tween{}` | Rests at 0. |
+| `ui.Tween{value = 240}` | Rests at 240. |
+
+Start a tween at the value its first frame should show. A sidebar that starts open starts as `ui.Tween{value = 240}`. From the zero value it would slide open when the window appears.
+
+To put a tween somewhere at once, whatever it is doing, assign a new one.
+
+```odin
+app.sidebar = ui.Tween{value = 0}
+```
+
+Odgx keeps nothing of a tween between frames. A [visual leftover](/concepts/state-and-identity#who-owns-what) such as a hover fade is dropped when its box is not built, and a tween is not one of those. The sidebar above is not built while it is closed, and it still animates the next time it opens.
+
+| Procedure | Returns |
+| --- | --- |
+| `ui.tween(cx, &t, target, motion)` | The value at this frame's time, after it has given the tween its target. |
+| `ui.tween_value(t, time_ns)` | The value at any time on the frame clock. It changes nothing and asks for no frame. |
+| `ui.tween_moving(t)` | Whether a move is in progress. |
+
+A move starts and ends inside `ui.tween`. So read `ui.tween_moving` after that call in your build, and both passes of a frame read the same answer.
+
+## Motion
+
+A `ui.Motion` says how long a move takes and along which curve.
+
+| Field | Meaning |
+| --- | --- |
+| `duration_ms` | How long the move takes. With 0 the value is at its target at once. |
+| `easing` | The curve. The zero value is `.Out`. |
+
+| Easing | The move | Suits |
+| --- | --- | --- |
+| `.Out` | Starts fast and slows into the target. | What moves because the person asked: a panel, a switch. |
+| `.In_Out` | Starts slow, is fastest halfway, and slows into the target. | What travels from one place to another: a marker under a row of tabs. |
+| `.In` | Starts slow and ends fast. | What leaves the window. |
+| `.Linear` | Keeps one speed. | A fill that follows progress, and a value you shape yourself. |
+
+`ui.ease(easing, p)` is the curve by itself: how far along a move is, from 0 to 1, when the share `p` of its time has passed. It is exactly 0 at 0 and exactly 1 at 1.
+
+For a curve of your own, move a tween from 0 to 1 with `.Linear` and map the result.
+
+```odin
+t := ui.tween(cx, &app.badge, 1 if app.unread > 0 else 0, {duration_ms = 300, easing = .Linear})
+size := 14 * (1 + 0.3 * math.sin(t * math.PI)) // grows by a third on the way, and is 14 again at the end
+```
+
+## A new target on the way
+
+A move does not have to finish. When the target changes, the tween starts again in that frame, from the value it has there.
+
+```odin
+// A marker under the active tab. Every tab is TAB_WIDTH wide.
+x := ui.tween(cx, &app.marker, TAB_WIDTH * f32(app.active), {duration_ms = 150, easing = .In_Out})
+ui.divider(cx, {w = ui.px(TAB_WIDTH), h = ui.px(2), bg = ACCENT, float = ui.Float_Pin{left = x, bottom = 0}})
+```
+
+Choose a third tab while the marker is on its way to the second, and it goes on from where it is.
+
+- The position never jumps. The speed can change at that moment, because a curve over a duration carries no speed over.
+- A move keeps the `motion` it began with. Another `motion` takes effect with the next new target.
+- A new target equal to the value the tween has at that moment leaves nothing to move. The tween rests there at once.
+
+### In the frame of a click
+
+A click changes your state in the first pass of a frame, and the frame is then built again and shown. A tween that is given its new target in that second pass returns what a move that has just begun returns: the value it had. So the frame of the click shows no change, and the next one moves.
+
+With a duration of 0 there is no move. The second pass returns the new target, and the frame of the click shows it.
+
+## One number, several properties
+
+A tween is one `f32`, and so is nearly everything in a style. Move a number from 0 to 1 and derive what you need from it.
+
+| To animate | Write |
+| --- | --- |
+| A size | `h = ui.px(96 * t)` |
+| An inset | `float = ui.Float_Pin{left = -3 + 3 * t}` |
+| A margin or a padding | `margin = {0, 0, 0, 14 * t}` |
+| A color | `bg = draw.color_lerp(SURFACE, RAISED, t)` |
+
+Here one number opens a note. Its background changes, a bar comes in from its left edge, and its details grow to their height.
+
+```odin
+import "odgx:draw"
+
+Note :: struct {
+	open:  bool,
+	shown: ui.Tween, // 0 = closed, 1 = open
+}
+
+note :: proc(cx: ^ui.Context, n: ^Note) {
+	t := ui.tween(cx, &n.shown, 1 if n.open else 0, {duration_ms = 160})
+	if ui.v_flex(cx, {
+		w = ui.grow(), clip = true,
+		bg = draw.color_lerp(SURFACE, RAISED, t), // a color
+	}) {
+		// An inset: the bar is 3 px wide and starts outside the left edge.
+		ui.divider(cx, {w = ui.px(3), bg = ACCENT, float = ui.Float_Pin{left = -3 + 3 * t, top = 0, bottom = 0}})
+		note_header(cx, n)
+		if t > 0 {
+			// A size. The box clips, so its content is cut off and not squeezed.
+			if ui.v_flex(cx, {w = ui.grow(), h = ui.px(96 * t), clip = true}) {
+				note_details(cx, n)
+			}
+		}
+	}
+}
+```
+
+`draw.color_lerp` mixes two colors. With `t` at 0 it returns the first, and with 1 the second.
+
+The call to `ui.tween` stands outside the box it hides. Inside `if n.open`, closing would stop the call, and the details would vanish without a move.
+
+[`examples/gallery`](https://github.com/Stephanvs/odgx/blob/main/odgx/examples/gallery/print_controls.odin) slides the knob of its Reverse print switch and tints the track from one tween.
+
+## Repeating
+
+`ui.cycle` returns the phase of something that repeats: a number that runs from 0 up to 1, never reaches 1, and starts over every period.
+
+```odin
+// A bar of 60 px that sweeps a track of 300 px every 1.2 seconds.
+loading_bar :: proc(cx: ^ui.Context) {
+	if ui.progress(cx, "Loading", nil, {w = ui.px(300), h = ui.px(4), bg = TRACK, clip = true}) {
+		phase := ui.cycle(cx, 1200)
+		ui.divider(cx, {w = ui.px(60), bg = FILL, float = ui.Float_Pin{left = 360 * phase - 60, top = 0, bottom = 0}})
+	}
+}
+```
+
+- There is nothing to keep. The phase comes from the frame clock, so a cycle has no state, and every cycle of one period is in step with every other one.
+- While you call it, odgx runs a frame at every refresh. Build the bar only while something is loading, and the frames stop with it.
+- For something that swells and fades, map the phase: `0.5 - 0.5 * math.cos(phase * math.TAU)` goes from 0 to 1 and back in one period.
+
+### Steps
+
+Something that changes a few times a second does not need a frame at every refresh. Pass `steps` to cut the period into equal steps. The phase then stays where its step begins, and the window runs a frame only when the next step begins.
+
+```odin
+// Twelve dots in a ring. One of them is lit, and it moves on twelve times a second.
+lit := int(ui.cycle(cx, 1000, steps = 12) * 12)
+```
+
+| Call | Frames while it is built |
+| --- | --- |
+| `ui.cycle(cx, 1000)` | One at every refresh: 60 a second on a 60 Hz display. |
+| `ui.cycle(cx, 1000, steps = 12)` | Twelve a second, on any display. |
+
+`int(phase * steps)` is the number of the step, counted from 0.
+
+## Reduced motion
+
+Some people ask their system for less motion. Odgx has a setting for it, `ui.OS_Settings.reduce_motion`.
+
+| With reduced motion | Result |
+| --- | --- |
+| `ui.tween` | Returns its target at once. Nothing moves, and no frame is asked for. |
+| `ui.cycle` | Returns 0, and no frame is asked for. |
+| The fades of hover, press, and focus, and the fade of an opening overlay | Run as always. They change colors and move nothing. |
+
+You write nothing for it: the same build works with and without the setting. A spinner stands still under it, so say in words as well that something is going on.
+
+No platform reports the setting yet, so a window runs with it off. A [headless test](/guides/testing) can turn it on.
+
+```odin
+uitest.init(&h, {size = {800, 600}, settings = {reduce_motion = true}})
+```
+
+## What keeps a window idle
+
+Odgx draws nothing while nothing changes. An animation is one of the few things that ask for frames, and it asks for as few as it can.
+
+| What your build calls | Frames it asks for |
+| --- | --- |
+| `ui.tween` on a tween at rest | None. |
+| `ui.tween` on a tween that moves | One at every refresh, until the value arrives. |
+| `ui.cycle` | One at every refresh, for as long as it is called. |
+| `ui.cycle` with `steps` | One for each step. |
+| Neither | None. |
+
+- **A call that is not made asks for nothing.** A tween in a panel that is not built runs no frames. Built again, it is where the clock says, which usually means it has arrived.
+- **Only the frame that is shown counts.** When a click hides a spinner, the frame is built again without it, and that frame asks for nothing.
+- **Call `ui.cycle` only for what is on screen.** A cycle whose result you do not show still runs its frames.
+
+A test can check all of this. `Frame_Result.next.asap` is true while something moves, and `next.deadline_ns` holds the time of a cycle's next step.
+
+## Testing
+
+The [harness clock](/guides/testing#time) moves only when the test moves it, so an animation is exact in a test. This one uses the sidebar from the top of the page.
+
+```odin
+@(test)
+the_sidebar_slides_open :: proc(t: ^testing.T) {
+	h: uitest.Harness
+	uitest.init(&h, {size = {800, 600}, frame_ms = 10})
+	defer uitest.destroy(&h)
+	app: App
+	uitest.run(&h, &app, workspace) // at 0 ms
+
+	app.sidebar_open = true
+	r := uitest.run(&h, &app, workspace) // at 10 ms: the move starts
+	testing.expect(t, r.next.asap)
+
+	// At 100 ms half of the 180 ms have passed. The curve .Out is then at
+	// 1 - 0.5 * 0.5 * 0.5 = 0.875 of the way: 210 of the 240 px.
+	uitest.advance(&h, 80)
+	uitest.run(&h, &app, workspace)
+	bar, _ := uitest.find(&h, {role = .Group, name = "Sidebar"})
+	testing.expect_value(t, bar.rect.max.x - bar.rect.min.x, 210)
+
+	uitest.advance(&h, 100) // well past the end
+	r = uitest.run(&h, &app, workspace)
+	testing.expect(t, !r.next.asap, "a sidebar that has arrived asks for no frame")
+}
+```
+
+## What is not there
+
+| Not there | Why |
+| --- | --- |
+| Springs | A spring keeps a velocity and only comes close to its target, so each use would need a rule for when it counts as arrived, where a curve over a duration ends at a known time. |
+| Implicit transitions: a style field that animates by itself when you change it | Odgx would have to keep every box's last style and own the values in between, which is state you could neither read nor reset. |
+| Layout animation: a box that glides to its new place when the layout changes | A layout would then depend on the layouts before it, and not only on what you built in this frame. |
+| Presence animation: a box that animates out by itself when you stop building it | Odgx would have to go on drawing a box your build no longer describes, so you keep building the box while its tween moves. |
+| An easing procedure of your own | The build procedure and the waker are the only procedures you hand to odgx, so you map a `.Linear` tween yourself. |
+| Rotation | The renderer draws no rotated boxes, so a spinner lights its dots in turn. |
+
+## Things to watch for
+
+- Start a tween at the value its first frame should show: `ui.Tween{value = 240}`.
+- Call `ui.tween` outside the box it hides, in every frame that uses the value.
+- Keep one `ui.Tween` for each value. For rows, keep it with the row's data.
+- To jump, assign a new `ui.Tween`. Do not write the fields of one that is moving.
+- Read `ui.tween_moving` after the call to `ui.tween`.
+- A target or a duration that is not a finite number, and a period that is not above zero, are mistakes in the program. A debug build stops at the call. A release build leaves the tween as it is, and gives a cycle the phase 0.
+- Build a cycle only while there is something to show.
+
+## Next
+
+- [Frames](/concepts/frames) explains when a frame runs and why a build may run twice.
+- [Styling](/guides/styling#fades) covers the fades of hover, pressed, and focused looks, which need no tween.
+- [Layout](/guides/layout#placing-a-box-out-of-the-flow) covers `ui.Float_Pin`, which places a box by insets.
+- [Testing](/guides/testing#time) covers the harness clock.
+- [`ui/motion.odin`](https://github.com/Stephanvs/odgx/blob/main/odgx/ui/motion.odin) holds the tween, the easings, and the cycle.

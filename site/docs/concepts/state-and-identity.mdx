@@ -9,7 +9,7 @@ Odgx keeps no widget objects. Your build procedure describes the window again in
 
 | What | Owner | Examples |
 | --- | --- | --- |
-| Application state | You | Whether a box is checked, the text of a field, a scroll position, a selection, whether a menu is open, a camera |
+| Application state | You | Whether a box is checked, the text of a field, a scroll position, a selection, whether a menu is open, a camera, a value that animates |
 | Visual leftovers | The core, keyed by identity | Hover and press fades, tooltip timers, the caret's blink, the last rectangle of a box |
 | Interaction state | The core | The pointer position, which control holds a press, which control has the focus |
 | Frame records | The core | The previous frame's hit boxes, focus order, and key bindings in scope, which route the next frame's input |
@@ -58,6 +58,8 @@ The same holds for larger values. Each is a plain struct that you declare as a f
 | `scroll_view` | A `ui.Scroll_State`: how far the content is scrolled |
 | `select` | A `ui.Select_State`: the chosen value and whether the list is open |
 | `context_menu`, `modal` | A `ui.Popup`: whether the overlay is open |
+
+A value that animates is yours in the same way: a `ui.Tween`, which [`ui.tween`](/guides/animation) borrows for one call.
 
 Because these are your fields, you can read and change them anywhere. To clear a field, write to its `Text_Field`. To close a menu from a key binding, close its `Popup`. There is no hidden copy to keep in step.
 

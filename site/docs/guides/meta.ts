@@ -8,6 +8,7 @@ export default defineMeta({
     "controls",
     "lists",
     "scrolling",
+    "animation",
     "overlays",
     "actions",
     "canvas",

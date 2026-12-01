@@ -2,7 +2,9 @@
 package gallery_test
 
 import "core:testing"
+import "odgx:draw"
 import "odgx:gpu"
+import "odgx:ui"
 import "odgx:uitest"
 import gallery "../gallery"
 
@@ -159,6 +161,92 @@ the_chips_of_the_reviewed_pairs_wrap_at_the_width_of_their_panel :: proc(t: ^tes
 	expect_rect(t, first, {54.4, 506, 80.8, 526})
 	last, _ = pair_chip(&h, "Ff")
 	expect_rect(t, last, {24, 530, 50.4, 550})
+}
+
+// The track and the knob of the Reverse print switch as a frame drew them, in
+// target px. On the Ink page the track is the only rectangle of 32 by 18 and
+// the knob the only one of 12 by 12.
+@(private)
+switch_parts :: proc(t: ^testing.T, r: ui.Frame_Result, loc := #caller_location) -> (track, knob: draw.Instance) {
+	tracks, knobs := 0, 0
+	for inst in r.draw.instances {
+		if inst.kind != .Rect {continue}
+		size := [2]f32{inst.rect[2] - inst.rect[0], inst.rect[3] - inst.rect[1]}
+		if size == {32, 18} {
+			track = inst
+			tracks += 1
+		}
+		if size == {12, 12} {
+			knob = inst
+			knobs += 1
+		}
+	}
+	testing.expect_value(t, [2]int{tracks, knobs}, [2]int{1, 1}, loc = loc)
+	return
+}
+
+// The Reverse print switch slides. Its track is 32 by 18 with its corner at
+// (27, 432). Its knob is 12 by 12 and rests 3 px inside the track's left edge
+// while the switch is off, at x = 30, and 14 px further while it is on, at
+// x = 44. The slide takes 120 ms and slows into its place, and the track goes
+// from MUTED to FERN with it.
+//
+// The harness clock moves 10 ms per frame, and a click is a frame for the
+// press and one for the release. So the first frame runs at 0 ms, the click on
+// the Ink tab takes the frames at 10 and 20 ms, and the click on the switch
+// those at 30 and 40 ms: the slide begins at 40 ms. At 100 ms half of its
+// time has passed, which is 1 - 0.5^3 = 0.875 of the way. The knob is 12.25 px
+// along, drawn from the whole pixel 42, and the track is 0.875 of the way from
+// MUTED to FERN. At 160 ms the slide is over, and the window is idle again.
+@(test)
+the_reverse_print_switch_slides_and_then_asks_for_no_frame :: proc(t: ^testing.T) {
+	settings := gallery.theme()
+	h: uitest.Harness
+	uitest.init(&h, {size = {920, 620}, theme = &settings, icon_font = gallery.ICON_FONT, frame_ms = 10})
+	defer uitest.destroy(&h)
+	state: gallery.State
+	gallery.init(&state)
+	uitest.run(&h, &state, gallery.build)
+	ink, tab_found := uitest.find(&h, {role = .Tab, name = "Ink"})
+	if !testing.expect(t, tab_found) {return}
+	uitest.click(&h, ink)
+	r := uitest.run(&h, &state, gallery.build)
+	track, knob := switch_parts(t, r)
+	testing.expect_value(t, track.rect, [4]f32{27, 432, 59, 450})
+	testing.expect_value(t, track.color, draw.Color{85, 102, 89, 255}) // MUTED
+	testing.expect_value(t, knob.rect, [4]f32{30, 435, 42, 447})
+	testing.expect_value(t, r.next, ui.Next_Frame{})
+
+	// The frame of the click shows the switch where it was, and asks for the
+	// next one.
+	reverse, switch_found := uitest.find(&h, {role = .Switch, name = "Reverse print"})
+	if !testing.expect(t, switch_found) {return}
+	uitest.click(&h, reverse)
+	r = uitest.run(&h, &state, gallery.build)
+	testing.expect(t, state.reverse)
+	track, knob = switch_parts(t, r)
+	testing.expect_value(t, track.color, draw.Color{85, 102, 89, 255})
+	testing.expect_value(t, knob.rect, [4]f32{30, 435, 42, 447})
+	testing.expect_value(t, r.next, ui.Next_Frame{asap = true})
+
+	uitest.advance(&h, 50) // the next frame runs at 100 ms
+	r = uitest.run(&h, &state, gallery.build)
+	track, knob = switch_parts(t, r)
+	testing.expect_value(t, track.rect, [4]f32{27, 432, 59, 450})
+	testing.expect_value(t, track.color, draw.Color{49, 103, 75, 255})
+	testing.expect_value(t, knob.rect, [4]f32{42, 435, 54, 447})
+	testing.expect_value(t, r.next, ui.Next_Frame{asap = true})
+
+	uitest.advance(&h, 50) // the next frame runs at 160 ms
+	r = uitest.run(&h, &state, gallery.build)
+	track, knob = switch_parts(t, r)
+	testing.expect_value(t, track.color, draw.Color{44, 103, 73, 255}) // FERN
+	testing.expect_value(t, knob.rect, [4]f32{44, 435, 56, 447})
+	testing.expect_value(t, r.next, ui.Next_Frame{})
+
+	r = uitest.run(&h, &state, gallery.build)
+	testing.expect_value(t, r.next, ui.Next_Frame{})
+	testing.expect(t, !r.present, "a switch at rest draws the same frame again")
 }
 
 @(test)

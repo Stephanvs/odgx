@@ -68,6 +68,7 @@ Pass `host.Desc.theme` for the window clear color, fallback text, icon and borde
 | Adjust or display a numeric value | `slider`, `progress` (determinate or indeterminate) |
 | Browse rows or switch documents | `uniform_list` and `list_item`, `tab_bar`, `tab`, and `tab_close` |
 | Scroll content that does not fit | `scroll_view`, with `scroll_into_view` and `scroll_to_end` |
+| Move a value toward a target, or repeat | `tween` with a `Tween` of your own, and `cycle` |
 | Open an overlay | `context_menu` and `menu_item`, `modal`, `tooltip` |
 | Compose a window | `div`, `h_flex`, `v_flex`, `label`, `icon`, `divider`, `spacer`, `canvas`, `title_bar`, and `caption_region` |
 | Ask the OS for a file or folder | `dialog_open`, then `dialog_answer` in a later frame |

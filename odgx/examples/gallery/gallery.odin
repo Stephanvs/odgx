@@ -28,6 +28,7 @@ State :: struct {
 	page: Page,
 	ink: int,
 	reverse: bool,
+	reverse_slide: ui.Tween, // how far the Reverse print switch has slid: 0 = off, 1 = on
 	glyphs: ui.List_State,
 	stock: ui.Select_State,
 	menu, reset_dialog: ui.Popup,

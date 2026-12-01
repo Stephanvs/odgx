@@ -42,8 +42,8 @@ The host calls a build procedure only when its window needs a frame. After the w
 | Input | Events are queued for the window: the pointer, a key, a scroll. |
 | Window | The window was resized, exposed, or moved to another display scale. |
 | Wake | Another thread rang the window's waker. |
-| Animation | The last frame asked for the next one: a fade is running, or `ui.request_frame` was called. |
-| Timer | A time the last frame asked for has come: a caret blink, a tooltip delay, or your `ui.request_frame_at`. |
+| Animation | The last frame asked for the next one: a fade or an [animation](/guides/animation) of yours is running, or `ui.request_frame` was called. |
+| Timer | A time the last frame asked for has come: a caret blink, a tooltip delay, the next step of a `ui.cycle`, or your `ui.request_frame_at`. |
 
 Without one of these, the host waits in the OS and the window draws nothing. Set `ODGX_TRACE=1` to print one line per frame with its reason. [Environment variables](/reference/environment) lists the rest.
 
@@ -218,22 +218,19 @@ status_line :: proc(cx: ^ui.Context, status: ^Status) {
 
 ## Animate
 
-The hover, pressed, and focus fades of a style animate on their own. For motion of your own, compute it from the frame clock and call `ui.request_frame` for as long as it runs. The next frame then comes with the display's next refresh.
+The hover, pressed, and focus fades of a style animate on their own. For motion of your own, `ui.tween` moves a value toward a target and `ui.cycle` gives the phase of something that repeats. Both read the frame clock, and both ask for the next frame themselves for as long as they move.
 
 ```odin
-PERIOD_NS :: 1_200 * 1_000_000
-
 loading_bar :: proc(cx: ^ui.Context, loading: bool) {
 	if !loading {return}
-	phase := f32(ui.now_ns(cx) % PERIOD_NS) / PERIOD_NS
+	phase := ui.cycle(cx, 1200) // from 0 up to 1, every 1.2 seconds
 	if ui.progress(cx, "Loading", nil, {w = ui.px(200), h = ui.px(4), bg = TRACK}) {
 		ui.divider(cx, {w = ui.px(60), h = ui.grow(), margin = {0, 0, 0, 140 * phase}, bg = FILL})
 	}
-	ui.request_frame(cx) // keep drawing while the bar moves
 }
 ```
 
-Stop asking when the motion ends. A window that keeps asking for frames never goes idle.
+The frames stop when the bar is no longer built. A window that keeps asking for frames never goes idle. [Animation](/guides/animation) covers both calls.
 
 ## What must not happen in a build
 
