@@ -222,6 +222,7 @@ Sense :: enum u8 {
 	Hover,
 	Click,
 	Drag,
+	Drop, // takes a drag that is released over it. Set by drop_target, which also records the kinds the box takes
 	Scroll,
 	Focus, // a tab stop
 	Text_Input, // receives text and IME composition while focused
@@ -248,6 +249,7 @@ Box_Flag :: enum u8 {
 	Highlighted,
 	Indeterminate, // a progress bar with no current value
 	Thumb, // a thumb that scroll_view built: layout gives it its length and its place along its axis, and hides it while nothing overflows there. Set by scroll_view only
+	Drag_Preview, // the preview of a drag: it shows at once, where the box an overlay opens with fades in. Set by drag_preview only
 }
 Box_Flags :: distinct bit_set[Box_Flag; u16]
 

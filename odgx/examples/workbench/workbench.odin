@@ -2,11 +2,11 @@
 // The headless test in ../workbench_test imports this package.
 //
 // An editor-style window in the manner of Zed: custom title bar, a symbol panel
-// with a filter field over a virtualized list of 100,000 symbols, a tab bar, a
-// document view that scrolls, a status bar, and a command palette that opens
-// on a key binding as a modal overlay. Keyboard first: every command has a
-// binding, Tab moves focus, the list and the palette navigate with the arrow
-// keys.
+// with a filter field over a virtualized list of 100,000 symbols, a tab bar
+// whose tabs reorder by dragging, a document view that scrolls, a status bar,
+// and a command palette that opens on a key binding as a modal overlay.
+// Keyboard first: every command has a binding, Tab moves focus, the list and
+// the palette navigate with the arrow keys.
 package workbench
 
 import "core:fmt"
@@ -62,6 +62,17 @@ keymap_build :: proc(km: ^ui.Keymap) {
 	bind(km, "mod-c", Cmd.Copy_Symbol_Name, ui.CTX_LIST) // only while a list has focus
 	bind(km, "shift-f10", Cmd.Show_Symbol_Menu, ui.CTX_LIST) // the context menu from the keyboard
 	bind(km, "menu", Cmd.Show_Symbol_Menu, ui.CTX_LIST)
+}
+
+// ---------------------------------------------------------------------------
+// Drags. What can be dragged in this window is an enum of the application's,
+// as its commands are. A drag carries one of these kinds and a key, which for
+// a tab is its document's id. The framework copies both and never holds the
+// document, so the application looks the document up when the drop arrives.
+// ---------------------------------------------------------------------------
+
+Drag :: enum u8 {
+	Tab,
 }
 
 // ---------------------------------------------------------------------------
@@ -287,13 +298,29 @@ symbol_panel :: proc(cx: ^ui.Context, app: ^Workbench, focus_filter: bool) {
 }
 
 doc_tabs :: proc(cx: ^ui.Context, app: ^Workbench) {
-	if ui.tab_bar(cx, tab_bar_style(&example_style.palette)) {
+	th := &example_style.palette
+	if ui.tab_bar(cx, tab_bar_style(th)) {
 		for doc, i in app.docs {
-			clicked, closed := document_tab(cx, doc, i == app.active_doc)
-			if clicked {app.active_doc = i}
-			if closed {
+			tab := document_tab(cx, doc, i == app.active_doc)
+			if tab.clicked {app.active_doc = i}
+			if tab.closed {
 				close_doc(app, i)
 				break // the slice changed under the loop
+			}
+			// A tab that was dropped on this one goes before it or after it.
+			if dropped, ok := tab.dropped.?; ok {
+				move_doc(app, dropped, i + 1 if tab.after else i)
+				break // the order changed under the loop
+			}
+		}
+	}
+	// While a tab is dragged, its title follows the pointer above everything
+	// else. The drag carries the document's id, and the title comes from the
+	// application's own state.
+	if dragged, ok := ui.dragging(cx, Drag); ok {
+		if at := doc_index(app, u32(dragged.key)); at >= 0 {
+			if ui.drag_preview(cx, tab_preview_style(th)) {
+				ui.label(cx, app.docs[at].title)
 			}
 		}
 	}
@@ -488,6 +515,27 @@ close_doc :: proc(app: ^Workbench, index: int) {
 cycle_doc :: proc(app: ^Workbench, dir: int) {
 	if len(app.docs) == 0 {return}
 	app.active_doc = (app.active_doc + dir + len(app.docs)) % len(app.docs)
+}
+
+// The position of the document `id` among the tabs, or -1 when it is not open.
+doc_index :: proc(app: ^Workbench, id: u32) -> int {
+	for doc, i in app.docs {
+		if doc.id == id {return i}
+	}
+	return -1
+}
+
+// Moves the document `id` to position `to`, counted in the order before the
+// move, and keeps the active document active. The tabs are built from
+// app.docs, so this is all a drop has to do.
+move_doc :: proc(app: ^Workbench, id: u32, to: int) {
+	from := doc_index(app, id)
+	if from < 0 {return}
+	active := app.docs[app.active_doc].id
+	doc := app.docs[from]
+	ordered_remove(&app.docs, from)
+	inject_at(&app.docs, clamp(to - 1 if to > from else to, 0, len(app.docs)), doc)
+	app.active_doc = doc_index(app, active)
 }
 
 reveal_in_graph :: proc(app: ^Workbench, symbol: u32) {

@@ -9,6 +9,7 @@ export default defineMeta({
     "lists",
     "scrolling",
     "animation",
+    "drag-and-drop",
     "overlays",
     "actions",
     "canvas",

@@ -167,6 +167,10 @@ Window_Event :: struct {
 	kind: Window_Event_Kind,
 }
 
+// Files that the OS dropped on the window at `pos`. Routing turns it into a
+// drag of Drag_Std.Files that is released there at once, and a drop target
+// that takes files reads the paths (drop_target). They are absolute, in the
+// OS's own form.
 Drop_Event :: struct {
 	pos:   Logical,
 	paths: []string,
@@ -261,6 +265,7 @@ Routing_Snapshot :: struct {
 	focus_order:     [dynamic]Focus_Stop, // paint order
 	dispatch:        [dynamic]Dispatch_Node, // pre-order: a parent comes before its children
 	handlers:        [dynamic]Handler, // in the order ui.action declared them
+	drag_boxes:      [dynamic]Drag_Box, // what drag_source and drop_target declared, one record per box, in the order the boxes first declared
 	dismiss_outside: [MAX_LAYERS]Id, // per layer: the root of an open overlay that a press outside it closes; 0 = none
 	modal:           Id, // the topmost open modal dialog, a focus scope; 0 = none
 	modal_layer:     u8,
@@ -328,6 +333,17 @@ Interaction :: struct {
 	held_senses:         [Mouse_Button]Senses, // what the press target sensed: only a target with Drag turns into a drag
 	press_pos:           [Mouse_Button]Logical,
 	dragging:            [Mouse_Button]bool,
+	// The left press on a drag source, with the offer copied from the source
+	// when the button went down. Once the pointer has moved past the drag
+	// threshold (dragging[.Left]) it is the drag between boxes in progress,
+	// until the button lets go or the drag is cancelled. nil = the left button
+	// holds no drag source. It names the source by Id and needs no box of it,
+	// so the drag goes on while the source is not built.
+	drag:                Maybe(Drag_Press),
+	// How a drag ended in this frame, for the next frame to report
+	// (Routed.drag_ended). nil = none ended. A release records a cancel here,
+	// and the drop target that takes the drop writes itself in.
+	drag_end:            Maybe(Drag_End),
 	scroll_latch:        Maybe(Scroll_Latch), // nil = no run of scrolls in progress
 	clicks:              Click_Chain,
 	focused:             Id,
@@ -356,6 +372,12 @@ Routed :: struct {
 	hover:         [MAX_HOVER_DEPTH]Id, // under the pointer, topmost first, through the first Block
 	hover_len:     int,
 	hot:           Id, // the first entry with Hover or Click: gets the pointer cursor and hover look
+	// The drop target that the drag in progress is over: the first box under
+	// the pointer, topmost first, that senses Drop and takes the drag's kind;
+	// 0 = none, or no drag is in progress. State, like the hover stack: the
+	// later passes keep it, and it is found again after every pass against
+	// that pass's snapshot.
+	drop_over:     Id,
 	pressed:       [Mouse_Button]Id,
 	pressed_any:   bit_set[Mouse_Button], // buttons that went down this frame, on a target or not (a disabled control has none)
 	released:      [Mouse_Button]Id,
@@ -378,7 +400,14 @@ Routed :: struct {
 	dialog:        Maybe(Dialog_Event),
 	dismissed:    Id, // the overlay an outside press closed this frame; the press is consumed
 	window:        bit_set[Window_Event_Kind],
-	drop:          Maybe(Drop_Event),
+	// A drag that was let go in this batch: a release of the button that held
+	// a drag between boxes, or files the OS dropped. Its target reports the
+	// drop when it still takes the kind (drop_target).
+	drag_release:  Maybe(Drag_Release),
+	// The drag that ended in the frame before this one, a drop and a cancel
+	// alike (Interaction.drag_end as that frame left it): what drag_ended
+	// reports.
+	drag_ended:    Maybe(Drag_End),
 	// Tab or Shift+Tab put focus on a tab stop in this batch. The frame then
 	// scrolls that box into view (Context.focus_moved_frame).
 	focus_moved:   bool,
@@ -447,6 +476,30 @@ Routed :: struct {
 //           one axis, or takes scrolls as they come, gets both parts.
 //   Pinch   same target as a scroll; deltas sum into pinch_log2.
 //
+// Drags between boxes (drag.odin). A left press on a box that the snapshot
+// records as a drag source (prev.drag_boxes) copies its offer into ix.drag,
+// with where in the box the press landed. The move that makes that press a
+// drag starts the drag between boxes, and from then on drop_over is the drop
+// target under the pointer (drop_target_at). Capture cuts the hover stack to
+// the source as for any held box, and does not hide the drop target.
+//   Up      ends the drag. drag_release names the drop target under the
+//           point of release, which takes the drop only if its drop_target
+//           call in this frame still takes the kind. ix.drag_end records a
+//           cancel, until that call writes the target into it.
+//   Escape  while a drag is in progress: cancels it and lets go of the left
+//           button's capture, before the key joins ix.pending. So no binding
+//           sees the key, and the release that follows finds nothing held:
+//           it clicks nothing and drops nothing. With no drag in progress,
+//           Escape is a key like any other.
+//   Focus_Lost  cancels the drag in progress, as it lets go of every button.
+//   Drop    files from the OS: a drag of Drag_Std.Files that is released at
+//           once, where the files landed. drag_release carries their paths.
+//           Ignored while a drag between boxes is in progress.
+// A left press while a drag is in progress cancels that drag: its release
+// never arrived. Every end leaves ix.drag_end for the next frame's route,
+// which moves it into drag_ended. So an end is reported one frame after it
+// happened, when the target has had its turn.
+//
 // Keys: the focus path is the chain of prev.dispatch nodes from the one for
 // ix.focused up to the root (parent indices). While a modal is open, focus
 // that it does not allow (see modal_allows) counts as focus on the modal, so
@@ -484,6 +537,8 @@ Routed :: struct {
 //
 // The batch ends after the first press, release, or action, and after a
 // clipboard answer, an IME event, or a drop, of which a Routed holds only one.
+// It also ends after the Escape or the lost focus that cancels a drag, so a
+// frame ends at most one drag.
 // So state changes from one event are built before the next event is routed.
 @(private)
 route :: proc(prev: ^Routing_Snapshot, ix: ^Interaction, km: ^Keymap, input: Frame_Input, settings: OS_Settings) -> (r: Routed, taken: int) {
@@ -494,6 +549,7 @@ route :: proc(prev: ^Routing_Snapshot, ix: ^Interaction, km: ^Keymap, input: Fra
 	path := focus_path(prev, focused)
 	contexts := path.contexts[:path.context_count]
 	events := input.events
+	r.drag_ended, ix.drag_end = ix.drag_end, nil
 	if ix.pending_len > 0 && input.time_ns >= ix.pending_deadline_ns {
 		if wait, waiting := keymap_match(km, ix.pending[:ix.pending_len], contexts).(Match_Partial); waiting {
 			if a, complete := wait.on_timeout.?; complete {
@@ -550,6 +606,11 @@ route :: proc(prev: ^Routing_Snapshot, ix: ^Interaction, km: ^Keymap, input: Fra
 			ix.mods = e.mods
 			if !e.down {continue}
 			ix.modality = .Keyboard
+			if _, in_progress := drag_in_progress(ix); in_progress && e.key == .Escape {
+				release_capture(ix, .Left)
+				taken = i + 1
+				break batch
+			}
 			if text_target != 0 && e.text != "" {
 				if !merge_text(ix, &r, e.text) {
 					taken = i
@@ -596,12 +657,21 @@ route :: proc(prev: ^Routing_Snapshot, ix: ^Interaction, km: ^Keymap, input: Fra
 		case Window_Event:
 			r.window += {e.kind}
 			if e.kind == .Focus_Lost {
+				_, in_progress := drag_in_progress(ix)
+				drag_stop(ix)
 				ix.held, ix.held_senses, ix.dragging = {}, {}, {}
 				ix.scroll_latch = nil
+				if in_progress {
+					taken = i + 1
+					break batch
+				}
 			}
 		case Drop_Event:
+			if _, in_progress := drag_in_progress(ix); in_progress {continue}
 			ix.pointer, ix.pointer_inside = e.pos, true
-			r.drop = e
+			files := Drag_Item{kind = {typeid_of(Drag_Std), u32(Drag_Std.Files)}}
+			r.drag_release = Drag_Release{item = files, target = drop_target_at(prev, e.pos, files), paths = e.paths}
+			ix.drag_end = Drag_End{item = files}
 			taken = i + 1
 			break batch
 		}
@@ -616,7 +686,7 @@ route :: proc(prev: ^Routing_Snapshot, ix: ^Interaction, km: ^Keymap, input: Fra
 		}
 	}
 	hover := route_hover(prev, ix)
-	r.hover, r.hover_len, r.hot = hover.hover, hover.hover_len, hover.hot
+	r.hover, r.hover_len, r.hot, r.drop_over = hover.hover, hover.hover_len, hover.hot, hover.drop_over
 	return
 }
 
@@ -732,9 +802,11 @@ move_focus :: proc(s: ^Routing_Snapshot, ix: ^Interaction, focused: Id, step: in
 	return false
 }
 
-// The hover stack for the pointer against the snapshot of a frame just laid
-// out. Used after each build pass so hover looks always match what is about to
-// be presented. A pointer outside the window hovers nothing.
+// The part of a Routed that is state, for the pointer against the snapshot of
+// a frame just laid out: the hover stack, and the drop target that the drag
+// in progress is over. Used after each build pass, so hover looks and drop
+// highlights always match what is about to be presented. A pointer outside
+// the window hovers nothing and is over no drop target.
 @(private)
 route_hover :: proc(snapshot: ^Routing_Snapshot, ix: ^Interaction) -> (r: Routed) {
 	if !ix.pointer_inside {return}
@@ -745,7 +817,63 @@ route_hover :: proc(snapshot: ^Routing_Snapshot, ix: ^Interaction) -> (r: Routed
 		if r.hot == 0 && h.senses & {.Hover, .Click} != {} {r.hot = h.id}
 	}
 	r.hover_len = st.len
+	if drag, in_progress := drag_in_progress(ix); in_progress {r.drop_over = drop_target_at(snapshot, ix.pointer, drag.item)}
 	return
+}
+
+// The drop target for `item` at `p`: the first hit box under `p`, topmost
+// first, that senses Drop and whose record in the snapshot takes the item's
+// kind; 0 = none. The walk does not know capture, so a drag finds its target
+// while the hover stack is cut to the source. It ends where a press ends: at
+// the first box that Blocks, which may itself be the target, and at a
+// disabled control, which takes nothing. A target that does not take the
+// kind is passed over, so the drag reaches the target behind it.
+@(private)
+drop_target_at :: proc(s: ^Routing_Snapshot, p: Logical, item: Drag_Item) -> Id {
+	u := under(s, p)
+	for h in under_next(&u) {
+		if h.disabled {break}
+		if .Drop not_in h.senses {continue}
+		for &declared in s.drag_boxes {
+			if declared.box != h.box {continue}
+			for accept in declared.accepts {
+				if accept.type == item.kind.type && int(item.kind.value) in accept.kinds {return h.id}
+			}
+			break
+		}
+	}
+	return 0
+}
+
+// What a left press at `pos` on box `box`, with Id `id`, would drag: the
+// offer that the box declared in the snapshot, and the press's offset from
+// the box's top left corner. nil = the box is no drag source.
+@(private = "file")
+drag_press :: proc(s: ^Routing_Snapshot, id: Id, box: Box_Index, pos: Logical) -> Maybe(Drag_Press) {
+	for &declared in s.drag_boxes {
+		if declared.box != box {continue}
+		if offer, offered := declared.offer.?; offered {return Drag_Press{source = id, item = offer, grab = pos - declared.origin}}
+		break
+	}
+	return nil
+}
+
+// The drag between boxes in progress: the left press on a drag source, once
+// the pointer has moved past the drag threshold.
+@(private)
+drag_in_progress :: proc(ix: ^Interaction) -> (drag: Drag_Press, ok: bool) {
+	if !ix.dragging[.Left] {return}
+	return ix.drag.?
+}
+
+// Ends what the left button holds of a drag. A drag in progress ends as
+// cancelled: the end that the next frame reports names no target, unless a
+// drop target that takes the release in this frame writes itself into it
+// (drop_target). A press that has not become a drag leaves nothing behind.
+@(private)
+drag_stop :: proc(ix: ^Interaction) {
+	if drag, in_progress := drag_in_progress(ix); in_progress {ix.drag_end = Drag_End{item = drag.item}}
+	ix.drag = nil
 }
 
 // A walk over the hit boxes under a point, topmost first, through the first
@@ -851,6 +979,7 @@ move :: proc(ix: ^Interaction, r: ^Routed, pos: Logical, slop: f32) {
 press :: proc(s: ^Routing_Snapshot, ix: ^Interaction, r: ^Routed, e: Pointer_Event, double_click_ns: i64, slop: f32) {
 	ix.scroll_latch = nil
 	r.pressed_any += {e.button}
+	if e.button == .Left {drag_stop(ix)}
 	for layer := MAX_LAYERS - 1; layer > 0; layer -= 1 {
 		root := s.dismiss_outside[layer]
 		if root == 0 {continue}
@@ -871,17 +1000,19 @@ press :: proc(s: ^Routing_Snapshot, ix: ^Interaction, r: ^Routed, e: Pointer_Eve
 
 	target: Id
 	senses: Senses
+	box: Box_Index
 	u := under(s, e.pos)
 	for h in under_next(&u) {
 		if h.disabled {break}
 		if h.senses & {.Click, .Drag} != {} {
-			target, senses = h.id, h.senses
+			target, senses, box = h.id, h.senses, h.box
 			break
 		}
 	}
 	b := e.button
 	r.pressed[b] = target
 	ix.held[b], ix.held_senses[b], ix.press_pos[b], ix.dragging[b] = target, senses, e.pos, false
+	if b == .Left && target != 0 {ix.drag = drag_press(s, target, box, e.pos)}
 	chain := &ix.clicks
 	if b != .Left {
 		chain^ = {}
@@ -905,11 +1036,20 @@ release :: proc(s: ^Routing_Snapshot, ix: ^Interaction, r: ^Routed, e: Pointer_E
 		r.clicked[b] = held
 		if b == .Left {r.click_count = ix.clicks.count if ix.clicks.id == held else 1}
 	}
+	if drag, in_progress := drag_in_progress(ix); b == .Left && in_progress {
+		r.drag_release = Drag_Release{item = drag.item, target = drop_target_at(s, e.pos, drag.item)}
+	}
 	release_capture(ix, b)
 }
 
+// Lets go of `button`: no box holds it any more. A drag between boxes that
+// the left button held ends with it, as cancelled (drag_stop). `release` has
+// by then named the target that may still take the drop. Escape and a control
+// that is disabled while it is pressed come here too, and for them the drag
+// stays cancelled.
 @(private)
 release_capture :: proc(ix: ^Interaction, button: Mouse_Button) {
+	if button == .Left {drag_stop(ix)}
 	ix.held[button], ix.held_senses[button], ix.dragging[button] = 0, {}, false
 }
 
@@ -1035,14 +1175,19 @@ far :: proc(a, b: Logical, distance: f32) -> bool {
 
 // Keeps hover and held state from `r`, drops everything event-derived (presses,
 // releases, clicks, drag and scroll deltas, pinch, actions, a focus move, text,
-// IME, clipboard, dismissals, window events, drops): the second build pass
-// sees no events, because each event is delivered once.
+// IME, clipboard, dismissals, window events, a drag's release, and the end of
+// the drag before): the second build pass sees no events, because each event
+// is delivered once.
 //
 // Held buttons and drags live in Interaction, not in Routed, so they carry over
-// by themselves; of a Routed only the hover stack is state.
+// by themselves; of a Routed only the hover stack and the drop target that a
+// drag is over are state. Both come from `hover`, which the caller found
+// against the layout the next pass is built on (route_hover). So a target
+// keeps reporting the drag over it in every pass, the settle check's
+// included.
 @(private)
 routed_quiet :: proc(r: Routed, hover: Routed) -> Routed {
-	return {hover = hover.hover, hover_len = hover.hover_len, hot = hover.hot}
+	return {hover = hover.hover, hover_len = hover.hover_len, hot = hover.hot, drop_over = hover.drop_over}
 }
 
 // ---------------------------------------------------------------------------

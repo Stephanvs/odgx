@@ -1038,7 +1038,9 @@ clamp_size :: proc(v: f32, s: Size) -> f32 {
 // clipped by their ancestors, and the Dispatch boxes with their parent links.
 // It copies what routing will need out of each box while the box is valid
 // (rect, senses, Scroll_Room, the axes it scrolls on, key context), so that
-// `route` never reads a box.
+// `route` never reads a box. What the build declared about drags is in the
+// snapshot already (Drag_Box). Each record gets its box's top left corner
+// here, not clipped, which a press on a drag source is measured from.
 // Also fills Window_Out.regions from boxes with window
 // senses and the interactive boxes on top of them. A title bar with more than
 // MAX_HIT_REGIONS such boxes is a programmer error (assert): dropping one
@@ -1085,6 +1087,7 @@ collect :: proc(cx: ^Context, f: ^Frame) {
 	for root, layer in f.layer_roots[1:] {
 		if root != 0 && .Dismiss_Outside in f.boxes[root].flags {r.dismiss_outside[layer + 1] = f.boxes[root].id}
 	}
+	for &declared in r.drag_boxes {declared.origin = f.boxes[declared.box].rect.min}
 	collect_regions(cx, r)
 }
 

@@ -24,8 +24,30 @@ tab_bar_style :: proc(th: ^example_style.Palette) -> ui.Style {
 	}
 }
 
+// The preview of a tab that is dragged: its title on a raised chip. A preview
+// starts at the corner of the box that was grabbed. The top margin hangs the
+// chip one tab bar lower, so it covers neither the tabs nor the mark on the
+// tab it is dragged over.
 @(private)
-document_tab :: proc(cx: ^ui.Context, doc: Doc, active: bool) -> (clicked, closed: bool) {
+tab_preview_style :: proc(th: ^example_style.Palette) -> ui.Style {
+	return {
+		margin = {th.metrics.tab_bar_height, 0, 0, 0},
+		pad = ui.pad_xy(12, 6), bg = th.colors.elevated_surface_background,
+		border = th.colors.border, border_w = 1, radius = th.metrics.radius_md, shadows = th.metrics.raised_shadows[:],
+	}
+}
+
+// What a document's tab reports in one frame.
+@(private)
+Tab_Result :: struct {
+	clicked: bool,
+	closed:  bool,
+	dropped: Maybe(u32), // the id of the document whose tab was dropped on this one
+	after:   bool, // a tab dropped here goes after this one, and not before it
+}
+
+@(private)
+document_tab :: proc(cx: ^ui.Context, doc: Doc, active: bool) -> (result: Tab_Result) {
 	th := &example_style.palette
 	st := ui.Style {
 		h = ui.grow(), pad = ui.pad_xy(12, 0), gap = 6, align = .Center,
@@ -35,6 +57,20 @@ document_tab :: proc(cx: ^ui.Context, doc: Doc, active: bool) -> (clicked, close
 	if !active {st.hover = {bg = th.colors.ghost_element_hover}}
 	tab: ui.Signal
 	if ui.tab(cx, doc.title, active, &tab, st, id = int(doc.id)) {
+		// A tab is dragged as its document's id, and it takes any tab but
+		// itself: it leaves the kind out while its own drag is in progress.
+		ui.drag_source(cx, Drag.Tab, u64(doc.id))
+		takes := bit_set[Drag]{.Tab}
+		if dragged, dragging := ui.dragging(cx, Drag); dragging && dragged.key == u64(doc.id) {takes = {}}
+		drop := ui.drop_target(cx, Drag, takes)
+		result.after = tab.pointer.x >= (tab.rect.min.x + tab.rect.max.x) / 2
+		if drop.over != nil {
+			// A mark on the edge the dragged tab will go to. It is pinned in
+			// the tab, so it takes no room and nothing moves when it shows.
+			edge := ui.Float_Pin{top = 0, bottom = 0, right = 0} if result.after else ui.Float_Pin{top = 0, bottom = 0, left = 0}
+			ui.divider(cx, {w = ui.px(2), bg = th.colors.text_accent, float = edge})
+		}
+		if dropped, ok := drop.dropped.?; ok {result.dropped = u32(dropped.key)}
 		ui.label(cx, doc.title, {text_color = th.colors.text if active else th.colors.text_muted})
 		close_style := ui.Style{w = ui.px(16), h = ui.px(16)}
 		if active || tab.hovered {
@@ -44,12 +80,13 @@ document_tab :: proc(cx: ^ui.Context, doc: Doc, active: bool) -> (clicked, close
 			if ui.tab_close(cx, fmt.tprintf("Close %s", doc.title), &close, close_style) {
 				chrome_glyph(cx, .Close, th.colors.icon if close.hovered else th.colors.icon_muted)
 			}
-			closed = close.clicked
+			result.closed = close.clicked
 		} else {
 			ui.div(cx, close_style) // reserve the same width while the close control is hidden
 		}
 	}
-	return tab.clicked, closed
+	result.clicked = tab.clicked
+	return
 }
 
 @(private)

@@ -113,9 +113,10 @@ animate :: proc(cx: ^Context) -> bool {
 // The box an overlay opens with: the first box under its layer's root (a
 // menu, a modal's scrim). It and everything inside it fade in by Slot.open_t,
 // over hover_fade_ms like every other fade, from the frame it is first built.
+// The preview of a drag is no such box: it shows at once, under the pointer.
 @(private = "file")
 opens_overlay :: proc(f: ^Frame, b: ^Box) -> bool {
-	return b.layer > 0 && b.parent != 0 && f.boxes[b.parent].parent == 0 && b.slot != nil
+	return b.layer > 0 && b.parent != 0 && f.boxes[b.parent].parent == 0 && b.slot != nil && .Drag_Preview not_in b.flags
 }
 
 // The fill, border, and text colors of `b` with its looks mixed in at fades

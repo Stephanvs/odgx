@@ -34,6 +34,7 @@
 //   form_controls.odin  unstyled form controls with application-owned values
 //   scroll.odin   the scroll view, its thumbs, and scrolling a box into view
 //   motion.odin   tweens and cycles: values that move over time, owned by the application
+//   drag.odin     drag and drop between boxes: sources, drop targets, the preview
 //   choices.odin  radio groups and listboxes
 //   overlay.odin  popups, context menus, modals, tooltips
 //   canvas.odin   custom drawing and retained layers
@@ -258,7 +259,8 @@ Unsettled_Reason :: enum u8 {
 
 // The build procedure is not repeatable. A pass came out settled (it consumed
 // no input, layout confirmed every size it assumed, every rect its signals
-// reported, and every scroll offset it sent, and hover did not change),
+// reported, and every scroll offset it sent, and neither hover nor the drop
+// target that a drag is over changed),
 // so building again from the same state has to describe the same window. The
 // check built once more, and it did not. The usual causes: work outside
 // `if !ui.settling(cx)`, a clock other than ui.now_ns, a random number, or
@@ -406,9 +408,9 @@ frame :: proc(cx: ^Context, input: Frame_Input, build: Build_Proc, user: rawptr)
 		// no pass left, the frame this one asks for does.
 		if by_keyboard {cx.focus_moved_frame = cx.frame if cx.pass + 1 < MAX_PASSES else cx.frame + 1}
 		hover := route_hover(&cx.curr.routing, &cx.ix)
-		unsettled = f.consumed_input || f.size_mismatch || f.moved || f.scroll_adjusted || refocused || hover.hover_len != cx.routed.hover_len || hover.hover != cx.routed.hover
+		unsettled = f.consumed_input || f.size_mismatch || f.moved || f.scroll_adjusted || refocused || hover.hover_len != cx.routed.hover_len || hover.hover != cx.routed.hover || hover.drop_over != cx.routed.drop_over
 		if !unsettled || cx.pass + 1 >= MAX_PASSES {
-			cx.routed.hover, cx.routed.hover_len, cx.routed.hot = hover.hover, hover.hover_len, hover.hot
+			cx.routed.hover, cx.routed.hover_len, cx.routed.hot, cx.routed.drop_over = hover.hover, hover.hover_len, hover.hot, hover.drop_over
 			// Out of passes: show this one, and settle in the next frame.
 			if unsettled {cx.request = true}
 			break
@@ -440,6 +442,10 @@ frame :: proc(cx: ^Context, input: Frame_Input, build: Build_Proc, user: rawptr)
 	text.end_frame(ts)
 	state_evict(&cx.state, cx.frame, cx.pass)
 	if cx.ix.pending_len > 0 {request_frame_at(cx, cx.ix.pending_deadline_ns)}
+	// A drag ended in this frame, by an event or in any of its passes. The
+	// next frame reports the end (drag_ended), so it is asked for here, for
+	// the whole frame.
+	if cx.ix.drag_end != nil {request_frame(cx)}
 	// What the last pass built is what is shown, so its tweens and cycles are
 	// the ones that ask. A pass before it may have called others.
 	if step, stepped := f.next_step.?; stepped {request_frame_at(cx, step)}
@@ -480,6 +486,8 @@ run_pass :: proc(cx: ^Context, build: Build_Proc, user: rawptr, build_allocator:
 		focus_order = make([dynamic]Focus_Stop, 0, max(len(cx.prev.routing.focus_order), 16), a),
 		dispatch    = make([dynamic]Dispatch_Node, 0, max(len(cx.prev.routing.dispatch), 16), a),
 		handlers    = make([dynamic]Handler, 0, max(len(cx.prev.routing.handlers), 16), a),
+		// A window with no drag source and no drop target takes no room for them.
+		drag_boxes  = make([dynamic]Drag_Box, 0, len(cx.prev.routing.drag_boxes), a),
 	}
 	f.layer_roots = {}
 	f.consumed_input = false

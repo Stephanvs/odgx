@@ -7,6 +7,7 @@
 // moves only when a test moves it, so every run is identical.
 package workbench_test
 
+import "core:math"
 import "core:strings"
 import "core:testing"
 import "odgx:ui"
@@ -223,6 +224,134 @@ the_keyboard_reaches_a_document_and_scrolls_it :: proc(t: ^testing.T) {
 	testing.expect_value(t, f.app.docs[1].scroll.offset, ui.Logical{0, 0})
 	title, _ = uitest.find(&f.h, {role = .Label, name = "load_blob_7", within = .Scroll_View})
 	testing.expect_value(t, title.rect.min, ui.Logical{316, 82})
+}
+
+// The titles of the tabs, in the order they are drawn.
+tab_titles :: proc(f: ^Fixture) -> string {
+	titles: [dynamic]string
+	titles.allocator = context.temp_allocator
+	for tab in uitest.find_all(&f.h, {role = .Tab}) {append(&titles, tab.name)}
+	return strings.join(titles[:], " ", context.temp_allocator)
+}
+
+// The labels that show the name Symbol_Table_3, in the order they are drawn:
+// the symbol's row in the list, the tab of its document, and, while that tab
+// is dragged, the preview, which is drawn last.
+dragged_titles :: proc(f: ^Fixture) -> []uitest.Node {
+	return uitest.find_all(&f.h, {role = .Label, name = "Symbol_Table_3"})
+}
+
+// The tab bar starts at (300, 34): right of the 300 px symbol panel and under
+// the 34 px title bar. It is 32 px tall, so a tab spans y = 34 to 66. Three
+// documents are open, with the ids 0, 1, and 2, and the third is the active
+// one. The first tab is pressed 10 px in from its corner and dragged onto the
+// right half of the third.
+@(test)
+a_tab_dragged_onto_another_moves_there_and_the_active_document_stays_active :: proc(t: ^testing.T) {
+	f: Fixture
+	fixture_init(&f)
+	defer fixture_destroy(&f)
+	wb.open_symbol(&f.app, 3) // Symbol_Table_3, the document 0
+	wb.open_symbol(&f.app, 7) // load_blob_7, the document 1
+	wb.open_symbol(&f.app, 12) // emit_edges_12, the document 2, which is the active one
+	step(&f)
+	testing.expect_value(t, tab_titles(&f), "Symbol_Table_3 load_blob_7 emit_edges_12")
+	first, _ := uitest.find(&f.h, {role = .Tab, name = "Symbol_Table_3"})
+	third, _ := uitest.find(&f.h, {role = .Tab, name = "emit_edges_12"})
+	testing.expect_value(t, first.rect.min, ui.Logical{300, 34})
+	testing.expect_value(t, third.rect.max.y, 66)
+
+	// The accent color of the mark a tab shows while another is dragged over it.
+	marks :: proc(r: ui.Frame_Result) -> (count: int, rect: [4]f32) {
+		for inst in r.draw.instances {
+			if inst.kind != .Rect || inst.color != {0x74, 0xad, 0xe8, 0xff} {continue}
+			count += 1
+			rect = inst.rect
+		}
+		return
+	}
+
+	uitest.send(&f.h, ui.Pointer_Event{kind = .Down, pos = {310, 44}})
+	r := step(&f)
+	count, _ := marks(r)
+	testing.expect_value(t, count, 0)
+	testing.expect_value(t, len(dragged_titles(&f)), 2) // a press shows no preview
+
+	// 8 px inside the third tab's right edge: its right half.
+	pointer := ui.Logical{third.rect.max.x - 8, 50}
+	uitest.send(&f.h, ui.Pointer_Event{kind = .Move, pos = pointer})
+	r = step(&f)
+	// The dragged tab's title is drawn once more, in the preview. The
+	// preview's corner is the pointer less the (10, 10) of the grab, and the
+	// preview hangs 32 px under it, one tab bar lower, so it covers no tab.
+	// The title sits inside its padding of 12 and 6 px.
+	titles := dragged_titles(&f)
+	if !testing.expect_value(t, len(titles), 3) {return}
+	testing.expect_value(t, titles[2].rect.min, pointer - {10, 10} + {0, 32} + {12, 6})
+	testing.expect_value(t, titles[2].rect.min.y, 78) // under the tab bar, which ends at y = 66
+	// The third tab marks its right edge, where the dragged tab will go: 2 px
+	// wide, and as tall as the tab. Paint puts its edges on whole pixels.
+	rect: [4]f32
+	count, rect = marks(r)
+	testing.expect_value(t, count, 1)
+	edge := math.round(third.rect.max.x)
+	testing.expect_value(t, rect, [4]f32{edge - 2, 34, edge, 66})
+	// Nothing has moved yet.
+	testing.expect_value(t, tab_titles(&f), "Symbol_Table_3 load_blob_7 emit_edges_12")
+
+	// Once the hover look of the tab the pointer left has faded, a drag that
+	// rests runs no frames.
+	uitest.advance(&f.h, 1000)
+	step(&f)
+	r = step(&f)
+	testing.expect(t, !r.next.asap, "a drag that rests asks for no frame")
+	testing.expect_value(t, len(dragged_titles(&f)), 3)
+
+	uitest.send(&f.h, ui.Pointer_Event{kind = .Up, pos = pointer})
+	r = step(&f)
+	testing.expect_value(t, [3]u32{f.app.docs[0].id, f.app.docs[1].id, f.app.docs[2].id}, [3]u32{1, 2, 0})
+	testing.expect_value(t, tab_titles(&f), "load_blob_7 emit_edges_12 Symbol_Table_3")
+	testing.expect_value(t, f.app.active_doc, 1) // emit_edges_12, as before
+	active, _ := uitest.find(&f.h, {role = .Tab, name = "emit_edges_12"})
+	testing.expect(t, active.selected)
+	count, _ = marks(r)
+	testing.expect_value(t, count, 0)
+	testing.expect_value(t, len(dragged_titles(&f)), 2) // the preview went with the drag
+
+	// The window is idle again once the looks under the pointer have settled.
+	uitest.advance(&f.h, 1000)
+	step(&f)
+	r = step(&f)
+	testing.expect(t, !r.next.asap)
+	testing.expect_value(t, r.next.deadline_ns, i64(0))
+}
+
+// A tab refuses its own drag, so it shows no mark while it is dragged over
+// itself, and a release there moves nothing. The press is 10 px in from the
+// first tab's corner, and the pointer then moves 30 px along the tab.
+@(test)
+a_tab_dragged_over_itself_shows_no_mark_and_stays_where_it_is :: proc(t: ^testing.T) {
+	f: Fixture
+	fixture_init(&f)
+	defer fixture_destroy(&f)
+	wb.open_symbol(&f.app, 3) // Symbol_Table_3, the document 0
+	wb.open_symbol(&f.app, 7) // load_blob_7, the document 1, which is the active one
+	step(&f)
+
+	uitest.send(&f.h, ui.Pointer_Event{kind = .Down, pos = {310, 44}})
+	step(&f)
+	uitest.send(&f.h, ui.Pointer_Event{kind = .Move, pos = {340, 50}})
+	r := step(&f)
+	// The drag is in progress: its preview shows the title once more.
+	testing.expect_value(t, len(dragged_titles(&f)), 3)
+	for inst in r.draw.instances {
+		testing.expect(t, inst.kind != .Rect || inst.color != {0x74, 0xad, 0xe8, 0xff}, "a tab marks itself as the place its own drag goes to")
+	}
+
+	uitest.send(&f.h, ui.Pointer_Event{kind = .Up, pos = {340, 50}})
+	step(&f)
+	testing.expect_value(t, tab_titles(&f), "Symbol_Table_3 load_blob_7")
+	testing.expect_value(t, f.app.active_doc, 1) // a drag is no click: the first tab was not activated
 }
 
 @(test)

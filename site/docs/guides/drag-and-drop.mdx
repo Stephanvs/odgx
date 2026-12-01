@@ -1,0 +1,346 @@
+---
+title: Drag and drop
+description: Drag one box onto another with drag_source and drop_target, name what is dragged by a kind and a key of your own, refuse an item, show a preview at the pointer, tell a drop from a cancel, and take files from the OS.
+---
+
+`ui.drag_source` makes a box something a person can drag, and `ui.drop_target` makes a box something that takes a drop. What is dragged stays in your own state. Odgx carries only its name: a kind and a key.
+
+```odin
+Drag :: enum u8 {Tab, Row}
+
+doc_tabs :: proc(cx: ^ui.Context, app: ^App) {
+	if ui.tab_bar(cx, TAB_BAR) {
+		for doc, i in app.docs {
+			tab: ui.Signal
+			drop: ui.Drop(Drag)
+			if ui.tab(cx, doc.title, i == app.active, &tab, TAB, id = int(doc.id)) {
+				ui.drag_source(cx, Drag.Tab, u64(doc.id))
+				drop = ui.drop_target(cx, Drag, {.Tab})
+				ui.label(cx, doc.title)
+			}
+			if tab.clicked {app.active = i}
+			if dropped, ok := drop.dropped.?; ok {
+				move_doc(app, u32(dropped.key), i)
+				break // the order changed under the loop
+			}
+		}
+	}
+}
+```
+
+Each tab is a source of its document and a target for tabs. A tab that is dropped on another one takes that one's place. `move_doc` is your own procedure: it changes the order of `app.docs`, and the next build shows it.
+
+## What is dragged
+
+A drag carries two values, both yours.
+
+| Value | What it is | Example |
+| --- | --- | --- |
+| The kind | A value of an enum you define. It says what sort of thing is dragged, and a target takes a drag by its kind. | `Drag.Tab` |
+| The key | A `u64` you choose. It says which thing. | `u64(doc.id)` |
+
+Odgx copies both when the button goes down and never holds a pointer to your data. When the drop arrives, you look the thing up by its key. So nothing goes wrong when the thing is deleted or its box is not built while it is dragged: you find no document for the key, and do nothing.
+
+Use a key that stays with the thing, such as an id. An index into an array names another thing once the array changes.
+
+The values of a kind's enum lie between 0 and 63. An enum that does not fit is a compile error at the call.
+
+## A source
+
+Call `ui.drag_source` inside the scope of the box, in every frame the box is built.
+
+```odin
+if ui.list_item(cx, style = ROW, id = int(row.id)) {
+	held := ui.drag_source(cx, Drag.Row, u64(row.id))
+	ui.label(cx, row.name, {text_color = MUTED if held else INK})
+}
+```
+
+| The person | Result |
+| --- | --- |
+| Presses the box and releases without moving | A click, as before. |
+| Moves less than the drag threshold while pressing | Still a click. The threshold is 4 logical pixels unless the OS reports another. |
+| Moves past the threshold | A drag starts. The press is then no click. |
+
+- `ui.drag_source` returns `true` while a drag that began on this box is in progress, so the box can dim itself.
+- The kind and the key are copied when the button goes down. What the box offers later in the hold does not change the drag in progress.
+- A box is the source of one thing. A second call on the same box replaces the first.
+- A box that senses drags without being a source keeps working as it did: a slider, a thumb, a canvas that pans.
+
+## A target
+
+Call `ui.drop_target` inside the scope of the box, with the enum and the kinds the box takes. It returns a `ui.Drop`.
+
+```odin
+if ui.v_flex(cx, TRASH, id = "trash") {
+	drop := ui.drop_target(cx, Drag, {.Tab, .Row})
+	ui.icon(cx, ICON_TRASH, {text_color = DANGER if drop.over != nil else MUTED})
+	if dropped, ok := drop.dropped.?; ok {
+		switch dropped.kind {
+		case .Tab: close_doc(app, u32(dropped.key))
+		case .Row: delete_row(app, u32(dropped.key))
+		}
+	}
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `over` | A drag that this box takes is over it now. Use it for a highlight. |
+| `dropped` | A drag that this box takes was released over it. Change your state here. |
+
+Both are `nil` or a `ui.Dragged`, which holds the `kind`, the `key`, and for files the `paths`.
+
+- `over` is a state, like `hovered`. It is the same in both [build passes](/concepts/frames#a-build-procedure-may-run-twice), and the frame that is shown marks the target the drag is over in that frame, also when the layout moved under a pointer that rests.
+- `dropped` is an event, like `clicked`. It is reported once, in the first pass of the frame of the release, and the frame is then built again and shows what you changed.
+- The boxes a drag passes over show no hover look and report no `hovered`: the source holds the pointer, as any pressed box does. Highlight a target from `over`.
+
+### Where in the target
+
+A target often needs to know where the drag is over it: before or after a tab, at which row of a list. Read the pointer and the box's rectangle from its signal.
+
+```odin
+if ui.tab(cx, doc.title, i == app.active, &tab, TAB, id = int(doc.id)) {
+	ui.drag_source(cx, Drag.Tab, u64(doc.id))
+	drop = ui.drop_target(cx, Drag, {.Tab})
+	after = tab.pointer.x >= (tab.rect.min.x + tab.rect.max.x) / 2
+	if drop.over != nil {
+		// A mark on the edge the tab will go to. It is pinned, so it takes no room.
+		edge := ui.Float_Pin{top = 0, bottom = 0, right = 0} if after else ui.Float_Pin{top = 0, bottom = 0, left = 0}
+		ui.divider(cx, {w = ui.px(2), bg = ACCENT, float = edge})
+	}
+	ui.label(cx, doc.title)
+}
+```
+
+A plain box gets its signal from `ui.interact(cx, {})`, which asks for no input of its own.
+
+### Which target gets the drag
+
+Odgx decides which box a drag is over before your build runs, from what the boxes declared in the frame before. So the order in which you build your boxes never decides who gets a drop.
+
+| Under the pointer, from the top | The drag |
+| --- | --- |
+| A target that takes the kind | Is over that box. |
+| A target that does not take the kind | Goes on to the box behind it. |
+| A box that is no target | Goes on to the box behind it. |
+| A box that blocks the pointer: a menu, a modal's scrim | Stops. It is over that box if that box takes the kind, and over nothing otherwise. |
+| A disabled control | Stops. It is over nothing. |
+
+So a row inside a list can refuse a drag and leave it to the list, and nothing under an open dialog can take a drop.
+
+A box takes kinds of at most two enums, one call for each. That fits a box that takes its own kinds and files:
+
+```odin
+tabs := ui.drop_target(cx, Drag, {.Tab})
+files := ui.drop_target(cx, ui.Drag_Std, {.Files})
+```
+
+A second call with the same enum replaces the first. A third enum on one box is a mistake in the program: a debug build stops at the call, and a release build takes nothing for it.
+
+## Refusing an item
+
+Kinds are coarse. A list that takes rows may still not want this row: the list is full, the row is already in it, the row may not leave its group.
+
+To refuse one item, leave its kind out while that item is dragged. `ui.dragging` says what is dragged now.
+
+```odin
+takes := bit_set[Drag]{.Row}
+if dragged, ok := ui.dragging(cx, Drag); ok && !can_take(list, u32(dragged.key)) {takes = {}}
+drop := ui.drop_target(cx, Drag, takes)
+```
+
+- `over` is `nil` in the same frame, so the list shows no highlight.
+- The drag is then over the next target behind the list, if there is one.
+- A release there goes to that target, or is a cancel.
+
+A tab that should not be dropped on itself refuses its own key the same way:
+
+```odin
+takes := bit_set[Drag]{.Tab}
+if dragged, ok := ui.dragging(cx, Drag); ok && dragged.key == u64(doc.id) {takes = {}}
+```
+
+Two rules follow from deciding before the build.
+
+- **A target that starts refusing only in the frame of the release cancels the drag.** The release was on that target, and odgx does not hand it to the box behind it.
+- **A drag that starts and is released between two frames** meets the targets as they declared themselves before it started, when `ui.dragging` still said nothing. Where taking an item would be wrong, check it again when you read `dropped`.
+
+## The preview
+
+`ui.drag_preview` builds content that follows the pointer while a drag is in progress. It is a scope, and it builds nothing while nothing is dragged.
+
+```odin
+app_build :: proc(cx: ^ui.Context, app: ^App) {
+	window_content(cx, app)
+	if dragged, ok := ui.dragging(cx, Drag); ok && dragged.kind == .Tab {
+		if doc, found := find_doc(app, u32(dragged.key)); found {
+			if ui.drag_preview(cx, {pad = ui.pad_xy(12, 6), radius = 4, bg = RAISED}) {
+				ui.label(cx, doc.title)
+			}
+		}
+	}
+}
+```
+
+| The preview | |
+| --- | --- |
+| Where it is | Its top left corner is at the pointer, less the offset at which the source was grabbed. A preview the size of its source covers the source when the drag starts. |
+| Above what | Everything: it is in the top layer, with the tooltips. |
+| Input | It takes none. Nothing in it is hovered, pressed, or focused, and a button in it cannot be clicked. |
+| Targets under it | It covers none. The drag is over whatever lies under the preview. |
+| At the window's edge | It is neither flipped nor moved back inside. It leaves the window with the pointer. |
+| Its margin | Moves it off that corner. `margin = {32, 0, 0, 0}` hangs the preview 32 pixels lower, where it does not cover the box the pointer is on. |
+| When it shows | At once, in the frame the drag starts. It does not fade in. |
+
+Build the preview outside the source, for example at the end of your build procedure. It then shows whether or not the source is built. Read `ui.dragging` to choose what goes in it.
+
+Files from the OS have no preview. They arrive already dropped.
+
+## How it ended
+
+A target learns of a drop from `dropped`. Everything else that wants to know how a drag ended asks `ui.drag_ended`.
+
+```odin
+if item, target, ended := ui.drag_ended(cx, Drag); ended {
+	app.status = "Moved" if target != 0 else "Move cancelled"
+	app.drop_zones_shown = false
+}
+```
+
+It returns what was dragged and the `Id` of the target that took it. A target of 0 means that none did.
+
+| The drag ended by | `target` |
+| --- | --- |
+| A release over a target that took the drop | That target's `Id`, as in its `Signal.id`. |
+| A release over nothing | 0 |
+| A release over a target that no longer took the kind, or was not built in that frame | 0 |
+| Escape | 0 |
+| The window losing focus | 0 |
+
+**The end is reported one frame after it happened.** The frame of the release gives `dropped` to the target. The frame after gives the end to everyone, once, in its first pass. By then the target has had its turn, so `target` names a box only when that box really reported the drop. Odgx asks for that frame itself.
+
+Any code may read the end, also code far from the source. A source that is not built loses nothing.
+
+Most builds need no more than `dropped`. Use `ui.drag_ended` for what the source side has to undo or announce: a status line, drop zones that showed during the drag, an item that was hidden while it was dragged.
+
+### Escape
+
+Escape cancels a drag before any key binding sees the key. A menu or a dialog under the drag does not close by that press.
+
+The button is still down then. Its release clicks nothing and drops nothing, and moving on with the button down starts no new drag.
+
+## A source that is not built
+
+A drag belongs to the window, not to the box it began on. When the source is not built in a later frame, the drag goes on.
+
+That happens by itself in a [virtual list](/guides/lists): a row that is dragged to another panel scrolls out of view, and the list stops building it.
+
+| While the source is not built | |
+| --- | --- |
+| `over` and `dropped` | Work as before. |
+| `ui.dragging` | Reports the drag. |
+| `ui.drag_preview` | Shows, when it is built outside the source. |
+| `ui.drag_ended` | Reports the end. |
+| The result of `ui.drag_source` | Is not there to read, since the call is not made. Use `ui.dragging`. |
+
+A drag ends only by a release, by Escape, or when the window loses focus.
+
+## Files from the OS
+
+Files that a person drops on the window from a file manager use the same call, with a kind of the framework's own: `ui.Drag_Std.Files`.
+
+```odin
+if ui.v_flex(cx, IMPORT_AREA) {
+	files := ui.drop_target(cx, ui.Drag_Std, {.Files})
+	if dropped, ok := files.dropped.?; ok {
+		for path in dropped.paths {import_file(app, path)}
+	}
+	ui.label(cx, "Drop files here")
+}
+```
+
+**No platform sends these yet.** On Windows, macOS, and Linux a window of odgx does not take files from the OS today. The call is there so that a build can be written and [tested](#testing) now, and it starts to work when a platform delivers the event.
+
+- The paths live until the frame ends. Copy the ones you keep.
+- Files arrive already dropped. There is no `over` for them, and no preview.
+- `ui.drag_ended(cx, ui.Drag_Std)` reports them one frame later, like any drag, with a target of 0 when they landed on no box that takes files. The paths are gone by then.
+- Files that land while a drag between boxes is in progress are ignored. A window has one drag at a time.
+
+To take files anywhere in the window, call `ui.drop_target` at the top of your build procedure, before any box is open. The window itself is then the target, behind every other one.
+
+## Frames
+
+A drag asks for few frames.
+
+| While | Frames |
+| --- | --- |
+| The pointer moves with the drag | One as moves arrive, as for any input. |
+| The drag rests | None. |
+| The drag has ended | One more, in which `ui.drag_ended` reports it. |
+
+## Testing
+
+A [headless test](/guides/testing) sends the press, the move, and the release as separate events, and checks your state.
+
+```odin
+@(test)
+a_tab_dropped_on_another_takes_its_place :: proc(t: ^testing.T) {
+	h: uitest.Harness
+	uitest.init(&h, {size = {800, 600}})
+	defer uitest.destroy(&h)
+	app := new_app() // three documents, with the ids 1, 2, and 3
+	uitest.run(&h, &app, app_build)
+	first, _ := uitest.find(&h, {role = .Tab, name = "one.txt"})
+	third, _ := uitest.find(&h, {role = .Tab, name = "three.txt"})
+	from := (first.rect.min + first.rect.max) / 2
+	to := (third.rect.min + third.rect.max) / 2
+
+	uitest.send(&h, ui.Pointer_Event{kind = .Down, pos = from})
+	uitest.run(&h, &app, app_build)
+	uitest.send(&h, ui.Pointer_Event{kind = .Move, pos = to})
+	uitest.run(&h, &app, app_build)
+	testing.expect_value(t, app.docs[0].id, 1) // nothing moves before the release
+
+	uitest.send(&h, ui.Pointer_Event{kind = .Up, pos = to})
+	uitest.run(&h, &app, app_build)
+	testing.expect_value(t, app.docs[2].id, 1)
+
+	uitest.run(&h, &app, app_build) // the frame after reports the end
+	testing.expect_value(t, app.status, "Moved")
+}
+```
+
+- Each `uitest.run` here runs one frame, so the test reads `ui.drag_ended` after one more run.
+- Files are an event like any other: `uitest.send(&h, ui.Drop_Event{pos = {400, 300}, paths = {"notes.txt"}})`.
+- Escape is `uitest.key(&h, "escape")`, and a lost focus is `uitest.send(&h, ui.Window_Event{kind = .Focus_Lost})`.
+
+## What is not there
+
+| Not there | What to do |
+| --- | --- |
+| A payload that odgx carries | The key names your own data. Keep what a drag needs in your state, under that key. |
+| Dragging out of the window, to another application | Not built. No platform code hands a drag to the OS. |
+| A highlight while files from the OS are over the window | Not built. Files arrive when they are dropped, and not before. |
+| Scrolling a list when a drag nears its edge | Not built. While `ui.dragging` reports a drag and the pointer is near the edge, move the position yourself, once per frame under `if !ui.settling(cx)`, and call `ui.request_frame` to keep the frames coming. |
+| Copy or move by a held key | Read `mods` from the target's signal when you handle `dropped`. |
+| Two drags at once, or a drag by another button | A window has one drag, and the left button starts it. |
+
+## Things to watch for
+
+- Call `ui.drag_source` and `ui.drop_target` inside the scope of the box they belong to, in every frame the box is built.
+- Change your state where you read `dropped`, and nowhere else. `over` only describes.
+- Give a box built in a loop an `id` that stays with its data, so the drag and the looks stay with the thing and not with its place.
+- A drop usually changes the data you are looping over. Leave the loop after it, as after closing a tab.
+- Look the thing up by its key when the drop arrives. It may be gone.
+- Do not rely on `hovered` during a drag. The boxes it passes over are not hovered.
+- Build the preview outside the source.
+- Read `ui.drag_ended` in the frame after the release, not in the same one.
+
+## Next
+
+- [Controls](/guides/controls#tabs) covers tabs, and [Lists](/guides/lists) covers rows by the thousand.
+- [Layout](/guides/layout#placing-a-box-out-of-the-flow) covers `ui.Float_Pin`, which places a mark on a target's edge.
+- [Frames](/concepts/frames#a-build-procedure-may-run-twice) explains why a build may run twice, and why `dropped` is reported once.
+- [`examples/workbench`](https://github.com/Stephanvs/odgx/blob/main/odgx/examples/workbench/window_chrome.odin) reorders its document tabs by dragging.
+- [`ui/drag.odin`](https://github.com/Stephanvs/odgx/blob/main/odgx/ui/drag.odin) holds the calls and the types.

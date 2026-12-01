@@ -69,6 +69,7 @@ Pass `host.Desc.theme` for the window clear color, fallback text, icon and borde
 | Browse rows or switch documents | `uniform_list` and `list_item`, `tab_bar`, `tab`, and `tab_close` |
 | Scroll content that does not fit | `scroll_view`, with `scroll_into_view` and `scroll_to_end` |
 | Move a value toward a target, or repeat | `tween` with a `Tween` of your own, and `cycle` |
+| Drag one box onto another | `drag_source` and `drop_target`, with `dragging`, `drag_ended`, and `drag_preview` |
 | Open an overlay | `context_menu` and `menu_item`, `modal`, `tooltip` |
 | Compose a window | `div`, `h_flex`, `v_flex`, `label`, `icon`, `divider`, `spacer`, `canvas`, `title_bar`, and `caption_region` |
 | Ask the OS for a file or folder | `dialog_open`, then `dialog_answer` in a later frame |
@@ -88,7 +89,7 @@ Linux runs too (milestone M11): the SDL3 platform and the OpenGL 3.3 backend pas
    - [rects](examples/rects/rects.odin): one fixed scene drawn by the GPU backend with no UI and no text: rounded rectangles, borders, shadows, a clip, and a transform.
    - [text](examples/text/text.odin): a type specimen drawn with `text` and `draw` alone, with Chinese and Japanese lines; `--capture` writes it as a PNG.
    - [hello](examples/hello/hello.odin): a window, a label, a button that counts clicks.
-   - [workbench](examples/workbench/workbench.odin): editor chrome in the manner of Zed, with a 100,000-row list and a command palette.
+   - [workbench](examples/workbench/workbench.odin): editor chrome in the manner of Zed, with a 100,000-row list, tabs that reorder by dragging, and a command palette.
    - [graph_view](examples/graph_view/graph_view.odin): pan and zoom over 50,000 nodes and 150,000 edges, loaded on a background thread.
    - [open_folder](examples/open_folder/open_folder.odin): asks the OS for a folder and shows the answer.
    - [hello_test](examples/hello_test/headless_test.odin): hello driven by synthetic input, with its outline compared with a checked-in one.
@@ -124,7 +125,7 @@ uitest ──► ui, text, draw
 1. `platform.pump` turns an OS message into a `ui.Event`, tagged with its window.
 2. `host.tick` queues the event for that window and decides which windows are due a frame.
 3. `ui.frame(cx, input, build, user)` runs one frame and returns a `Frame_Result`:
-   - `route` resolves hover, presses, clicks, scroll targets, and action targets against the previous frame's hit boxes, in paint order.
+   - `route` resolves hover, presses, clicks, scroll targets, the drop target of a drag, and action targets against the previous frame's hit boxes, in paint order.
    - The application's build procedure describes the window: containers such as `ui.div` open boxes, and `ui.interact`, `ui.action`, and the widgets report what routing decided.
    - `layout` turns styles into rectangles. `collect` records the new hit boxes and focus order.
    - `paint` emits `draw.Instance` values into a `draw.List`, asking `text` for glyphs.
