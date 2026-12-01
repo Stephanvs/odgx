@@ -87,6 +87,7 @@ A container that never asks is invisible to the pointer, so it does not swallow 
 | Browse many rows | `uniform_list`, in [Lists](/guides/lists) |
 | Scroll content that does not fit | `scroll_view`, in [Scrolling](/guides/scrolling) |
 | Move a value over time | `tween` and `cycle`, in [Animation](/guides/animation) |
+| Drag an item onto another box | `drag_source` and `drop_target`, in [Drag and drop](/guides/drag-and-drop) |
 | Open a menu, a dialog, or a tooltip | [Overlays](/guides/overlays) |
 
 ## Button
@@ -367,6 +368,8 @@ The strip is one tab stop. Left and Right move along it and wrap, and Home and E
 When the tabs do not fit, they keep their size and the strip scrolls with the wheel. A newly selected tab scrolls into view, and so does the tab that keyboard focus moves to. The strip stays one line: with `dir = .Row_Wrap` it is the same row, and its tabs do not wrap.
 
 Give each tab an `id` that stays with its document, so a tab keeps its state when another one closes.
+
+To reorder tabs by dragging, make each tab a drag source and a drop target. [Drag and drop](/guides/drag-and-drop) starts with that example.
 
 ### A close control
 
