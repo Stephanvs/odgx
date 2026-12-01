@@ -229,6 +229,57 @@ a_recording_that_a_limit_cut_short_is_no_unsettled_finding :: proc(t: ^testing.T
 	}
 }
 
+Long_Recording_App :: struct {
+	rects:       int,
+	xform_every: int, // a transform of its own for every this many rects; 0 = none
+}
+
+// A canvas of `rects` rects, and after it 200 green boxes, 4 by 1 px each.
+// A new transform is an allocation between two rects, so the recording that
+// grows after it cannot grow where it is: it is moved.
+boxes_after_a_recording :: proc(cx: ^ui.Context, user: rawptr) {
+	s := (^Long_Recording_App)(user)
+	if ui.v_flex(cx) {
+		if ui.canvas(cx, {w = ui.px(100), h = ui.px(100)}) {
+			for i in 0 ..< s.rects {
+				xf: Maybe(draw.Xform)
+				if s.xform_every > 0 {xf = draw.Xform{scale = 1, offset = {f32(i / s.xform_every), 0}}}
+				ui.draw_rect(cx, {{0, 0}, {1, 1}}, {255, 0, 0, 255}, xf = xf)
+			}
+		}
+		for i in 0 ..< 200 {
+			if ui.div(cx, {w = ui.px(4), h = ui.px(1), bg = {0, 255, 0, 255}}, id = i) {}
+		}
+	}
+}
+
+// A recording stops while an eighth of the frame arena is free. So the boxes
+// built after a recording that the arena cannot hold are still laid out and
+// painted, in every pass that shares the arena: the 50,000 rects of the first
+// pass take more than half of the 8 MiB, and the passes after it find less.
+// That holds for a recording that grows where it is, and for one that is
+// moved each time it grows, which takes room for both for a moment.
+@(test)
+a_recording_that_the_arena_cannot_hold_leaves_room_for_the_rest_of_the_frame :: proc(t: ^testing.T) {
+	when ODIN_DEBUG {testing.expect_assert(t, INSTANCE_LIMIT_MESSAGE)}
+	for xform_every in ([2]int{0, 100}) {
+		d: Direct
+		direct_init(t, &d, {frame_arena_mib = 8})
+		defer direct_destroy(&d)
+		s := Long_Recording_App{rects = 50_000, xform_every = xform_every}
+		for frame in 0 ..< 3 {
+			r := ui.frame(&d.cx, {time_ns = i64(frame) * 16_000_000, size = {200, 400}, scale = 1}, boxes_after_a_recording, &s)
+			testing.expect_value(t, r.over_limit, ui.Limits_Hit{.Instances})
+			green := 0
+			for inst in r.draw.instances {
+				if inst.color == (draw.Color{0, 255, 0, 255}) {green += 1}
+			}
+			testing.expectf(t, green == 200, "a transform every %d rects, frame %d: %d of the 200 boxes built after the canvas are painted", xform_every, frame, green)
+			testing.expectf(t, len(r.findings) == 0, "frame %d: %v", frame, r.findings)
+		}
+	}
+}
+
 @(test)
 a_frame_past_the_draw_lists_transform_table_reports_it_and_draws_what_fit :: proc(t: ^testing.T) {
 	d: Direct

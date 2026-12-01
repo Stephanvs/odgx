@@ -89,6 +89,8 @@ canvas :: proc(cx: ^Context, style := Style{}, id: Id_Source = nil, loc := #call
 	index := len(f.canvases)
 	hint := 64
 	if index < len(cx.prev.canvases) {hint = max(hint, len(cx.prev.canvases[index].items))}
+	// As long as the last frame's recording, where the arena has room for that.
+	if hint > recording_room(f) {hint = 0}
 	rec := Canvas_Rec {
 		box    = Box_Index(len(f.boxes) - 1),
 		items  = make([dynamic]Canvas_Item, 0, hint, f.allocator),
@@ -109,8 +111,9 @@ _canvas_end :: proc(cx: ^Context, _: Style, _: Id_Source, _: runtime.Source_Code
 // outside a canvas is a programmer error (assert). With `xf`, coordinates are
 // world units mapped by xf; without it, canvas coordinates.
 //
-// A canvas records at most Limits.max_instances items per frame; past that,
-// the policy on Limits applies (Limit.Instances).
+// A canvas records at most Limits.max_instances items per frame, and no more
+// than the frame arena holds beside its reserve (RECORDING_ARENA_RESERVE);
+// past either, the policy on Limits applies (Limit.Instances).
 
 // A rounded rectangle. With xf, the rect and radius scale with zoom; the border
 // width stays in screen pixels, so outlines stay crisp at every zoom.
@@ -184,11 +187,39 @@ canvas_xform :: proc(cx: ^Context, rec: ^Canvas_Rec, xf: Maybe(draw.Xform)) -> (
 	return Canvas_Xform_Index(last + 1), true
 }
 
+// A recording stops while this share of the frame arena is still free: one
+// eighth. The rest of the frame takes its room there after the build: layout,
+// the routing snapshot, and paint each make an array or more per box, and
+// every pass of a frame shares the one arena. A recording that took the
+// arena's last bytes would leave the pass nothing to lay its boxes out in.
+@(private = "file")
+RECORDING_ARENA_RESERVE :: 8
+
+// How many items a recording in the arena of `f` can hold now, with the
+// reserve left free. It counts the whole recording, because one that grows
+// may be moved, which takes room for both for a moment.
+@(private = "file")
+recording_room :: proc(f: ^Frame) -> int {
+	free := f.arena.total_reserved - f.arena.total_used
+	kept := f.arena.total_reserved / RECORDING_ARENA_RESERVE
+	if free <= kept {return 0}
+	return int((free - kept) / size_of(Canvas_Item))
+}
+
+// Appends `item` to the recording. A recording that is full grows to twice its
+// length, or to what the arena has room for when that is less.
 @(private = "file")
 record :: proc(cx: ^Context, rec: ^Canvas_Rec, item: Canvas_Item) {
 	if len(rec.items) >= cx.limits.max_instances {
 		limit_hit(cx, .Instances)
 		return
 	}
-	if _, err := append(&rec.items, item); err != nil {limit_hit(cx, .Instances)}
+	if len(rec.items) == cap(rec.items) {
+		grown := min(max(2 * cap(rec.items), 64), recording_room(cx.curr))
+		if grown <= cap(rec.items) || reserve(&rec.items, grown) != nil {
+			limit_hit(cx, .Instances)
+			return
+		}
+	}
+	append(&rec.items, item)
 }
