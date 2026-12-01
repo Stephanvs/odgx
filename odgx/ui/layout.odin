@@ -15,7 +15,8 @@ import "odgx:text"
 //   1. Widths, bottom-up. Fit = intrinsic width: a label's shaped width, or the
 //      children's sum (main axis) or maximum (cross axis), including their
 //      margins, plus the parent's padding and gaps.
-//      Clamp to [min, max].
+//      Clamp to [min, max]. A wrapping row (dir = .Row_Wrap) measures as one
+//      line that holds every child.
 //   2. Widths, top-down. Percent takes a share of the parent's content box. Grow
 //      children split the leftover space by weight. On overflow, Fit children
 //      shrink toward their min, widest first; a label that shrinks truncates
@@ -23,11 +24,17 @@ import "odgx:text"
 //      axis (Box.scrolls) leaves its children at their measured sizes instead.
 //      A floating box shares with nobody: it takes Percent and Grow of its
 //      parent's rect when it is pinned in it (Float_Pin), else of the window.
+//      A wrapping row has its final width here, so this is where it breaks its
+//      children into lines (Box.line_start), once their Percent widths are
+//      taken, and shares out the space of each line on its own.
 //   3. Text. Labels with style.wrap are wrapped at their final width
 //      (text.wrap); their lines go into Frame.lines.
-//   4. Heights, bottom-up: pass 1 on Y, with wrapped heights.
-//   5. Heights, top-down: pass 2 on Y.
-//   6. Positions, top-down. Flow along `dir` with `gap`, `justify`, and `align`.
+//   4. Heights, bottom-up: pass 1 on Y, with wrapped heights. A wrapping row is
+//      as tall as its lines.
+//   5. Heights, top-down: pass 2 on Y. In a wrapping row a child fills its
+//      line, not the row.
+//   6. Positions, top-down. Flow along `dir` with `gap`, `justify`, and `align`
+//      or the child's own `align_self`, line by line in a wrapping row.
 //      A box shifts its children by Box.scroll, which the widget that scrolls
 //      copied in during the build (a uniform_list writes the offset inside its
 //      top row; layout never reaches back into the caller's List_State). A box
@@ -36,6 +43,11 @@ import "odgx:text"
 //      point or anchor, then flipped to the other side or clamped to stay in
 //      the window. Clip rects are intersected down the tree.
 //      Rects stay fractional; paint snaps them to physical pixels.
+//
+// A box with an aspect ratio (Style.aspect) has one axis that follows the
+// other (following_axis). The width follows in pass 1, from a Fixed height,
+// which is known before any layout. The height follows in pass 4, from the
+// final width. Passes 2 and 5 leave the axis that follows as it is.
 //
 // A box that layout scrolls (Box.scrolls: scroll_view, tab_bar) cannot be
 // placed in one go: how far it shifts its children depends on where they end
@@ -172,6 +184,12 @@ paint_order :: proc(f: ^Frame) -> []Box_Index {
 
 // Bottom-up on one axis: the box's own size from its content (a label's text,
 // or its children, gaps, and padding), its Size, and its limits.
+//
+// A wrapping row is as wide as one line that holds every child, and as tall
+// as its lines, which `wrap_lines` has marked by the time heights are
+// measured. An axis that follows the other through `aspect` (following_axis)
+// takes its length from that one in place of its content, within its own
+// limits.
 @(private = "file")
 measure :: proc(cx: ^Context, f: ^Frame, size: [][2]f32, i: Box_Index, axis: int) {
 	b := &f.boxes[i]
@@ -189,6 +207,10 @@ measure :: proc(cx: ^Context, f: ^Frame, size: [][2]f32, i: Box_Index, axis: int
 	case .Icon:
 		content = text_px(cx, b)
 	case:
+		if axis == 1 && b.style.dir == .Row_Wrap {
+			content = lines_height(f, size, i)
+			break
+		}
 		main := axis == main_axis(&b.style)
 		count := 0
 		for c := b.first; c != 0; c = f.boxes[c].next {
@@ -209,6 +231,36 @@ measure :: proc(cx: ^Context, f: ^Frame, size: [][2]f32, i: Box_Index, axis: int
 	case .Percent:
 		size[i][axis] = clamp_size(0, s)
 	}
+	if following_axis(&b.style) == axis {
+		if axis == 0 {
+			size[i].x = clamp_size(clamp_size(b.style.h.value, b.style.h) * b.style.aspect, s)
+		} else {
+			size[i].y = clamp_size(size[i].x / b.style.aspect, s)
+		}
+	}
+}
+
+// The axis of a box with an aspect ratio (Style.aspect) that takes its length
+// from the other one, or -1 for a box with no ratio and for one whose two
+// lengths are both decided without it. The height follows unless it is Fixed.
+// Beside a Fixed height a Fit width follows, and any other width is decided.
+//
+// `measure` gives that axis its length. `distribute` then leaves it alone: the
+// axis is no Percent of the parent, it neither grows nor shrinks along the
+// flow, and across the flow it is neither stretched nor cut to the space. The
+// same holds for a floating box (float_size).
+@(private = "file")
+following_axis :: #force_inline proc(s: ^Style) -> int {
+	if !(s.aspect > 0) {return -1}
+	if s.h.kind != .Fixed {return 1}
+	return 0 if s.w.kind == .Fit else -1
+}
+
+// How `child` sits across the flow of its parent `b`: by its own align_self,
+// and with none by the parent's align.
+@(private = "file")
+cross_align :: #force_inline proc(b, child: ^Box) -> Align {
+	return child.style.align_self.? or_else b.style.align
 }
 
 // Top-down on one axis: box `i` hands its content box to its children. Along
@@ -216,13 +268,18 @@ measure :: proc(cx: ^Context, f: ^Frame, size: [][2]f32, i: Box_Index, axis: int
 // what is left by weight, and on overflow Fit and Grow children shrink toward
 // their minimum, widest first. Percent sizes use the parent's content box on
 // both axes. Across the flow, Grow and stretched Fit children fill the space
-// between their margins, and other Fit children shrink to that space.
+// between their margins, and other Fit children shrink to that space. A child
+// is stretched by its own align_self, or with none by the parent's align.
 //
 // A box that layout scrolls along `axis` (Box.scrolls) shrinks nothing there:
 // what does not fit scrolls. Along its flow the children keep the sizes they
 // have once Percent is taken, and Grow children still split space that is
 // left over. Across its flow a Fit child keeps its own size and a Grow or
 // stretched child is at least as long as the space.
+//
+// A wrapping row does both per line: see wrap_lines for its widths and
+// stretch_lines for its heights. An axis that follows the other through
+// `aspect` is left as `measure` made it (following_axis).
 @(private = "file")
 distribute :: proc(f: ^Frame, size: [][2]f32, i: Box_Index, axis: int, window: Logical) {
 	b := &f.boxes[i]
@@ -231,10 +288,15 @@ distribute :: proc(f: ^Frame, size: [][2]f32, i: Box_Index, axis: int, window: L
 	inner := size[i][axis] - pad_sum(&b.style, axis)
 	scrolls := Axis(axis) in b.scrolls
 
+	if b.style.dir == .Row_Wrap {
+		if axis == 0 {wrap_lines(f, size, i, inner, scrolls)} else {stretch_lines(f, size, i, inner)}
+		return
+	}
+
 	if axis != main_axis(&b.style) {
 		for c := b.first; c != 0; c = f.boxes[c].next {
 			child := &f.boxes[c]
-			if child.style.float != nil {continue}
+			if child.style.float != nil || following_axis(&child.style) == axis {continue}
 			s := axis_size(&child.style, axis)
 			available := inner - edge_sum(child.style.margin, axis)
 			if scrolls {available = max(available, size[c][axis])}
@@ -244,7 +306,7 @@ distribute :: proc(f: ^Frame, size: [][2]f32, i: Box_Index, axis: int, window: L
 			case .Grow:
 				size[c][axis] = clamp_size(available, s)
 			case .Fit:
-				v := available if b.style.align == .Stretch else min(size[c][axis], available)
+				v := available if cross_align(b, child) == .Stretch else min(size[c][axis], available)
 				size[c][axis] = clamp_size(v, s)
 			case .Fixed:
 			}
@@ -257,13 +319,25 @@ distribute :: proc(f: ^Frame, size: [][2]f32, i: Box_Index, axis: int, window: L
 	for c := b.first; c != 0; c = f.boxes[c].next {
 		child := &f.boxes[c]
 		if child.style.float != nil {continue}
-		if s := axis_size(&child.style, axis); s.kind == .Percent {size[c][axis] = clamp_size(s.value * inner, s)}
+		if s := axis_size(&child.style, axis); s.kind == .Percent && following_axis(&child.style) != axis {size[c][axis] = clamp_size(s.value * inner, s)}
 		used += size[c][axis] + edge_sum(child.style.margin, axis)
 		count += 1
 	}
 	if count > 1 {used += b.style.gap * f32(count - 1)}
-	free := inner - used
-	if free < 0 && scrolls {return}
+	fill_line(f, size, b.first, 0, axis, inner - used, count, scrolls)
+}
+
+// Shares out `space`, what one line has left along `axis`, among its `count`
+// children in the flow: the siblings from `first` up to `stop`, where 0 runs
+// to the last one. Grow children split space that is left over by weight, and
+// one that reaches its maximum hands the rest of its share to the others. On
+// overflow Fit and Grow children shrink toward their minimum, widest first,
+// unless the line `keeps` its sizes, as that of a box that layout scrolls
+// along `axis` does. The line of a box that does not wrap is all its children.
+@(private = "file")
+fill_line :: proc(f: ^Frame, size: [][2]f32, first, stop: Box_Index, axis: int, space: f32, count: int, keeps: bool) {
+	free := space
+	if free < 0 && keeps {return}
 
 	// A growing round places all of `free` or pins a child at its maximum. A
 	// shrinking round fits the row, pins a child at its minimum, or brings the
@@ -273,14 +347,14 @@ distribute :: proc(f: ^Frame, size: [][2]f32, i: Box_Index, axis: int, window: L
 		if abs(free) < 0.001 {break}
 		if free > 0 {
 			weight: f32
-			for c := b.first; c != 0; c = f.boxes[c].next {
-				if s := axis_size(&f.boxes[c].style, axis); can_grow(&f.boxes[c], s, size[c][axis]) {weight += s.value}
+			for c := first; c != stop; c = f.boxes[c].next {
+				if s := axis_size(&f.boxes[c].style, axis); can_grow(&f.boxes[c], axis, s, size[c][axis]) {weight += s.value}
 			}
 			if weight <= 0 {break}
 			share := free
-			for c := b.first; c != 0; c = f.boxes[c].next {
+			for c := first; c != stop; c = f.boxes[c].next {
 				s := axis_size(&f.boxes[c].style, axis)
-				if !can_grow(&f.boxes[c], s, size[c][axis]) {continue}
+				if !can_grow(&f.boxes[c], axis, s, size[c][axis]) {continue}
 				grown := clamp_size(size[c][axis] + share * s.value / weight, s)
 				free -= grown - size[c][axis]
 				size[c][axis] = grown
@@ -288,7 +362,7 @@ distribute :: proc(f: ^Frame, size: [][2]f32, i: Box_Index, axis: int, window: L
 		} else {
 			widest, second: f32 = 0, 0
 			ties := 0
-			for c := b.first; c != 0; c = f.boxes[c].next {
+			for c := first; c != stop; c = f.boxes[c].next {
 				if !can_shrink(&f.boxes[c], axis, size[c][axis]) {continue}
 				switch v := size[c][axis]; {
 				case v > widest:
@@ -302,7 +376,7 @@ distribute :: proc(f: ^Frame, size: [][2]f32, i: Box_Index, axis: int, window: L
 			if ties == 0 {break}
 			// Exactly `second` when the step reaches it, so the children there tie.
 			level := max(widest + free / f32(ties), second)
-			for c := b.first; c != 0; c = f.boxes[c].next {
+			for c := first; c != stop; c = f.boxes[c].next {
 				if size[c][axis] != widest || !can_shrink(&f.boxes[c], axis, widest) {continue}
 				shrunk := max(level, axis_size(&f.boxes[c].style, axis).min)
 				free += widest - shrunk
@@ -312,19 +386,140 @@ distribute :: proc(f: ^Frame, size: [][2]f32, i: Box_Index, axis: int, window: L
 	}
 }
 
+// A child may pass the end of its line by this many logical px and still be
+// in it: three children of a third each make one line, though their widths
+// add up to a hair more than the row's.
+@(private = "file")
+LINE_SLACK :: 0.001
+
+// Widths, top-down, for wrapping row `i`, whose own width is final: breaks its
+// children into lines and shares out each line's space.
+//
+// A Percent child first takes its share of `inner`, the row's inner width, so
+// lines break on the widths the children end up with and not on the nothing
+// that a Percent child measures bottom-up. A line then takes each next child,
+// at the width it has within its limits and with its margins and the gap,
+// while that fits in `inner`. The first child that does not fit starts the
+// next line, and gets Box.line_start. A child that is wider than `inner` has
+// a line to itself.
+//
+// Each line is then filled on its own, as the one line of a Row is
+// (fill_line): its Grow children split what the line has left, and a child
+// alone on a line that is wider than `inner` shrinks toward its minimum. In a
+// row that layout scrolls sideways (`scrolls`) such a child keeps its width.
+// Filling a line never moves a child to another line.
+//
+// Nothing is allocated: a line is the run of siblings from one line start up
+// to the next. A floating child is in no line.
+@(private = "file")
+wrap_lines :: proc(f: ^Frame, size: [][2]f32, i: Box_Index, inner: f32, scrolls: bool) {
+	b := &f.boxes[i]
+	gap := b.style.gap
+	line: Box_Index
+	used: f32
+	count := 0
+	for c := b.first; c != 0; c = f.boxes[c].next {
+		child := &f.boxes[c]
+		if child.style.float != nil {continue}
+		if s := child.style.w; s.kind == .Percent {size[c].x = clamp_size(s.value * inner, s)}
+		outer := size[c].x + edge_sum(child.style.margin, 0)
+		if count > 0 && used + gap + outer > inner + LINE_SLACK {
+			fill_line(f, size, line, c, 0, inner - used, count, scrolls)
+			used, count = 0, 0
+		}
+		if count == 0 {
+			child.line_start = true
+			line = c
+		} else {
+			used += gap
+		}
+		used += outer
+		count += 1
+	}
+	if count > 0 {fill_line(f, size, line, 0, 0, inner - used, count, scrolls)}
+}
+
+// One line of a wrapping row, from child `first` on: how tall the line is,
+// which is its tallest child with its margins, and the child that starts the
+// line after it, or 0 after the last line. Reads the line starts that
+// wrap_lines marked and the heights as they are when it is called. `first`
+// starts a line, or is the row's first child, which may float.
+@(private = "file")
+line_extent :: proc(f: ^Frame, size: [][2]f32, first: Box_Index) -> (height: f32, next: Box_Index) {
+	open := false
+	for c := first; c != 0; c = f.boxes[c].next {
+		child := &f.boxes[c]
+		if child.style.float != nil {continue}
+		if open && child.line_start {return height, c}
+		open = true
+		height = max(height, size[c].y + edge_sum(child.style.margin, 1))
+	}
+	return height, 0
+}
+
+// How tall the lines of wrapping row `i` are together, with `line_gap`
+// between two lines and without the row's padding. Bottom-up, after text is
+// wrapped, so a line holds a wrapped label at its full height.
+@(private = "file")
+lines_height :: proc(f: ^Frame, size: [][2]f32, i: Box_Index) -> (height: f32) {
+	b := &f.boxes[i]
+	for line := b.first; line != 0; {
+		tallest, next := line_extent(f, size, line)
+		height += tallest
+		if next != 0 {height += b.style.line_gap}
+		line = next
+	}
+	return
+}
+
+// Heights, top-down, for wrapping row `i`. A Percent child takes its share of
+// `inner`, the row's inner height, and counts at that height in its line.
+// Then the Grow children and the stretched Fit children of each line fill
+// that line between their margins, not the row. A line is as tall as its
+// tallest child, so nothing in it is cut to fit, and filling it leaves it as
+// tall as it was: `flow` finds the same lines.
+@(private = "file")
+stretch_lines :: proc(f: ^Frame, size: [][2]f32, i: Box_Index, inner: f32) {
+	b := &f.boxes[i]
+	for c := b.first; c != 0; c = f.boxes[c].next {
+		child := &f.boxes[c]
+		if s := child.style.h; s.kind == .Percent && child.style.float == nil && following_axis(&child.style) != 1 {
+			size[c].y = clamp_size(s.value * inner, s)
+		}
+	}
+	for line := b.first; line != 0; {
+		height, next := line_extent(f, size, line)
+		for c := line; c != next; c = f.boxes[c].next {
+			child := &f.boxes[c]
+			if child.style.float != nil || following_axis(&child.style) == 1 {continue}
+			s := child.style.h
+			if s.kind == .Grow || (s.kind == .Fit && cross_align(b, child) == .Stretch) {
+				size[c].y = clamp_size(height - edge_sum(child.style.margin, 1), s)
+			}
+		}
+		line = next
+	}
+}
+
 // A root or a floating box has no siblings to share space with. A box pinned
 // in its parent takes its length from the parent's, which is final by now:
 // layout walks parents first. Every other one takes Grow and Percent of the
 // window. Float_Fill_Window is the window, and a Float_Beside that stretches
 // is as long as its anchor's side.
+//
+// An axis that follows the other through `aspect` (following_axis) keeps the
+// length `measure` gave it, in every placement but Float_Fill_Window: two
+// pinned edges do not span it and a Float_Beside does not stretch it.
 @(private = "file")
 float_size :: proc(f: ^Frame, size: [][2]f32, i: Box_Index, axis: int, window: Logical) {
 	b := &f.boxes[i]
 	s := axis_size(&b.style, axis)
-	#partial switch v in b.style.float {
-	case Float_Fill_Window:
+	if _, fills := b.style.float.(Float_Fill_Window); fills {
 		size[i][axis] = window[axis]
 		return
+	}
+	if following_axis(&b.style) == axis {return}
+	#partial switch v in b.style.float {
 	case Float_Pin:
 		size[i][axis] = pin_size(v, &b.style, axis, size[b.parent][axis], size[i][axis])
 		return
@@ -369,23 +564,35 @@ pin_insets :: proc(pin: Float_Pin, axis: int) -> (start, end: Maybe(f32)) {
 	return pin.top, pin.bottom
 }
 
+// Whether box `b`, `v` long on `axis` with Size `s` there, takes a share of
+// the space its line has left: a Grow child in the flow that is below its
+// maximum. Not on an axis that follows the other through `aspect`.
 @(private = "file")
-can_grow :: proc(b: ^Box, s: Size, v: f32) -> bool {
-	return b.style.float == nil && s.kind == .Grow && s.value > 0 && (s.max <= 0 || v < s.max)
+can_grow :: proc(b: ^Box, axis: int, s: Size, v: f32) -> bool {
+	return b.style.float == nil && s.kind == .Grow && s.value > 0 && (s.max <= 0 || v < s.max) && following_axis(&b.style) != axis
 }
 
+// Whether box `b`, `v` long on `axis`, gives way when its line overflows: a
+// Fit or Grow child in the flow that is above its minimum. Not on an axis
+// that follows the other through `aspect`.
 @(private = "file")
 can_shrink :: proc(b: ^Box, axis: int, v: f32) -> bool {
 	s := axis_size(&b.style, axis)
-	return b.style.float == nil && (s.kind == .Fit || s.kind == .Grow) && v > s.min
+	return b.style.float == nil && (s.kind == .Fit || s.kind == .Grow) && v > s.min && following_axis(&b.style) != axis
 }
 
 // The children of box `i` flow along its main axis, spread by `justify` and
-// placed across by `align`, from the box's padded origin. `corner` is what
-// their rects are measured from: the box's top left corner in the window less
-// the offset its children are scrolled by, which gives rects in the window, or
-// zero, which gives rects measured from the box's own corner and not scrolled
-// (see `place` for which box takes which). A floating child gets no rect here.
+// placed across by `align` or their own `align_self`, from the box's padded
+// origin. `corner` is what their rects are measured from: the box's top left
+// corner in the window less the offset its children are scrolled by, which
+// gives rects in the window, or zero, which gives rects measured from the
+// box's own corner and not scrolled (see `place` for which box takes which).
+// A floating child gets no rect here.
+//
+// A wrapping row flows line by line (flow_line). The lines stack from the
+// top of its padded origin with `line_gap` between them, each as tall as its
+// tallest child with its margins, and whatever height the row has beyond
+// its lines stays free under the last one.
 //
 // Along an axis that layout scrolls, only space that is left over is spread:
 // content that overflows starts at the padded origin, where an offset of zero
@@ -396,21 +603,46 @@ flow :: proc(f: ^Frame, size: [][2]f32, i: Box_Index, corner: Logical) {
 	b.scrolled = b.scroll
 	if b.first == 0 {return}
 
+	inner := size[i] - {pad_sum(&b.style, 0), pad_sum(&b.style, 1)}
+	origin := cast([2]f32)corner + {b.style.pad[3], b.style.pad[0]}
+	if b.style.dir != .Row_Wrap {
+		flow_line(f, size, b, b.first, 0, origin, inner)
+		return
+	}
+	for line := b.first; line != 0; {
+		height, next := line_extent(f, size, line)
+		flow_line(f, size, b, line, next, origin, {inner.x, height})
+		origin.y += height + b.style.line_gap
+		line = next
+	}
+}
+
+// Gives one line of box `b` its rects: the children in the flow from `first`
+// up to `stop`, where 0 runs to the last one. The line starts at `origin` and
+// has `room`: along the flow that is the space `justify` spreads once the
+// children, their margins, and the gaps are taken, and across it the space
+// each child is aligned in. For a box that does not wrap, the line is all its
+// children and the room is its content box. For a wrapping row, the room is
+// the row's inner width and the height of that line.
+//
+// Space_Around and Space_Evenly add their shares to the gap, and place the
+// first child half a share or a whole one in. All three Space modes spread
+// only space that is left over, and place like Start when there is none.
+@(private = "file")
+flow_line :: proc(f: ^Frame, size: [][2]f32, b: ^Box, first, stop: Box_Index, origin, room: [2]f32) {
 	main := main_axis(&b.style)
 	cross := 1 - main
-	inner := size[i] - {pad_sum(&b.style, 0), pad_sum(&b.style, 1)}
 
 	used: f32
 	count := 0
-	for c := b.first; c != 0; c = f.boxes[c].next {
+	for c := first; c != stop; c = f.boxes[c].next {
 		if f.boxes[c].style.float != nil {continue}
 		used += size[c][main] + edge_sum(f.boxes[c].style.margin, main)
 		count += 1
 	}
 	if count > 1 {used += b.style.gap * f32(count - 1)}
-	free := inner[main] - used
+	free := room[main] - used
 	if Axis(main) in b.scrolls {free = max(free, 0)}
-	origin := cast([2]f32)corner + {b.style.pad[3], b.style.pad[0]}
 	gap := b.style.gap
 	cursor := origin[main]
 	switch b.style.justify {
@@ -421,18 +653,28 @@ flow :: proc(f: ^Frame, size: [][2]f32, i: Box_Index, corner: Logical) {
 		cursor += free
 	case .Space_Between:
 		if count > 1 && free > 0 {gap += free / f32(count - 1)}
+	case .Space_Around:
+		if count > 0 && free > 0 {
+			gap += free / f32(count)
+			cursor += free / f32(count) / 2
+		}
+	case .Space_Evenly:
+		if count > 0 && free > 0 {
+			gap += free / f32(count + 1)
+			cursor += free / f32(count + 1)
+		}
 	}
 
-	for c := b.first; c != 0; c = f.boxes[c].next {
+	for c := first; c != stop; c = f.boxes[c].next {
 		child := &f.boxes[c]
 		if child.style.float != nil {continue}
 		margin := child.style.margin
 		pos := [2]f32{margin[3], margin[0]}
 		pos[main] += cursor
 		pos[cross] += origin[cross]
-		cross_free := inner[cross] - size[c][cross] - edge_sum(margin, cross)
+		cross_free := room[cross] - size[c][cross] - edge_sum(margin, cross)
 		if Axis(cross) in b.scrolls {cross_free = max(cross_free, 0)}
-		switch b.style.align {
+		switch cross_align(b, child) {
 		case .Start, .Stretch:
 		case .Center:
 			pos[cross] += cross_free / 2
@@ -765,9 +1007,11 @@ axis_size :: proc(s: ^Style, axis: int) -> Size {
 	return s.w if axis == 0 else s.h
 }
 
+// The axis the children of a box with style `s` flow along: 1 for a column,
+// and 0 for a row, whether it wraps or not.
 @(private)
 main_axis :: proc(s: ^Style) -> int {
-	return 0 if s.dir == .Row else 1
+	return 1 if s.dir == .Column else 0
 }
 
 // Edges are top, right, bottom, left.

@@ -36,6 +36,9 @@ List_State :: struct {
 //
 // h = fit(max = n) makes the list as tall as its rows, up to n px.
 //
+// The list is a column of its rows whatever `style.dir` says: .Row_Wrap gives
+// the same column that .Row does. A row may wrap its own content.
+//
 // Each in-flow child occupies a slot of row_height logical pixels including
 // its top and bottom margins. The top margin takes at most the slot height
 // and the bottom takes at most what remains. Negative vertical margins count

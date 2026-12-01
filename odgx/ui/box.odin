@@ -27,9 +27,27 @@ Size :: struct {
 	max:   f32,
 }
 
+// The way a box's children flow.
+//
+// A row that wraps is a value of the direction and not a flag beside it, so a
+// column that wraps cannot be written. Its lines would break by the heights of
+// its children, and layout solves every width before any height.
 Direction :: enum u8 {
 	Row,
 	Column,
+	// A row that starts a new line with the child that would pass the box's
+	// inner width. `gap` separates the children of a line and `line_gap` the
+	// lines, which stack from the top. Each line is as tall as its tallest
+	// child with its margins, and `justify`, Grow, `align`, and `align_self`
+	// work in each line on its own.
+	//
+	// The row breaks at a width that something else decides: its own Size, or
+	// its parent. Its Fit width is that of one line that holds every child, so
+	// under a parent that fits its content it never breaks. A child wider than
+	// the row has a line to itself, and shrinks toward its minimum as it would
+	// in a Row. A Percent child takes its share of the row's inner width, and
+	// lines break on that. A floating child is in no line.
+	Row_Wrap,
 }
 
 Align :: enum u8 {
@@ -39,11 +57,17 @@ Align :: enum u8 {
 	Stretch,
 } // cross axis
 
+// Where the space that is left along the flow goes. `gap` is taken first, so
+// in every mode it is the least distance between two children. The three
+// Space modes spread space only while some is left: children that overflow
+// start where Start puts them. In a wrapping row each line spreads its own.
 Justify :: enum u8 {
 	Start,
 	Center,
 	End,
-	Space_Between,
+	Space_Between, // equal shares between the children, none before the first and none after the last
+	Space_Around, // a share around each child: a whole one between two children, half a one before the first and after the last
+	Space_Evenly, // equal shares before the first child, between the children, and after the last
 } // main axis
 
 Side :: enum u8 {
@@ -72,15 +96,43 @@ Style :: struct {
 }
 
 Style_Properties :: struct {
-	// Layout.
+	// Layout. The order of these fields is deliberate. align_self, aspect, and
+	// line_gap sit in room the struct had to spare, so a Style is the 224 bytes
+	// it was without them, and aspect sits beside `align`, among the fields
+	// that layout reads of every box. Layout visits every box of a frame
+	// several times: with boxes 8 bytes larger it measured a tenth slower over
+	// 10,000 boxes.
 	w, h:       Size,
 	dir:        Direction,
-	gap:        f32,
+	gap:        f32, // between neighboring children along the flow: in a Row_Wrap, between the children of a line
 	pad:        Edges,
 	margin:     Edges, // outside an in-flow child's rect; adjoining margins add. Around a pinned box it adds to the insets (see Float_Pin)
 	align:      Align,
 	justify:    Justify,
+	// This box's own place across its parent's flow, in place of the parent's
+	// `align`. nil (the zero value) = the parent's. Start can be asked for
+	// here, also under a parent that centers or stretches. Under a Row_Wrap
+	// it places the box inside its line. A floating box does not use it.
+	align_self: Maybe(Align),
+	// Width over height: 2 is twice as wide as tall. Zero or less = none.
+	// One axis then follows the other:
+	//   height Fit, Grow, or Percent   the height is the box's final width
+	//                                  over the ratio, whatever the kind of
+	//                                  the width. The kind of the height is
+	//                                  not used
+	//   width Fit, height Fixed        the width is the height times the ratio
+	//   any other width, height Fixed  both are decided, and the ratio does
+	//                                  nothing
+	// The parent neither grows, shrinks, nor stretches the axis that follows,
+	// and gives it no Percent. Its own min and max still bound it, so the
+	// ratio gives way to them. What the box holds does not change that axis:
+	// content that needs more room overflows. A floating box keeps its ratio
+	// as well: two pinned edges do not span the axis that follows, and a
+	// Float_Beside does not stretch it. Only Float_Fill_Window, a modal's
+	// backdrop, fills the window whatever the ratio.
+	aspect:     f32,
 	float:      Float, // where the box sits out of the flow; nil = in the flow (see Float)
+	line_gap:   f32, // between the lines of a Row_Wrap. A box that does not wrap has one line and does not use it
 	clip:       bool, // clip descendants to this box
 	// Paint.
 	bg:         Color, // zero = no background
@@ -93,7 +145,7 @@ Style_Properties :: struct {
 	font:       text.Font,
 	text_size:  f32,
 	text_color: Maybe(Color), // nil uses the window text or icon color
-	wrap:       bool, // wrap at the box width instead of truncating with an ellipsis
+	wrap:       bool, // a label's own text: wrap it at the box width instead of truncating it with an ellipsis. A box wraps its children with dir = .Row_Wrap
 	// Interaction looks. A container with a hover or active look senses Hover.
 	// Inside a button, decorative children use the button's interaction state.
 	hover:      Paint_Delta,
@@ -323,6 +375,14 @@ Box :: struct {
 	// is virtual, so it clamps itself. It sits here, with the links, because
 	// layout asks every box for it.
 	scrolls:     Axes,
+	// Written by layout, for a child of a box whose `dir` is Row_Wrap: this
+	// child starts a line. A line is the run of siblings from one such child
+	// up to the next. Set in the widths pass, once the parent's width is
+	// final, and false under any other parent and for a floating child, which
+	// is in no line. What layout found and not what the build described: the
+	// settle check does not compare it. It sits here, in a byte the links
+	// left free.
+	line_start:  bool,
 	style:       Style,
 	label:       string, // display text, copied into the frame arena
 	name:        string, // accessible name; defaults to label
@@ -411,11 +471,12 @@ div :: proc(cx: ^Context, style := Style{}, id: Id_Source = nil, loc := #caller_
 
 // A row whose children are centered on the cross axis (Zed's h_flex).
 // Start is the zero value of Align, so it cannot be asked for here; a row
-// aligned to the start is a div.
+// aligned to the start is a div. A style that says dir = .Row_Wrap keeps it:
+// the row wraps, and each child is centered in its line.
 @(deferred_in_out = _box_end)
 h_flex :: proc(cx: ^Context, style := Style{}, id: Id_Source = nil, loc := #caller_location) -> bool {
 	row := style
-	row.dir = .Row
+	if row.dir != .Row_Wrap {row.dir = .Row}
 	if row.align == .Start {row.align = .Center}
 	return open_box(cx, row, .Group, {}, id, loc) != nil
 }
@@ -470,10 +531,11 @@ icon :: proc(cx: ^Context, glyph: Icon, style := Style{}, loc := #caller_locatio
 	b.label = strings.clone(string(bytes[:n]), cx.curr.allocator)
 }
 
-// Grows along the parent's main axis.
+// Grows along the parent's flow: across a row, down a column. In a wrapping
+// row it takes the space that its line has left.
 spacer :: proc(cx: ^Context, loc := #caller_location) {
 	style: Style
-	if current_box(cx).style.dir == .Row {style.w = grow()} else {style.h = grow()}
+	if main_axis(&current_box(cx).style) == 0 {style.w = grow()} else {style.h = grow()}
 	add_box(cx, style, .None, 0, loc)
 }
 

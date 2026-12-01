@@ -18,6 +18,7 @@ glyph_review :: proc(cx: ^ui.Context, state: ^State) {
 	}, max_value = f32(total), id = "review-progress") {
 		if count > 0 {ui.divider(cx, {w = ui.pct(f32(count) / f32(total)), h = ui.grow(), bg = FERN})}
 	}
+	if count > 0 {reviewed_pairs(cx, state)}
 	trigger: ui.Signal
 	if ui.disclosure(cx, "Pair details", &state.details_open, &trigger, {
 		w = ui.grow(), h = ui.px(32), align = .Center, gap = 8, pad = ui.pad_xy(4, 0),
@@ -30,5 +31,22 @@ glyph_review :: proc(cx: ^ui.Context, state: ^State) {
 	if state.details_open {
 		pair := glyph_pair(row) // The display pairs are two ASCII codepoints.
 		ui.label(cx, fmt.tprintf("U+%04X  U+%04X", pair[0], pair[1]), {font = .Mono, text_size = 13})
+	}
+}
+
+// The pairs marked as reviewed, one chip each, in a row that wraps. The row is
+// as wide as the panel, so a line holds six chips and the seventh starts the
+// next one. The list above it grows, and gives up the room each new line
+// takes. Built only while a pair is reviewed.
+@(private)
+reviewed_pairs :: proc(cx: ^ui.Context, state: ^State) {
+	if ui.div(cx, {w = ui.grow(), dir = .Row_Wrap, gap = 4, line_gap = 4}) {
+		ui.set_accessible_name(cx, "Reviewed pairs")
+		for reviewed, row in state.reviewed {
+			if !reviewed {continue}
+			if ui.h_flex(cx, {h = ui.px(20), pad = ui.pad_xy(6, 0), bg = PAPER, border_w = 1, border = RULE}, id = row) {
+				ui.label(cx, glyph_pair(row), {font = .Mono, text_size = 12, text_color = FERN})
+			}
+		}
 	}
 }

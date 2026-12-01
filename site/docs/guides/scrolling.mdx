@@ -110,6 +110,30 @@ What scrolls is everything the view shows:
 
 A [floating box](/guides/layout#placing-a-box-out-of-the-flow) is not part of it. A box pinned in the view with `ui.Float_Pin` stays in place while the content moves under it, which suits a button that floats over a log.
 
+## A view that wraps
+
+A view with `dir = .Row_Wrap` breaks its children into lines at its own width, as any [row that wraps](/guides/layout#rows-that-wrap) does, and scrolls the lines up and down.
+
+```odin
+if ui.scroll_view(cx, &app.cards_scroll, {.Y}, {
+	w = ui.grow(), h = ui.grow(), dir = .Row_Wrap, gap = 12, line_gap = 12, pad = ui.pad_all(12),
+}) {
+	ui.set_accessible_name(cx, "Cards")
+	for card, i in app.cards {
+		if ui.v_flex(cx, {w = ui.px(180), gap = 6}, id = i) {
+			ui.divider(cx, {w = ui.grow(), aspect = 4.0 / 3, bg = card.color})
+			ui.label(cx, card.title)
+		}
+	}
+}
+```
+
+A wider view holds more cards on a line, so it has fewer lines to scroll. What scrolls is the lines, the `line_gap` between them, and the view's padding.
+
+Such a view scrolls on `{.Y}` only. It cannot scroll along its lines as well, because they would have no width left to break at. `.X` in the axes of a view that wraps is a mistake in the program: a debug build stops at the call, and a release build scrolls the view up and down only.
+
+The other way round, a row that wraps inside a view that scrolls sideways does not wrap. The view does not shrink its children across, so the row keeps the width of one line that holds all of them.
+
 ## Bringing a child into view
 
 Call `ui.scroll_into_view` inside the child's scope.
@@ -308,6 +332,7 @@ Use a scroll view for a page: a form, a document, a panel of settings, a log of 
 ## Things to watch for
 
 - `axes` must not be empty. A debug build stops on an empty set.
+- A view with `dir = .Row_Wrap` scrolls up and down only. Leave `.X` out of its axes.
 - A scroll view built in a loop needs an `id`, like any box with state.
 - A view sized `fit` with no `max` never scrolls.
 - Read `max_offset` and `viewport` as the sizes of the last layout.

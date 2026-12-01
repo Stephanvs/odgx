@@ -363,7 +363,7 @@ if ui.tab_bar(cx, {w = ui.grow(), h = ui.px(42), pad = ui.pad_xy(24, 0), gap = 4
 
 The strip is one tab stop. Left and Right move along it and wrap, and Home and End choose the first and the last tab. A tab reached that way reports `clicked`, the same as a tab the pointer clicked. A strip with `dir = .Column` uses Up and Down.
 
-When the tabs do not fit, they keep their size and the strip scrolls with the wheel. A newly selected tab scrolls into view, and so does the tab that keyboard focus moves to.
+When the tabs do not fit, they keep their size and the strip scrolls with the wheel. A newly selected tab scrolls into view, and so does the tab that keyboard focus moves to. The strip stays one line: with `dir = .Row_Wrap` it is the same row, and its tabs do not wrap.
 
 Give each tab an `id` that stays with its document, so a tab keeps its state when another one closes.
 

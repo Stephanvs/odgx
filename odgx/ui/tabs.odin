@@ -12,10 +12,14 @@ import "core:strings"
 // (Box.scrolls). The strip has no state of the application's to keep its
 // offset in: it sends the offset the last layout applied, which its slot
 // holds, moved by the wheel. Losing the slot puts the strip back at its start.
+//
+// The strip is one line that scrolls, so it does not wrap its tabs: a style
+// that says dir = .Row_Wrap gives the row that dir = .Row gives.
 @(deferred_in_out = _tab_bar_end)
 tab_bar :: proc(cx: ^Context, style := Style{}, id: Id_Source = nil, loc := #caller_location) -> bool {
 	st := style
 	st.clip = true
+	if st.dir == .Row_Wrap {st.dir = .Row}
 	// A row of tabs takes the vertical wheel too, and moves sideways by it.
 	flags := Box_Flags{.Scroll_Y} if st.dir == .Column else Box_Flags{.Scroll_X, .Scroll_Y}
 	b := open_box(cx, st, .Tab_List, flags, id, loc)

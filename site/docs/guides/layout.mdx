@@ -1,9 +1,9 @@
 ---
 title: Layout
-description: Arrange a window with rows and columns, size boxes with fixed, growing, and fitted sizes, and space their children with padding, margins, and gaps.
+description: Arrange a window with rows and columns, size boxes with fixed, growing, and fitted sizes, space their children with padding, margins, and gaps, wrap a row onto several lines, and keep a box at an aspect ratio.
 ---
 
-A window is a tree of boxes. A container opens a box, its style says how large the box is and how its children flow, and the layout pass turns that into rectangles. This guide covers the containers, the four kinds of size, spacing, alignment, clipping, and boxes placed out of the flow.
+A window is a tree of boxes. A container opens a box, its style says how large the box is and how its children flow, and the layout pass turns that into rectangles. This guide covers the containers, the four kinds of size, spacing, alignment, rows that wrap, aspect ratios, clipping, and boxes placed out of the flow.
 
 ```odin
 build :: proc(cx: ^ui.Context, app: ^App) {
@@ -30,6 +30,8 @@ A container is an `if`. The box closes when the block ends, so a missing end can
 | `ui.div` | `style.dir`, a row when omitted | A plain box. |
 | `ui.h_flex` | Row | Centers its children across the row unless `align` says otherwise. |
 | `ui.v_flex` | Column | |
+
+`dir` is `.Row`, `.Column`, or `.Row_Wrap`, a row that goes on to a new line when it is full. [Rows that wrap](#rows-that-wrap) covers it.
 
 The root of a window is a column that fills the window, so boxes built at the top level of a build procedure stack from top to bottom.
 
@@ -62,7 +64,7 @@ if ui.div(cx, {w = ui.grow(), h = ui.px(32), gap = 8}) {
 
 Along the direction of flow, layout places percent children first. Growing children then split what is left by weight. When the children do not fit, fitting and growing children shrink toward their `min`, widest first. Fixed and percent children keep their size.
 
-Across the flow, a growing child fills the space between its margins. A fitting child keeps its content size, or fills the space when the parent has `align = .Stretch`.
+Across the flow, a growing child fills the space between its margins. A fitting child keeps its content size, or fills the space when the parent has `align = .Stretch` or the child itself has `align_self = .Stretch`.
 
 ## Padding, margin, and gap
 
@@ -71,6 +73,7 @@ Across the flow, a growing child fills the space between its margins. A fitting 
 | `pad` | Inside the box, around its children. |
 | `margin` | Outside the box. A margin stays outside the box's paint and its hit rectangle. Adjoining margins add up. |
 | `gap` | Between neighboring children, along the flow. |
+| `line_gap` | Between the lines of a [row that wraps](#rows-that-wrap). |
 
 `pad` and `margin` are `ui.Edges`: top, right, bottom, left. `ui.pad_all(v)` sets all four and `ui.pad_xy(x, y)` sets the horizontal and the vertical pair.
 
@@ -87,7 +90,7 @@ if ui.v_flex(cx, {w = ui.px(320), pad = {8, 16, 8, 16}, gap = 4}) {
 
 | Field | Values |
 | --- | --- |
-| `justify` | `.Start`, `.Center`, `.End`, `.Space_Between` |
+| `justify` | `.Start`, `.Center`, `.End`, `.Space_Between`, `.Space_Around`, `.Space_Evenly` |
 | `align` | `.Start`, `.Center`, `.End`, `.Stretch` |
 
 ```odin
@@ -96,6 +99,40 @@ if ui.v_flex(cx, {w = ui.grow(), h = ui.grow(), align = .Center, justify = .Cent
 	ui.label(cx, "Open a file to begin")
 }
 ```
+
+### Spreading the free space
+
+Three values of `justify` spread the space that the children leave free along the flow.
+
+| `justify` | Where the free space goes |
+| --- | --- |
+| `.Space_Between` | In equal shares between the children. None before the first and none after the last. |
+| `.Space_Around` | In equal shares around each child. Two children have a whole share between them. Half a share lies before the first child and half after the last. |
+| `.Space_Evenly` | In equal shares before the first child, between the children, and after the last. |
+
+```odin
+if ui.h_flex(cx, {w = ui.grow(), h = ui.px(48), justify = .Space_Evenly}) {
+	for tool in Tool {tool_button(cx, app, tool)}
+}
+```
+
+The `gap` is taken first, and the shares come from what is left after it. So a `gap` is the least distance between two children in every mode. When nothing is left, the children are placed as with `.Start`.
+
+### One child on its own
+
+`align_self` on a child takes the place of its parent's `align` for that child.
+
+```odin
+if ui.h_flex(cx, {w = ui.grow(), h = ui.px(56), pad = ui.pad_xy(12, 6), gap = 8}) {
+	ui.label(cx, "Inbox")
+	ui.spacer(cx)
+	ui.label(cx, "3 unread", {align_self = .End, text_size = 11})
+}
+```
+
+The row centers its children, and the count sits at the row's bottom, inside its padding. A child that leaves `align_self` out follows its parent. That is not the same as `.Start`: a child of an `h_flex` can ask for `align_self = .Start` and sit at the top, which the row itself cannot be asked for.
+
+`align_self = .Stretch` stretches one fitting child across the flow, as `align = .Stretch` on the parent stretches all of them.
 
 ## Spacers and dividers
 
@@ -110,6 +147,79 @@ if ui.h_flex(cx, {w = ui.grow(), h = ui.px(40), pad = ui.pad_xy(12, 0), gap = 8}
 ```
 
 `ui.divider` is a box with no children and no role. It takes your size and paint, so you can use it as a rule, a color swatch, or the thumb of a slider.
+
+## Rows that wrap
+
+A box with `dir = .Row_Wrap` is a row that starts a new line with the child that no longer fits. `gap` is the space between the children of a line, and `line_gap` the space between two lines.
+
+```odin
+if ui.div(cx, {w = ui.grow(), dir = .Row_Wrap, gap = 6, line_gap = 6}) {
+	for tag, i in app.tags {
+		if ui.h_flex(cx, {h = ui.px(22), pad = ui.pad_xy(8, 0), radius = 11, bg = {54, 60, 70, 255}}, id = i) {
+			ui.label(cx, tag, {text_size = 12})
+		}
+	}
+}
+```
+
+The tags fill the first line, and the tag that would pass the row's right edge starts the second. The row is as tall as its lines, so whatever comes after it moves down when it wraps.
+
+| | In a row that wraps |
+| --- | --- |
+| A line | Takes children while they fit the row's inner width, with their margins and the gaps between them. The first child that does not fit starts the next line. |
+| The height of a line | Its tallest child, with that child's margins. The lines stack from the top. |
+| `justify` | Spreads the free space of each line on its own. |
+| `align` and `align_self` | Place a child inside its line, not inside the row. `.Stretch` and a growing height fill the line. |
+| A growing width | Takes a share of what its own line has left. |
+| A percent width | Is a share of the row's inner width, and the lines are broken on it. Two children of `ui.pct(0.5)` with no gap make one line. |
+| A percent height | Is a share of the row's inner height, not of the line. |
+| A child wider than the row | Has a line to itself, and shrinks toward its `min` as it would in a plain row. |
+| A [floating](#placing-a-box-out-of-the-flow) child | Is in no line. |
+
+Because a growing child shares only its own line, one child can take the rest of a line.
+
+```odin
+if ui.h_flex(cx, {w = ui.grow(), dir = .Row_Wrap, gap = 4, line_gap = 4}) {
+	for tool in Tool {tool_button(cx, app, tool)}
+	search_field(cx, app, {w = ui.grow(min = 160)})
+}
+```
+
+The search field is at least 160 pixels wide and fills what the buttons leave of their line. In a narrower window it no longer fits there. It moves to a line of its own and fills that one.
+
+`ui.h_flex` keeps a `dir = .Row_Wrap` from its style, and centers each child in its line. A `ui.spacer` in a row that wraps takes what its line has left.
+
+**A row wraps at a width that something else decides.** Its own fitted width is the width of one line that holds every child. So in a parent that fits its content, the row is that wide and never wraps. Give the row a width, such as `w = ui.grow()` or `ui.px(n)`, or put it in a parent that has one: a row that fits its content is shrunk to the room its parent has, and breaks its lines there.
+
+Only a row wraps. `dir` has no value for a column that wraps, because its lines would break by the heights of the children, and layout decides every width before any height.
+
+To scroll the lines, make the row a [scroll view](/guides/scrolling#a-view-that-wraps).
+
+## Aspect ratio
+
+`aspect` is a box's width divided by its height. A box with an `aspect` takes one of its two sizes from the other.
+
+```odin
+if ui.v_flex(cx, {w = ui.px(180), gap = 6}, id = card.id) {
+	ui.divider(cx, {w = ui.grow(), aspect = 4.0 / 3, bg = card.color}) // 180 wide, so 135 tall
+	ui.label(cx, card.title)
+}
+```
+
+| Width | Height | Result |
+| --- | --- | --- |
+| Any | `fit`, `grow`, or `pct` | The height is the final width divided by `aspect`. The kind of the height is not used. |
+| `fit` | `px` | The width is the height times `aspect`. |
+| `px`, `grow`, or `pct` | `px` | Both sizes are decided, and `aspect` does nothing. |
+
+So the height follows the width unless the height is fixed. The usual case is the first line of the table with the height left out, as in the example.
+
+- The parent leaves the side that follows alone. It does not grow, shrink, or stretch it, and gives it no percent.
+- The side's own `min` and `max` still apply, so the ratio gives way to them: `{w = ui.px(120), h = ui.fit(max = 20), aspect = 2}` is 120 by 20.
+- The content does not change the side that follows. Content that needs more room is drawn past the box's edge, so clip the box or keep its content inside the ratio.
+- One size has to come from somewhere. A box that fits on both sides takes its width from its content, and a box with no content stays empty.
+- A [floating](#placing-a-box-out-of-the-flow) box keeps its ratio as well: two pinned edges do not span the side that follows.
+- An `aspect` of 0 means none.
 
 ## Text in a layout
 

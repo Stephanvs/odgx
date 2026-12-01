@@ -424,16 +424,18 @@ Canopy's own work (tree-sitter parsing, graph layout) can run alongside from M8.
 
 Widgets borrow application state by pointer for one call. The core never keeps a pointer to application memory across frames. Frame memory comes from two arenas that alternate, each freed whole two frames later.
 
-**6. Layout.** Each axis supports `Fit` (the default), `Fixed`, weighted `Grow`, and `Percent`, with minimum and maximum sizes. Containers set direction, gap, padding, alignment, justification, and clipping. In-flow children can reserve a margin on each edge outside their painted and interactive rectangles. Layout runs these passes.
-1. Widths bottom-up (Fit).
-2. Widths top-down (Percent, Grow, and shrinking on overflow).
+**6. Layout.** Each axis supports `Fit` (the default), `Fixed`, weighted `Grow`, and `Percent`, with minimum and maximum sizes. Containers set direction, gap, padding, alignment, justification, and clipping. A row can wrap onto lines (`dir = .Row_Wrap`, with `line_gap` between the lines), a child can take a place of its own across the flow (`align_self`), and a box can keep an aspect ratio (`aspect`). In-flow children can reserve a margin on each edge outside their painted and interactive rectangles. Layout runs these passes.
+1. Widths bottom-up (Fit). A wrapping row measures as one line that holds every child.
+2. Widths top-down (Percent, Grow, and shrinking on overflow). A wrapping row has its final width here, so this is where it breaks its children into lines, once their Percent widths are taken, and shares out the space of each line on its own.
 3. Text wrap at the final widths.
-4. Heights bottom-up.
-5. Heights top-down.
-6. Positions: flow, the scroll offset, floating boxes, and clips. A box that layout scrolls, and every box inside it, is first laid out from its own corner. Layout then measures what the box shows, settles its offset, and places its thumbs, before any rect goes into the window. The boxes outside are placed in one visit.
+4. Heights bottom-up. A wrapping row is as tall as its lines.
+5. Heights top-down. In a wrapping row a child fills its line, not the row.
+6. Positions: flow, line by line in a wrapping row, the scroll offset, floating boxes, and clips. A box that layout scrolls, and every box inside it, is first laid out from its own corner. Layout then measures what the box shows, settles its offset, and places its thumbs, before any rect goes into the window. The boxes outside are placed in one visit.
 
 Each pass is a loop over a pre-order index list, with no recursion.
 - *Wrapping text* knows its width before reporting its height.
+- *Wrapping rows* keep their lines on the children. The child that starts a line carries a mark (`Box.line_start`), written in pass 2, and a line is the run of siblings up to the next mark. So no pass allocates anything for lines, and a box that does not wrap pays one comparison per pass. A line is as tall as its tallest child, the gap is taken before free space is spread, and `justify`, Grow, and the alignment across the flow work in each line on its own. Only a row wraps: `Direction` has no value for a column that does, because its lines would break by heights, which are known only after every width. A scroll view that wraps scrolls its lines, and does not scroll along them.
+- *An aspect ratio* makes one axis follow the other. The height follows the final width, in pass 4, unless it is fixed. Beside a fixed height, a width that fits follows, in pass 1. With any other width beside a fixed height, both are decided and the ratio does nothing. Passes 2 and 5 leave the axis that follows alone, and its own minimum and maximum still bound it.
 - *Scrolling content* is a clipped box whose children are offset by the scroll position, which is application state for lists and scroll views. A list clamps its own position, because its extent is virtual. For a `scroll_view` and a tab bar, layout measures what the box shows, keeps the offset inside it in every pass, and moves it to show a box that asked (`scroll_into_view`). The offset layout applied goes back to the application's `Scroll_State` through the box's slot, in the frame's next pass, and only while the application has not written another one. So the frame that is shown is never scrolled past the end. A box that keyboard focus moves to asks the same of the views around it, in the frame the focus moves (question 7).
 - *Anchored and floating boxes* (menus, tooltips, modals) are laid out after the base layer, so they anchor to this frame's rects, then flip or clamp to stay inside the window.
 - *Pinned boxes* (a badge, a scrim, a resize handle) leave the flow and stay with their parent. `Style.float` holds the placement of every floating box, and `Float_Pin` places one by insets from its parent's rect, in the same layout, in tree order, and inside the parent's clip.

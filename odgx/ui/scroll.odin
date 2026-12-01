@@ -154,6 +154,13 @@ Scrollbars :: struct {
 //
 // Thumbs. `bars` adds a draggable thumb per scrolling axis (see Scrollbar).
 //
+// Wrapping. A view whose style says dir = .Row_Wrap breaks its children into
+// lines at its own width and scrolls the lines up and down. It cannot scroll
+// along its lines as well: they would have no width left to break at. So .X
+// in `axes` of such a view is a programmer error. A debug build stops at it,
+// at the call site, and a release build scrolls the view up and down only,
+// whatever `axes` says.
+//
 // `axes` must not be empty (assert).
 @(deferred_in_out = _scroll_view_end)
 scroll_view :: proc(
@@ -166,18 +173,25 @@ scroll_view :: proc(
 	loc := #caller_location,
 ) -> bool {
 	assert(axes != {}, "ui.scroll_view: a scroll view scrolls on one axis or on both")
+	scrolled := axes
+	if style.dir == .Row_Wrap && .X in axes {
+		when ODIN_DEBUG {
+			panic("ui.scroll_view: a view that wraps its children scrolls up and down only; take .X out of its axes", loc)
+		}
+		scrolled = {.Y}
+	}
 	st := style
 	st.clip = true
 	b := open_box(cx, st, .Scroll_View, {}, id, loc)
 	if b == nil {return false}
-	b.scrolls = axes
+	b.scrolls = scrolled
 	s := interact(cx, {.Scroll})
 	if b.slot != nil {
 		rec := &b.slot.scroll
 		if rec.measured && state.offset == rec.requested {state.offset = rec.applied}
 		state.max_offset, state.viewport = rec.max, rec.viewport
 	}
-	for axis in axes {state.offset[int(axis)] += s.scroll[int(axis)]}
+	for axis in scrolled {state.offset[int(axis)] += s.scroll[int(axis)]}
 	// Not clamped here: layout does that, against the content of this pass.
 	b.scroll = state.offset
 	return true
@@ -194,7 +208,7 @@ scroll_view :: proc(
 _scroll_view_end :: proc(
 	cx: ^Context,
 	state: ^Scroll_State,
-	axes: Axes,
+	_: Axes,
 	_: Style,
 	bars: Scrollbars,
 	_: Id_Source,
@@ -203,6 +217,9 @@ _scroll_view_end :: proc(
 ) {
 	if !opened {return}
 	at := cx.stack[len(cx.stack) - 1]
+	// The axes the view scrolls on, which a view that wraps does not take as
+	// they were passed (see scroll_view).
+	axes := cx.curr.boxes[at].scrolls
 	pad := cx.curr.boxes[at].style.pad
 	rec: Scroll_Record
 	if slot := cx.curr.boxes[at].slot; slot != nil {rec = slot.scroll}

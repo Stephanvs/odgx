@@ -115,6 +115,52 @@ expect_rect :: proc(t: ^testing.T, node: uitest.Node, want: [4]f32, loc := #call
 	}
 }
 
+// The chip of a reviewed pair: the innermost box that holds its text. The
+// boxes around it hold that text too, and are built before it.
+@(private)
+pair_chip :: proc(h: ^uitest.Harness, pair: string) -> (chip: uitest.Node, found: bool) {
+	holding := uitest.find_all(h, {role = .Group, contains = pair})
+	if len(holding) == 0 {return}
+	return holding[len(holding) - 1], true
+}
+
+// The Glyphs panel is 198 px wide, from x = 24 to 222, and ends at y = 596
+// with the Pair details row, which is 32 px tall. The row of reviewed pairs
+// ends 14 px above that row, at y = 550. A chip is 20 px tall and 26.4 wide:
+// two letters of 7.2 px and 6 px of padding on either side. With 4 px between
+// them, six chips are 178.4 px and a seventh would make 208.8, so it starts a
+// second line, 4 px under the first.
+@(test)
+the_chips_of_the_reviewed_pairs_wrap_at_the_width_of_their_panel :: proc(t: ^testing.T) {
+	settings := gallery.theme()
+	h: uitest.Harness
+	uitest.init(&h, {size = {920, 620}, theme = &settings, icon_font = gallery.ICON_FONT})
+	defer uitest.destroy(&h)
+	state: gallery.State
+	gallery.init(&state)
+	// The pairs Aa to Ff. The selected pair, Ag, is not reviewed yet.
+	for row in 1 ..= 6 {state.reviewed[row] = true}
+	uitest.run(&h, &state, gallery.build)
+	if !click(t, &h, &state, {role = .Tab, name = "Glyphs"}) {return}
+
+	chips, shown := uitest.find(&h, {role = .Group, name = "Reviewed pairs"})
+	if !testing.expect(t, shown) {return}
+	expect_rect(t, chips, {24, 530, 222, 550})
+	first, _ := pair_chip(&h, "Aa")
+	expect_rect(t, first, {24, 530, 50.4, 550})
+	last, _ := pair_chip(&h, "Ff")
+	expect_rect(t, last, {176, 530, 202.4, 550})
+
+	// Ag becomes the first chip, and Ff the seventh.
+	if !click(t, &h, &state, {role = .Checkbox, name = "Reviewed"}) {return}
+	chips, _ = uitest.find(&h, {role = .Group, name = "Reviewed pairs"})
+	expect_rect(t, chips, {24, 506, 222, 550})
+	first, _ = pair_chip(&h, "Aa")
+	expect_rect(t, first, {54.4, 506, 80.8, 526})
+	last, _ = pair_chip(&h, "Ff")
+	expect_rect(t, last, {24, 530, 50.4, 550})
+}
+
 @(test)
 type_controls_change_the_proof :: proc(t: ^testing.T) {
 	settings := gallery.theme()
