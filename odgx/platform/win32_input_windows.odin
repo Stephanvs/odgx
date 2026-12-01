@@ -314,11 +314,12 @@ pointer_left :: proc(b: ^Win32, w: Window, win: ^Win32_Window) {
 	emit_input(b, w, ui.Pointer_Event{kind = .Leave, pos = win.pointer, mods = key_mods(), time_ns = _now_ns_impl()})
 }
 
-// Every button still held goes up where the pointer was last seen: the window
-// lost the capture, so their releases will never arrive.
+// Every button still held is cancelled where the pointer was last seen: the
+// window lost the capture, so their releases will never arrive. A cancel is
+// not a release, so it clicks nothing and drops no drag.
 release_held :: proc(b: ^Win32, w: Window, win: ^Win32_Window) {
 	for button in win.held {
-		emit_input(b, w, ui.Pointer_Event{kind = .Up, pos = win.pointer, button = button, mods = key_mods(), time_ns = _now_ns_impl()})
+		emit_input(b, w, ui.Pointer_Event{kind = .Cancel, pos = win.pointer, button = button, mods = key_mods(), time_ns = _now_ns_impl()})
 	}
 	win.held = {}
 }

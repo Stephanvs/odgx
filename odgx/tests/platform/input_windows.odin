@@ -206,11 +206,21 @@ the_window_holds_the_pointer_while_a_button_is_down :: proc(t: ^testing.T) {
 	pump_events(&f)
 	testing.expect_value(t, win32.GetCapture(), nil)
 
-	// A capture taken away mid-press ends the press where the pointer was.
+	// A capture taken away mid-press cancels the press where the pointer
+	// was. It is no release: a release would click, or drop a drag.
 	post(&f, win32.WM_MBUTTONDOWN, win32.MK_MBUTTON, point_lparam(15, 30))
 	pump_events(&f)
 	win32.ReleaseCapture()
-	expect_events(t, pump_events(&f), {ui.Pointer_Event{kind = .Up, pos = {12, 24}, button = .Middle}})
+	expect_events(t, pump_events(&f), {ui.Pointer_Event{kind = .Cancel, pos = {12, 24}, button = .Middle}})
+
+	// Windows cancels a mode, as it does when a message box opens or the
+	// window is deactivated, and DefWindowProc lets the capture go.
+	post(&f, win32.WM_LBUTTONDOWN, win32.MK_LBUTTON, point_lparam(15, 30))
+	pump_events(&f)
+	testing.expect_value(t, win32.GetCapture(), f.hwnd)
+	win32.SendMessageW(f.hwnd, win32.WM_CANCELMODE, 0, 0)
+	testing.expect_value(t, win32.GetCapture(), nil)
+	expect_events(t, pump_events(&f), {ui.Pointer_Event{kind = .Cancel, pos = {12, 24}, button = .Left}})
 }
 
 @(test)

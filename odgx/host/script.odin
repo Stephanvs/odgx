@@ -268,8 +268,8 @@ MOD_NAMES := [ui.Mod]string {
 
 // A real input event as a command of the format, for ODGX_RECORD. Not
 // found for an event the format has no command for: a key release, a pointer
-// leave, a button other than the left, an input method, a pinch, a drop, and
-// window events.
+// leave or cancel, a button other than the left, an input method, a pinch, a
+// drop, and window events.
 record_command :: proc(event: ui.Event, allocator := context.temp_allocator) -> (c: Script_Command, found: bool) {
 	#partial switch e in event {
 	case ui.Pointer_Event:
@@ -279,7 +279,7 @@ record_command :: proc(event: ui.Event, allocator := context.temp_allocator) -> 
 		case .Down, .Up:
 			if e.button != .Left {return {}, false}
 			return {op = .Down if e.kind == .Down else .Up, pos = e.pos}, true
-		case .Leave:
+		case .Leave, .Cancel:
 		}
 	case ui.Scroll_Event:
 		return {op = .Scroll, pos = e.pos, delta = e.delta}, true

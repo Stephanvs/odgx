@@ -91,7 +91,7 @@ if ui.v_flex(cx, TRASH, id = "trash") {
 
 Both are `nil` or a `ui.Dragged`, which holds the `kind`, the `key`, and for files the `paths`.
 
-- `over` is a state, like `hovered`. It is the same in both [build passes](/concepts/frames#a-build-procedure-may-run-twice), and the frame that is shown marks the target the drag is over in that frame, also when the layout moved under a pointer that rests.
+- `over` is a state, like `hovered`. It is found again after each [build pass](/concepts/frames#a-build-procedure-may-run-twice) against that pass's layout, so the frame that is shown marks the target the drag is over in that frame, also when the layout moved under a pointer that rests.
 - `dropped` is an event, like `clicked`. It is reported once, in the first pass of the frame of the release, and the frame is then built again and shows what you changed.
 - The boxes a drag passes over show no hover look and report no `hovered`: the source holds the pointer, as any pressed box does. Highlight a target from `over`.
 
@@ -216,7 +216,9 @@ It returns what was dragged and the `Id` of the target that took it. A target of
 | A release over nothing | 0 |
 | A release over a target that no longer took the kind, or was not built in that frame | 0 |
 | Escape | 0 |
-| The window losing focus | 0 |
+| A new press of the left button | 0 |
+| The source disabled while the drag is held | 0 |
+| The window losing focus, or losing the pointer to another window | 0 |
 
 **The end is reported one frame after it happened.** The frame of the release gives `dropped` to the target. The frame after gives the end to everyone, once, in its first pass. By then the target has had its turn, so `target` names a box only when that box really reported the drop. Odgx asks for that frame itself.
 
@@ -226,7 +228,7 @@ Most builds need no more than `dropped`. Use `ui.drag_ended` for what the source
 
 ### Escape
 
-Escape cancels a drag before any key binding sees the key. A menu or a dialog under the drag does not close by that press.
+Escape cancels a drag before any key binding sees the key. A menu or a dialog under the drag does not close by that press, nor by the repeats of a held Escape, and a key chord that was in progress ends.
 
 The button is still down then. Its release clicks nothing and drops nothing, and moving on with the button down starts no new drag.
 
@@ -244,7 +246,7 @@ That happens by itself in a [virtual list](/guides/lists): a row that is dragged
 | `ui.drag_ended` | Reports the end. |
 | The result of `ui.drag_source` | Is not there to read, since the call is not made. Use `ui.dragging`. |
 
-A drag ends only by a release, by Escape, or when the window loses focus.
+A drag ends only in the ways the table in [How it ended](#how-it-ended) lists.
 
 ## Files from the OS
 

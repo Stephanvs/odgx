@@ -1609,3 +1609,167 @@ a_preview_is_drawn_above_the_target_it_is_over :: proc(t: ^testing.T) {
 		expect_color(t, canvas_pixel(img, 70, 21), window, "the window under the target")
 	}
 }
+
+Held_Source_App :: struct {
+	disabled:     bool,
+	dragging:     bool, // the label built before the source saw a drag in progress
+	opened:       int,
+	ends:         int,
+	ended_on:     ui.Id,
+}
+
+// The source is built after a label that reads the drag, so a cancel made
+// while the source is built comes after that label in the pass.
+held_source_build :: proc(cx: ^ui.Context, s: ^Held_Source_App) {
+	s.dragging = false
+	if ui.action(cx, Cmd.Open) {s.opened += 1}
+	if ui.div(cx, {w = ui.grow(), h = ui.grow()}) {
+		if _, dragging := ui.dragging(cx, Drag); dragging {
+			s.dragging = true
+			ui.label(cx, "Dragging")
+		}
+		source: ui.Signal
+		if ui.button(cx, "Source", &source, {w = ui.px(40), h = ui.px(20), float = ui.Float_Pin{left = 0, top = 0}}, disabled = s.disabled) {
+			ui.drag_source(cx, Drag.Row, 7)
+		}
+	}
+	if _, target, ended := ui.drag_ended(cx, Drag); ended {
+		s.ends += 1
+		s.ended_on = target
+	}
+}
+
+// A source disabled while its drag is in progress cancels the drag in the
+// middle of a build pass. The label built before the source saw the drag, so
+// the frame is built again without it; before, the checking build of uitest
+// found the second pass unlike the first and panicked, and a release build
+// showed the drag for one more frame. The pointer rests where no target or
+// hover changes to force that second pass: over empty space, and over the
+// source itself.
+@(test)
+a_source_disabled_mid_drag_shows_no_drag_in_the_frame_it_is_disabled :: proc(t: ^testing.T) {
+	for rest in ([2]ui.Logical{{150, 100}, {16, 10}}) {
+		h: uitest.Harness
+		fixtures.init(&h, {size = {400, 300}})
+		defer uitest.destroy(&h)
+		s: Held_Source_App
+		uitest.run(&h, &s, held_source_build)
+		uitest.send(&h, ui.Pointer_Event{kind = .Down, pos = {10, 10}})
+		uitest.run(&h, &s, held_source_build)
+		uitest.send(&h, ui.Pointer_Event{kind = .Move, pos = rest})
+		uitest.run(&h, &s, held_source_build)
+		testing.expectf(t, s.dragging, "rest %v: the drag is in progress", rest)
+
+		s.disabled = true
+		r := uitest.run(&h, &s, held_source_build)
+		_, shown := uitest.find(&h, {role = .Label, name = "Dragging"})
+		testing.expectf(t, !shown && !s.dragging, "rest %v: the frame shown after the cancel shows no drag", rest)
+		testing.expect_value(t, len(r.findings), 0)
+		uitest.run(&h, &s, held_source_build)
+		testing.expectf(t, s.ends == 1 && s.ended_on == 0, "rest %v: the next frame reports one cancel, got %d ends on %v", rest, s.ends, s.ended_on)
+	}
+}
+
+// Holding Escape down repeats the key. The press that cancels a drag reaches
+// no binding, and neither do its repeats, so a dialog under the drag stays
+// open however long Escape is held. Once Escape is let go, its next press is
+// a key like any other.
+@(test)
+a_held_escape_that_cancels_a_drag_reaches_no_binding_until_it_is_let_go :: proc(t: ^testing.T) {
+	f: Instant
+	s := new_transfer_app()
+	transfer_init(&f, &s)
+	defer uitest.destroy(&f.h)
+	transfer_hold(&f, &s)
+	testing.expect(t, s.dragging)
+
+	uitest.send(&f.h, ui.Key_Event{key = .Escape, down = true})
+	uitest.send(&f.h, ui.Key_Event{key = .Escape, down = true, repeat = true})
+	uitest.run(&f.h, &s, transfer_build)
+	uitest.send(&f.h, ui.Key_Event{key = .Escape, down = true, repeat = true})
+	uitest.run(&f.h, &s, transfer_build)
+	testing.expect(t, !s.dragging)
+	testing.expect_value(t, s.cancel_keys, 0)
+
+	uitest.send(&f.h, ui.Key_Event{key = .Escape})
+	uitest.send(&f.h, ui.Key_Event{key = .Escape, down = true})
+	uitest.run(&f.h, &s, transfer_build)
+	testing.expect_value(t, s.cancel_keys, 1)
+}
+
+// The Escape that cancels a drag also ends a chord in progress, as Escape
+// does when no drag is in progress, so the next keystroke does not complete
+// it.
+@(test)
+the_escape_that_cancels_a_drag_ends_a_chord_in_progress :: proc(t: ^testing.T) {
+	k: Keys
+	keys_init(&k, {400, 300}, {{"ctrl-k ctrl-o", .Open, ""}})
+	defer keys_destroy(&k)
+	s: Held_Source_App
+	uitest.run(&k.h, &s, held_source_build)
+	uitest.send(&k.h, ui.Pointer_Event{kind = .Down, pos = {10, 10}})
+	uitest.run(&k.h, &s, held_source_build)
+	uitest.send(&k.h, ui.Pointer_Event{kind = .Move, pos = {150, 100}})
+	uitest.run(&k.h, &s, held_source_build)
+	testing.expect(t, s.dragging)
+
+	uitest.key(&k.h, "ctrl-k")
+	uitest.run(&k.h, &s, held_source_build)
+	uitest.send(&k.h, ui.Key_Event{key = .Escape, down = true})
+	uitest.send(&k.h, ui.Key_Event{key = .Escape})
+	uitest.run(&k.h, &s, held_source_build)
+	testing.expect(t, !s.dragging)
+	uitest.key(&k.h, "ctrl-o")
+	uitest.run(&k.h, &s, held_source_build)
+	testing.expect_value(t, s.opened, 0)
+}
+
+// A platform reports a press that ends without a release, as when Windows
+// takes the capture away from the window, as a Cancel. It is no release: a
+// drag held over a target is cancelled and drops nothing, and a press that
+// never became a drag does not click.
+@(test)
+a_cancelled_press_drops_no_drag_and_clicks_nothing :: proc(t: ^testing.T) {
+	f: Instant
+	s := new_transfer_app()
+	transfer_init(&f, &s)
+	defer uitest.destroy(&f.h)
+	transfer_hold(&f, &s)
+	testing.expect(t, s.over)
+
+	uitest.send(&f.h, ui.Pointer_Event{kind = .Cancel, pos = {70, 10}, button = .Left})
+	uitest.run(&f.h, &s, transfer_build)
+	testing.expect(t, !s.dragging && !s.over && !s.held)
+	uitest.run(&f.h, &s, transfer_build)
+	testing.expect_value(t, s.drops, 0)
+	testing.expect_value(t, s.cancelled, 1)
+	testing.expect_value(t, s.left, 7)
+
+	uitest.send(&f.h, ui.Pointer_Event{kind = .Down, pos = {10, 10}})
+	uitest.run(&f.h, &s, transfer_build)
+	uitest.send(&f.h, ui.Pointer_Event{kind = .Cancel, pos = {10, 10}, button = .Left})
+	uitest.run(&f.h, &s, transfer_build)
+	testing.expect_value(t, s.clicks, 0)
+	testing.expect(t, !s.held)
+}
+
+// A target that stops taking the kind, with nothing else changed, hands the
+// drag to the target under it in the frame that is shown. Only the change of
+// the drop target makes that frame build a second pass.
+@(test)
+a_target_that_starts_declining_hands_the_drag_to_the_one_under_it_in_that_frame :: proc(t: ^testing.T) {
+	f: Instant
+	s := new_transfer_app()
+	s.upper = bit_set[Drag]{.Row}
+	transfer_init(&f, &s)
+	defer uitest.destroy(&f.h)
+	transfer_hold(&f, &s)
+	testing.expect(t, s.upper_over)
+	testing.expect(t, !s.over)
+
+	s.upper = bit_set[Drag]{}
+	r := uitest.run(&f.h, &s, transfer_build)
+	testing.expect(t, !s.upper_over)
+	testing.expect(t, s.over, "the lower target is over in the frame shown")
+	testing.expect_value(t, len(r.findings), 0)
+}

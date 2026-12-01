@@ -52,6 +52,11 @@ Pointer_Kind :: enum u8 {
 	Down,
 	Up,
 	Leave,
+	// A press of `button` ended without a release: the window lost the
+	// pointer, as Windows reports when it cancels a mode or another window
+	// takes the capture. The press lets go without a click, and a drag
+	// between boxes is cancelled, not dropped. `pos` is not a new position.
+	Cancel,
 }
 
 Pointer_Event :: struct {
@@ -344,6 +349,9 @@ Interaction :: struct {
 	// (Routed.drag_ended). nil = none ended. A release records a cancel here,
 	// and the drop target that takes the drop writes itself in.
 	drag_end:            Maybe(Drag_End),
+	// The Escape held down cancelled a drag, so its repeats reach no binding
+	// either. A release or a new press of Escape clears it.
+	escape_cancelled:    bool,
 	scroll_latch:        Maybe(Scroll_Latch), // nil = no run of scrolls in progress
 	clicks:              Click_Chain,
 	focused:             Id,
@@ -568,6 +576,12 @@ route :: proc(prev: ^Routing_Snapshot, ix: ^Interaction, km: ^Keymap, input: Fra
 				ix.pointer_inside = false
 				continue
 			}
+			if e.kind == .Cancel {
+				r.released[e.button] = ix.held[e.button]
+				release_capture(ix, e.button)
+				taken = i + 1
+				break batch
+			}
 			move(ix, &r, e.pos, slop)
 			#partial switch e.kind {
 			case .Down:
@@ -604,10 +618,14 @@ route :: proc(prev: ^Routing_Snapshot, ix: ^Interaction, km: ^Keymap, input: Fra
 			r.pinch_log2 += e.delta_log2
 		case Key_Event:
 			ix.mods = e.mods
+			if e.key == .Escape && !e.repeat {ix.escape_cancelled = false}
 			if !e.down {continue}
 			ix.modality = .Keyboard
+			if e.key == .Escape && e.repeat && ix.escape_cancelled {continue}
 			if _, in_progress := drag_in_progress(ix); in_progress && e.key == .Escape {
 				release_capture(ix, .Left)
+				ix.escape_cancelled = true
+				ix.pending_len = 0
 				taken = i + 1
 				break batch
 			}
@@ -1040,6 +1058,21 @@ release :: proc(s: ^Routing_Snapshot, ix: ^Interaction, r: ^Routed, e: Pointer_E
 		r.drag_release = Drag_Release{item = drag.item, target = drop_target_at(s, e.pos, drag.item)}
 	}
 	release_capture(ix, b)
+}
+
+// Lets go of every button that holds box `id`, and forgets its last click,
+// for a control disabled while it is pressed. Routing saw the previous frame,
+// where the control was enabled. A drag between boxes that the control was
+// the source of ends here, partway through a build pass: boxes built before
+// this call saw it in progress, so the pass is built again.
+@(private)
+release_held_by :: proc(cx: ^Context, id: Id) {
+	_, was_dragging := drag_in_progress(&cx.ix)
+	for button in Mouse_Button {
+		if cx.ix.held[button] == id {release_capture(&cx.ix, button)}
+	}
+	if cx.ix.clicks.id == id {cx.ix.clicks = {}}
+	if _, dragging := drag_in_progress(&cx.ix); was_dragging && !dragging {cx.curr.consumed_input = true}
 }
 
 // Lets go of `button`: no box holds it any more. A drag between boxes that

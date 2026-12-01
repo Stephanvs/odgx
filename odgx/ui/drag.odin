@@ -40,8 +40,11 @@ import "base:runtime"
 //            to a box behind it.
 //   cancel   Escape cancels the drag before any key binding sees the key, and
 //            lets go of the button's capture, so the release that follows
-//            neither clicks the source nor drops anything. A window that
-//            loses focus cancels too, because the release may never arrive.
+//            neither clicks the source nor drops anything. Its repeats reach
+//            no binding either. A window that loses focus or the pointer
+//            (Pointer_Kind.Cancel) cancels too, because the release may never
+//            arrive, and so do a new left press and a source that is disabled
+//            while it is held.
 //   end      drag_ended reports every end, a drop and a cancel alike, in the
 //            first pass of the frame after the one it happened in.
 //
@@ -225,9 +228,10 @@ dragging :: proc(cx: ^Context, $E: typeid) -> (item: Dragged(E), ok: bool) where
 //
 // Every end is reported here, once: a drop that a target took, a release over
 // no target, a release over a target that no longer took the kind or was not
-// built, Escape, and a window that lost focus. The same goes for files from
-// the OS, with their paths left out, since those lived only in the frame of
-// the drop.
+// built, Escape, a new left press, a source disabled while it was held, and
+// a window that lost focus or the pointer. The same goes for files from the
+// OS, with their paths left out, since those lived only in the frame of the
+// drop.
 //
 // It is reported in the first pass of one frame, the frame after the one in
 // which the drag ended, and the core asks for that frame. So the target has

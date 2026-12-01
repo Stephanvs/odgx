@@ -19,11 +19,7 @@ open_control :: proc(
 	b.name = strings.clone(name, cx.curr.allocator)
 	signal^ = interact(cx, {.Hover} if disabled else senses)
 	if disabled {
-		// Routing saw the previous frame. Cancel a press it delivered while enabled.
-		for button in Mouse_Button {
-			if cx.ix.held[button] == signal.id {release_capture(&cx.ix, button)}
-		}
-		if cx.ix.clicks.id == signal.id {cx.ix.clicks = {}}
+		release_held_by(cx, signal.id)
 		signal.held, signal.dragging, signal.drag_delta = false, false, {}
 		signal.pressed, signal.clicked, signal.double_clicked, signal.right_clicked = false, false, false, false
 		signal.focused = false
