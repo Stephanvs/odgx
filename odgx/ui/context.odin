@@ -399,7 +399,8 @@ frame :: proc(cx: ^Context, input: Frame_Input, build: Build_Proc, user: rawptr)
 	cx.input = input
 
 	build_allocator := context.allocator
-	if cx.desc.checks {context.allocator = mem.panic_allocator()}
+	// Not inside an `if`: a context change lasts only to the end of its block.
+	context.allocator = mem.panic_allocator() if cx.desc.checks else context.allocator
 	ts := cx.desc.text_system
 	text.begin_frame(ts)
 	f := cx.curr
