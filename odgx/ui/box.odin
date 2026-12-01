@@ -70,6 +70,17 @@ Justify :: enum u8 {
 	Space_Evenly, // equal shares before the first child, between the children, and after the last
 } // main axis
 
+// Where a label's lines sit across its box (Style.text_align). Start and End
+// follow the reading direction of each line: a line whose clusters fall reads
+// right to left, so it starts at the box's right edge. A line of one cluster
+// reads left to right. Text that mixes directions in one line is not
+// supported (see package text).
+Text_Align :: enum u8 {
+	Start,
+	Center,
+	End,
+}
+
 Side :: enum u8 {
 	Top,
 	Right,
@@ -97,11 +108,12 @@ Style :: struct {
 
 Style_Properties :: struct {
 	// Layout. The order of these fields is deliberate. align_self, aspect, and
-	// line_gap sit in room the struct had to spare, so a Style is the 224 bytes
-	// it was without them, and aspect sits beside `align`, among the fields
-	// that layout reads of every box. Layout visits every box of a frame
-	// several times: with boxes 8 bytes larger it measured a tenth slower over
-	// 10,000 boxes.
+	// line_gap sit in room the struct had to spare, and aspect sits beside
+	// `align`, among the fields that layout reads of every box. Layout visits
+	// every box of a frame several times: with boxes 8 bytes larger it once
+	// measured a tenth slower over 10,000 boxes. The paint fields below made a
+	// box 16 bytes larger and layout measured no slower, since none of them
+	// sits among the fields that layout reads.
 	w, h:       Size,
 	dir:        Direction,
 	gap:        f32, // between neighboring children along the flow: in a Row_Wrap, between the children of a line
@@ -134,17 +146,46 @@ Style_Properties :: struct {
 	float:      Float, // where the box sits out of the flow; nil = in the flow (see Float)
 	line_gap:   f32, // between the lines of a Row_Wrap. A box that does not wrap has one line and does not use it
 	clip:       bool, // clip descendants to this box
-	// Paint.
+	// Paint. Here and among the text fields, those of one byte come before
+	// those of four, so that no padding sits between them: four corners, an
+	// opacity, and three text fields made a Style 16 bytes larger, not 24.
 	bg:         Color, // zero = no background
 	border:     Maybe(Color), // nil uses the window border color
-	border_w:   f32,
 	sides:      Sides,
-	radius:     f32,
 	cursor:     Cursor,
+	border_w:   f32,
+	// The corners, in logical px: top left, top right, bottom right, bottom
+	// left. `radius = 6` rounds all four. The fill, the border, and every
+	// shadow follow them. A corner is never rounded past half the box's
+	// shorter side. Children are clipped to the box's rect, not to its
+	// rounded corners.
+	radius:     Corners,
+	// How opaque the box and everything inside it paint, from 0 to 1. nil
+	// (the zero value) is 1; 0 must be written. It multiplies down the tree,
+	// with the fade of an overlay that is opening, into the alpha of every
+	// instance the box and its descendants draw, retained layers on a canvas
+	// included, each once. So children that overlap show through each other,
+	// as in GPUI: a box is not drawn alone and then faded as a whole. Paint
+	// only: a box at 0 is laid out, hovered, and clicked as before.
+	opacity:    Maybe(f32),
 	// Text, for labels and icons. Not inherited: zero means the theme default.
-	font:       text.Font,
 	text_size:  f32,
+	font:       text.Font,
 	text_color: Maybe(Color), // nil uses the window text or icon color
+	// Where a label's lines sit across its box. Each line is placed on its
+	// own, wrapped or not, by the advance it shows. A truncated line shows its
+	// ellipsis, and a wrapped line leaves out the whitespace that hangs at its
+	// end. A line wider than the box starts at the box's start edge.
+	text_align: Text_Align,
+	// A line under or through a label's text, in its text color, under each
+	// line on its own and across the advance it shows (see text_align). A
+	// truncated line's rule runs under its ellipsis. With size P = text_size
+	// times the window scale and the primary face's ascent A and descent D at
+	// P, in whole target px: the rule is t = max(1, round(P / 14)) tall, an
+	// underline's top is max(1, round(D / 3)) under the baseline, and a
+	// strikethrough's top is round(baseline - A / 3 - t / 2).
+	underline:     bool,
+	strikethrough: bool,
 	wrap:       bool, // a label's own text: wrap it at the box width instead of truncating it with an ellipsis. A box wraps its children with dir = .Row_Wrap
 	// Interaction looks. A container with a hover or active look senses Hover.
 	// Inside a button, decorative children use the button's interaction state.

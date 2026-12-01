@@ -55,13 +55,17 @@ document_tab :: proc(cx: ^ui.Context, doc: Doc, active: bool) -> (result: Tab_Re
 		border = th.colors.border, border_w = 1, sides = {.Right},
 	}
 	if !active {st.hover = {bg = th.colors.ghost_element_hover}}
+	// While its own drag is in progress the tab keeps its place at half
+	// opacity, so the bar still shows where it came from.
+	dragged, dragging := ui.dragging(cx, Drag)
+	own_drag := dragging && dragged.key == u64(doc.id)
+	if own_drag {st.opacity = 0.5}
 	tab: ui.Signal
 	if ui.tab(cx, doc.title, active, &tab, st, id = int(doc.id)) {
 		// A tab is dragged as its document's id, and it takes any tab but
 		// itself: it leaves the kind out while its own drag is in progress.
 		ui.drag_source(cx, Drag.Tab, u64(doc.id))
-		takes := bit_set[Drag]{.Tab}
-		if dragged, dragging := ui.dragging(cx, Drag); dragging && dragged.key == u64(doc.id) {takes = {}}
+		takes := bit_set[Drag]{} if own_drag else {.Tab}
 		drop := ui.drop_target(cx, Drag, takes)
 		result.after = tab.pointer.x >= (tab.rect.min.x + tab.rect.max.x) / 2
 		if drop.over != nil {

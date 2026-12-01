@@ -30,7 +30,7 @@ Coordinates are logical pixels from the canvas's top left corner. The canvas cli
 
 | Procedure | Draws |
 | --- | --- |
-| `ui.draw_rect(cx, rect, fill, radius, border, border_w)` | A rounded rectangle with an optional border. |
+| `ui.draw_rect(cx, rect, fill, radius, border, border_w)` | A rounded rectangle with an optional border. `radius` is one number or a `ui.Corners` of four, as in a [style](/guides/styling#corners). |
 | `ui.draw_line(cx, a, b, width_px, color)` | A line segment. |
 | `ui.draw_text_run(cx, run, origin, size, color)` | Shaped text. `origin` is the start of the baseline. |
 | `ui.draw_retained(cx, layer, xf)` | A whole [retained layer](#retained-layers). |
@@ -140,7 +140,7 @@ Start with `hovered` and `selected` at -1.
 | `draw.camera_visible(c, viewport)` | The world rectangle a canvas of that size shows. |
 | `draw.camera_scale(c)` | Canvas pixels per world unit. |
 
-Under a transform, a rectangle and its radius scale with the zoom. A border and a line keep their width in screen pixels, so outlines stay crisp at every zoom.
+Under a transform, a rectangle and its radii scale with the zoom. A border and a line keep their width in screen pixels, so outlines stay crisp at every zoom.
 
 A touchpad pinch arrives as `s.pinch` on macOS. On Windows it arrives as a scroll with Ctrl held, which is also what Ctrl and the wheel send. The sample sums both, so it zooms with either.
 
@@ -241,6 +241,7 @@ Things to know about layers:
 
 - **Main thread only.** A background thread can build the instances and send them over. The write itself happens on the main thread and is a copy. [Background work](/guides/background-work) shows the pattern.
 - **Only what changed is uploaded.** The store keeps a copy of each layer and sends the written range to the GPU before the next draw.
+- **It fades with its canvas.** The [opacity](/guides/styling#opacity) of the canvas and of the boxes around it reaches a layer's draw, and the GPU fades its instances by it. The layer itself is not rewritten.
 - **A store holds 64 layers.** A layer does not grow, so size it for the most it will hold.
 - **Coordinates have a precision limit.** Keep the largest coordinate times the largest zoom scale under about two million, or shapes start to jitter by a fraction of a pixel. A debug build checks this.
 

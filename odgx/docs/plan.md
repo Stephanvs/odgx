@@ -277,7 +277,7 @@ odin build examples/hello -collection:odgx=. -out:build/hello
 7. Pacing. Run `ODGX_TRACE=1 build/graph_view` and pan with the mouse held down: the trace shows one frame per refresh of the display, not more.
 
 **Known limits.** These hold for the code described above.
-- Text that mixes directions in one line is laid out wrong. A right-to-left label is drawn from the left edge of its box. The arrow keys in a `Text_Field` move the caret in byte order, so in right-to-left text the left arrow moves it to the right.
+- Text that mixes directions in one line is laid out wrong. A label's line takes its direction from its clusters, so a line of one cluster reads left to right: a one-letter right-to-left label starts at the left of its box under `text_align = .Start`. The arrow keys in a `Text_Field` move the caret in byte order, so in right-to-left text the left arrow moves it to the right.
 - A `Text_Field` holds one line of at most 512 bytes. Undo steps back one edit at a time, a typed character is usually an edit of its own, and the field keeps eight states, so undo reaches back at most seven edits.
 - A `Text_Field` drops CR and LF from pasted text and puts nothing in their place, so `a`, CR LF, `b` pastes as `ab`. It keeps U+0085, U+2028, and U+2029, which take no room and draw nothing.
 - Each atlas's glyph table holds 24,576 glyphs (a glyph at one size and one subpixel phase counts once), and its size cannot be set. When one frame needs more than that, or more than the atlas's pages hold, the glyphs that do not fit are not drawn, and nothing reports them. The next frame that runs empties the atlas, and every later frame of a window that keeps running frames rasterizes that text again.

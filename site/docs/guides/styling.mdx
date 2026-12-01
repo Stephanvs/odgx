@@ -1,9 +1,9 @@
 ---
 title: Styling
-description: Paint boxes and controls with one style struct, give them hover, pressed, and focused looks, and set the window's theme and fonts.
+description: Paint boxes and controls with one style struct, round their corners, fade them, align and underline text, give them hover, pressed, and focused looks, and set the window's theme and fonts.
 ---
 
-Odgx ships no look. A control provides behavior, and your application supplies its size, colors, and content. This guide covers the paint fields of `ui.Style`, the three interaction looks, shadows, the window theme, and fonts.
+Odgx ships no look. A control provides behavior, and your application supplies its size, colors, and content. This guide covers the paint fields of `ui.Style`, corners, opacity, text alignment and rules, the three interaction looks, shadows, the window theme, and fonts.
 
 ```odin
 PAPER :: ui.Color{249, 247, 237, 255}
@@ -37,7 +37,8 @@ The layout fields are in [Layout](/guides/layout). The paint fields are these.
 | `border` | `Maybe(ui.Color)` | The theme's border color. |
 | `border_w` | `f32` | 0, so no border is drawn. |
 | `sides` | `ui.Sides` | All four sides. |
-| `radius` | `f32` | Square corners. |
+| `radius` | `ui.Corners` | Square corners. |
+| `opacity` | `Maybe(f32)` | Fully opaque. |
 | `cursor` | `ui.Cursor` | The arrow. |
 | `shadows` | `[]ui.Shadow` | None. |
 
@@ -60,6 +61,33 @@ status_bar :: proc(cx: ^ui.Context, status: string) {
 }
 ```
 
+## Corners
+
+`radius` rounds the corners of a box, in logical pixels. A number rounds all four, and four numbers round each corner on its own, in the order top left, top right, bottom right, bottom left.
+
+```odin
+if ui.div(cx, {bg = PAPER, radius = 6}) {}            // all four corners
+if ui.div(cx, {bg = PAPER, radius = {6, 6, 0, 0}}) {} // a tab: round on top, square below
+```
+
+The fill, the border, and every shadow of the box follow the corners. A corner is never rounded past half the box's shorter side, so `radius = 999` makes a pill. Children are clipped to the box's rectangle, not to its rounded corners.
+
+`ui.draw_rect` on a [canvas](/guides/canvas) takes the same `ui.Corners`.
+
+## Opacity
+
+`opacity` fades a box and everything inside it: its fill, border, shadows, text, children, and what a canvas inside it draws, retained layers included. It runs from 0 to 1. Left out, it is 1, so 0 has to be written.
+
+```odin
+if ui.div(cx, {bg = PAPER, pad = ui.pad_all(8), opacity = 0.5}) {
+	ui.label(cx, "Half there")
+}
+```
+
+Opacities multiply down the tree: a box at 0.5 inside a box at 0.5 paints at 0.25. Each thing drawn is faded once, by the product. So children that overlap show through each other. A faded box is not drawn alone and then faded as a whole. GPUI's `opacity` does the same.
+
+Opacity changes paint and nothing else. A box at 0 is still laid out, hovered, and clicked: to take a control away, do not build it. A drag preview with an opacity shows at once, translucent from its first frame, and does not fade in as an overlay does.
+
 ## Text
 
 A style also carries the text settings of a label or an icon.
@@ -69,6 +97,9 @@ A style also carries the text settings of a label or an icon.
 | `font` | `text.Font` | `.Ui` |
 | `text_size` | `f32` | The theme's `text_base`, or `icon_size` for an icon. |
 | `text_color` | `Maybe(ui.Color)` | The theme's text color, or its icon color for an icon. |
+| `text_align` | `ui.Text_Align` | `.Start`: lines start where the text reads from. |
+| `underline` | `bool` | No underline. |
+| `strikethrough` | `bool` | No line through the text. |
 | `wrap` | `bool` | One line, cut with an ellipsis when it does not fit. |
 
 ```odin
@@ -78,6 +109,47 @@ ui.label(cx, "Set in the window's own text color and size")
 ```
 
 Text settings are not inherited. A label inside a styled container does not take the container's `text_color`. Each label states what it needs, or gets the theme default.
+
+### Alignment
+
+`text_align` places each line of a label across the label's box: `.Start`, `.Center`, or `.End`. It shows only when the box is wider than its text, as with `w = ui.grow()`.
+
+```odin
+ui.label(cx, "No results", {w = ui.grow(), text_align = .Center, text_color = MUTED})
+ui.label(cx, "12 of 40", {w = ui.grow(), text_align = .End})
+```
+
+| Case | What is placed |
+| --- | --- |
+| One line | Its text. |
+| Wrapped | Each line on its own, without the space that hangs at its end. |
+| Cut with an ellipsis | The text it keeps and the ellipsis. |
+| Wider than the box | Nothing moves: the line starts at the box's start edge. |
+
+`.Start` and `.End` follow the reading direction. Hebrew or Arabic text starts at the box's right edge, so `.Start` puts it on the right and `.End` on the left. A line that mixes directions is not supported.
+
+A text field keeps its text at the start, where its caret and selection are, whatever its style says.
+
+### Underline and strikethrough
+
+`underline` draws a line under the text and `strikethrough` one through it, in the text's color. A wrapped label gets a line per line of text. A line cut with an ellipsis is underlined to the end of the ellipsis.
+
+```odin
+ui.label(cx, "$40", {strikethrough = true, text_color = MUTED})
+ui.label(cx, "Open settings", {underline = true, text_color = FERN})
+```
+
+The lines sit on whole pixels and scale with the window. With `P` the text size times the window scale, and `A` and `D` the ascent and descent of the font at that size:
+
+| | In target pixels |
+| --- | --- |
+| Thickness `t` | `max(1, round(P / 14))` |
+| Underline top | `max(1, round(D / 3))` under the baseline |
+| Strikethrough top | `round(baseline - A / 3 - t / 2)` |
+
+The 14 px interface text at 100 percent gets a 1 px underline one row under the baseline and a strikethrough 5 rows above it. At 200 percent both are 2 px thick.
+
+A text field takes neither line from its style. Its composition underline is its own.
 
 ## Hover, pressed, and focused looks
 

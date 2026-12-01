@@ -234,6 +234,15 @@ tab_titles :: proc(f: ^Fixture) -> string {
 	return strings.join(titles[:], " ", context.temp_allocator)
 }
 
+// The fill and the border color of the Rect that `tab` paints, or zero.
+tab_paint :: proc(r: ui.Frame_Result, tab: uitest.Node) -> (fill, border: ui.Color) {
+	at := [4]f32{math.round(tab.rect.min.x), math.round(tab.rect.min.y), math.round(tab.rect.max.x), math.round(tab.rect.max.y)}
+	for inst in r.draw.instances {
+		if inst.kind == .Rect && inst.rect == at {return inst.color, inst.color2}
+	}
+	return
+}
+
 // The labels that show the name Symbol_Table_3, in the order they are drawn:
 // the symbol's row in the list, the tab of its document, and, while that tab
 // is dragged, the preview, which is drawn last.
@@ -306,6 +315,12 @@ a_tab_dragged_onto_another_moves_there_and_the_active_document_stays_active :: p
 	r = step(&f)
 	testing.expect(t, !r.next.asap, "a drag that rests asks for no frame")
 	testing.expect_value(t, len(dragged_titles(&f)), 3)
+	// The dragged tab keeps its place at half opacity: its fill, the inactive
+	// tab color #2f343e, and its right border, #464b57, at alpha
+	// u8(255 * 0.5) = 127.
+	fill, border := tab_paint(r, first)
+	testing.expect_value(t, fill, ui.Color{0x2f, 0x34, 0x3e, 0x7f})
+	testing.expect_value(t, border, ui.Color{0x46, 0x4b, 0x57, 0x7f})
 
 	uitest.send(&f.h, ui.Pointer_Event{kind = .Up, pos = pointer})
 	r = step(&f)
@@ -324,6 +339,11 @@ a_tab_dragged_onto_another_moves_there_and_the_active_document_stays_active :: p
 	r = step(&f)
 	testing.expect(t, !r.next.asap)
 	testing.expect_value(t, r.next.deadline_ns, i64(0))
+	// The drag is over, and its tab, now the third, is opaque again.
+	moved, _ := uitest.find(&f.h, {role = .Tab, name = "Symbol_Table_3"})
+	fill, border = tab_paint(r, moved)
+	testing.expect_value(t, fill.a, 255)
+	testing.expect_value(t, border, ui.Color{0x46, 0x4b, 0x57, 0xff})
 }
 
 // A tab refuses its own drag, so it shows no mark while it is dragged over
@@ -365,4 +385,23 @@ an_idle_window_asks_for_no_frames :: proc(t: ^testing.T) {
 	testing.expect(t, !r.next.asap, "no animation is running and no work is pending")
 	testing.expect_value(t, r.next.deadline_ns, i64(0)) // no timer is armed
 	testing.expect(t, !r.present, "an unchanged frame is not presented again")
+}
+
+// The status bar is 1280 px wide with 8 px of padding, and its symbol count
+// is the label that takes the rest of it, aligned to its end: the count's last
+// glyph ends at x = 1272, give or take the side bearing of its "s".
+@(test)
+the_symbol_count_ends_at_the_right_edge_of_the_status_bar :: proc(t: ^testing.T) {
+	f: Fixture
+	fixture_init(&f)
+	defer fixture_destroy(&f)
+	r := step(&f)
+	count, found := uitest.find(&f.h, {role = .Label, name = "2000 of 2000 symbols"})
+	testing.expect(t, found, "the status bar shows the count")
+	testing.expect_value(t, count.rect.max.x, 1272)
+	last := [4]f32{}
+	for inst in r.draw.instances {
+		if inst.kind == .Glyph && inst.rect[1] >= f32(count.rect.min.y) && inst.rect[3] <= f32(count.rect.max.y) + 2 {last = inst.rect}
+	}
+	testing.expectf(t, last[2] >= 1270 && last[2] <= 1272, "the count's last glyph ends at %v", last[2])
 }

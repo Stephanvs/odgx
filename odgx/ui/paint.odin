@@ -174,9 +174,12 @@ Edit_Decoration :: struct {
 //           another, and the text completes there), Failed skips the glyph, asks
 //           for no frame, and reports nothing. Truncate with "…" when the run
 //           overflows and wrap is off; one line per Frame.lines entry when wrapped.
-//   opacity an opening overlay's Slot.open_t scales the alpha of everything it
-//           and its subtree emit, by draw.fade: this frame's instances here,
-//           a retained draw through Cmd_Retained.opacity
+//           Each line sits across the box by style.text_align (visible_line),
+//           and its underline and strikethrough follow its glyphs.
+//   opacity style.opacity and an opening overlay's Slot.open_t, times the
+//           parent's, scale the alpha of everything the box and its subtree
+//           emit, by draw.fade: this frame's instances here, a retained draw
+//           through Cmd_Retained.opacity. Each instance is faded once.
 //   limits  at max_instances, or with the clip table full, record
 //           Limit.Instances or Limit.Clips in f.over_limit and stop emitting;
 //           the frame shows what fit.
@@ -199,6 +202,10 @@ paint :: proc(cx: ^Context) {
 		b := &f.boxes[i]
 		opacity[i] = opacity[b.parent] if b.parent != 0 else 1
 		if opens_overlay(f, b) {opacity[i] *= b.slot.open_t}
+		if own, set := b.style.opacity.?; set {
+			assert(!math.is_nan(own), "ui: Style.opacity is NaN", b.loc)
+			opacity[i] *= 1 if math.is_nan(own) else clamp(own, 0, 1)
+		}
 		first := len(f.draw.instances)
 		stopped := paint_box(cx, f, b)
 		if stopped == nil && b.canvas != 0 {stopped = paint_canvas(cx, f, b, opacity[i])}
@@ -298,80 +305,193 @@ SIDE_FLAGS := [Side]draw.Instance_Flag {
 }
 
 // Single-line text truncates with an ellipsis when it is wider than the box;
-// wrapped text draws one line per Frame.lines entry. Text is clipped to its own
-// box only when it overflows it, so neighbors keep sharing one clip.
+// wrapped text draws one line per Frame.lines entry. Each line's underline and
+// strikethrough follow its glyphs. Text is clipped to its own box only when it
+// overflows it, so neighbors keep sharing one clip.
 @(private = "file")
 paint_label :: proc(cx: ^Context, f: ^Frame, b: ^Box, clip_px: draw.Rect, color: Color) -> Maybe(Limit) {
-	run := b.run
-	if run == nil || len(run.glyphs) == 0 {return nil}
-	ts := cx.desc.text_system
-	scale := cx.input.scale
-	size := text_px(cx, b)
-	px := size * scale
-	line_height := text.line_metrics(ts, b.style.font, size).line_height
-	ascent := text.line_metrics(ts, b.style.font, px).ascent
-	pad := b.style.pad
-	inner := draw.rect_size(b.rect) - {pad_sum(&b.style, 0), pad_sum(&b.style, 1)}
-	origin := cast([2]f32)b.rect.min + {pad[3], pad[0]}
-
-	lines := f.lines[b.lines[0]:b.lines[1]]
-	single := text.Line{end_glyph = len(run.glyphs), width = run.width_em * size}
-	if len(lines) == 0 {lines = ([^]text.Line)(&single)[:1]}
-	text_height := f32(len(lines)) * line_height
-	if text_height < inner.y {origin.y += (inner.y - text_height) / 2}
-
-	widest: f32
-	for line in lines {widest = max(widest, line.width)}
-	truncate := !b.style.wrap && widest > inner.x + 0.01
+	lines, has_text := label_lines(cx, f, b)
+	if !has_text {return nil}
+	px := lines.size * lines.scale
 	clip := clip_px
-	// A truncated line overflows too: its ellipsis can be wider than the box.
-	if widest > inner.x + 0.01 || text_height > inner.y + 0.01 {
-		clip = draw.rect_intersect(clip_px, snap(draw.rect_to_target(b.rect, scale)))
+	if lines.overflows {clip = draw.rect_intersect(clip_px, snap(draw.rect_to_target(b.rect, lines.scale)))}
+	for k in 0 ..< lines.count {
+		line := visible_line(&lines, k)
+		for g in line.glyphs {glyph_instance(cx, f, g, line.pen, line.baseline, px, color, clip) or_return}
+		if at, truncated := line.ellipsis.?; truncated && lines.ellipsis != nil {
+			for g in lines.ellipsis.glyphs {glyph_instance(cx, f, g, at, line.baseline, px, color, clip) or_return}
+		}
+		paint_rules(f, &b.style, line, lines.metrics, px, color, clip) or_return
 	}
+	return nil
+}
 
-	for line, k in lines {
-		baseline := math.round((origin.y + f32(k) * line_height) * scale + ascent)
-		glyphs := run.glyphs[line.first_glyph:line.end_glyph]
-		pen := origin.x * scale - glyphs[0].x_em * px
-		if !truncate {
-			for g in glyphs {glyph_instance(cx, f, g, pen, baseline, px, color, clip) or_return}
-			continue
-		}
-		ellipsis := text.shape_cached(ts, "…", b.style.font)
-		ellipsis_em := ellipsis.width_em if ellipsis != nil else 0
-		kept, right_to_left := kept_glyphs(glyphs, size, inner.x - ellipsis_em * size)
-		// The ellipsis goes where the text would go on: after the kept glyphs,
-		// or before them in a right-to-left line.
-		at := pen
-		if right_to_left {
-			at = origin.x * scale
-			if len(kept) > 0 {pen = at + ellipsis_em * px - kept[0].x_em * px}
-		} else if len(kept) > 0 {
-			at = pen + (kept[len(kept) - 1].x_em + kept[len(kept) - 1].advance_em) * px
-		}
-		for g in kept {glyph_instance(cx, f, g, pen, baseline, px, color, clip) or_return}
-		if ellipsis != nil {
-			for g in ellipsis.glyphs {glyph_instance(cx, f, g, at, baseline, px, color, clip) or_return}
-		}
+// How a label's text sits in its box. paint_label draws from it and
+// visible_line; anything else that needs to know where a label's glyphs are
+// must place them the same way, so the two agree to the pixel. Logical px
+// unless a field says otherwise.
+@(private)
+Label_Lines :: struct {
+	run:         ^text.Shaped_Run,
+	wrapped:     []text.Line, // Frame.lines of a wrapped label; empty when the run is one line, `single`
+	single:      text.Line,
+	count:       int,
+	origin:      [2]f32, // the top left corner of the text block, centered down the content box
+	room:        f32, // the content box's width
+	size:        f32, // the text size
+	scale:       f32,
+	line_height: f32,
+	metrics:     text.Line_Metrics, // of the primary face, at the size in target px
+	align:       Text_Align,
+	truncate:    bool, // one line too wide for its box, with wrap off: it keeps its start and an ellipsis
+	ellipsis:    ^text.Shaped_Run, // "…" in the label's font when it truncates; nil when the font has none
+	overflows:   bool, // wider or taller than the content box: a truncated line's ellipsis can be wider too
+}
+
+// The lines of label `b` as the last layout left them, or false when it has no
+// text.
+@(private)
+label_lines :: proc(cx: ^Context, f: ^Frame, b: ^Box) -> (lines: Label_Lines, has_text: bool) {
+	run := b.run
+	if run == nil || len(run.glyphs) == 0 {return}
+	ts := cx.desc.text_system
+	size := text_px(cx, b)
+	lines = {
+		run         = run,
+		wrapped     = f.lines[b.lines[0]:b.lines[1]],
+		single      = {end_glyph = len(run.glyphs), width = run.width_em * size},
+		origin      = cast([2]f32)b.rect.min + {b.style.pad[3], b.style.pad[0]},
+		size        = size,
+		scale       = cx.input.scale,
+		line_height = text.line_metrics(ts, b.style.font, size).line_height,
+		metrics     = text.line_metrics(ts, b.style.font, size * cx.input.scale),
+		align       = b.style.text_align,
+	}
+	lines.count = max(len(lines.wrapped), 1)
+	inner := draw.rect_size(b.rect) - {pad_sum(&b.style, 0), pad_sum(&b.style, 1)}
+	lines.room = inner.x
+	text_height := f32(lines.count) * lines.line_height
+	if text_height < inner.y {lines.origin.y += (inner.y - text_height) / 2}
+	widest := lines.single.width
+	if len(lines.wrapped) > 0 {
+		widest = 0
+		for line in lines.wrapped {widest = max(widest, line.width)}
+	}
+	lines.truncate = !b.style.wrap && widest > inner.x + 0.01
+	if lines.truncate {lines.ellipsis = text.shape_cached(ts, "…", b.style.font)}
+	lines.overflows = widest > inner.x + 0.01 || text_height > inner.y + 0.01
+	return lines, true
+}
+
+// Line k of a label as paint shows it, in target px: `glyphs` drawn from `pen`
+// (a glyph's x is pen + x_em times the size), the ellipsis of a truncated line
+// drawn from `ellipsis`, and the advance they show, from `left` to `right`:
+// the whole line less the whitespace that hangs at the end of a wrapped line,
+// or a truncated line's kept glyphs and its ellipsis.
+//
+// That advance sits across the content box by `align`, in the line's own
+// reading direction: a line whose clusters fall reads right to left, so Start
+// puts its right edge at the box's right edge. A line wider than the box
+// keeps its start edge at the box's.
+@(private)
+Visible_Line :: struct {
+	glyphs:      []text.Glyph,
+	pen:         f32,
+	ellipsis:    Maybe(f32), // nil unless the line is truncated
+	left, right: f32,
+	baseline:    f32, // a whole pixel
+}
+
+// Places line k of a label's lines, 0 ..< lines.count.
+@(private)
+visible_line :: proc(lines: ^Label_Lines, k: int) -> (v: Visible_Line) {
+	line := lines.wrapped[k] if len(lines.wrapped) > 0 else lines.single
+	px := lines.size * lines.scale
+	v.baseline = math.round((lines.origin.y + f32(k) * lines.line_height) * lines.scale + lines.metrics.ascent)
+	glyphs := lines.run.glyphs[line.first_glyph:line.end_glyph]
+	n := len(glyphs)
+	right_to_left := n > 1 && glyphs[0].cluster > glyphs[n - 1].cluster
+	start := lines.origin.x * lines.scale
+	if !lines.truncate {
+		// The whitespace that hangs at the end of a right-to-left line is at
+		// its left.
+		hang: f32
+		if right_to_left {hang = (glyphs[n - 1].x_em + glyphs[n - 1].advance_em - glyphs[0].x_em) * lines.size - line.width}
+		v.glyphs = glyphs
+		v.left = start + align_offset(lines.align, right_to_left, (lines.room - line.width) * lines.scale)
+		v.right = v.left + line.width * lines.scale
+		v.pen = v.left - hang * lines.scale - glyphs[0].x_em * px
+		return
+	}
+	ellipsis_em := lines.ellipsis.width_em if lines.ellipsis != nil else 0
+	v.glyphs = kept_glyphs(glyphs, right_to_left, lines.size, lines.room - ellipsis_em * lines.size)
+	shown := ellipsis_em * lines.size
+	if len(v.glyphs) > 0 {
+		shown += (v.glyphs[len(v.glyphs) - 1].x_em + v.glyphs[len(v.glyphs) - 1].advance_em - v.glyphs[0].x_em) * lines.size
+	}
+	v.left = start + align_offset(lines.align, right_to_left, (lines.room - shown) * lines.scale)
+	v.right = v.left + shown * lines.scale
+	// The ellipsis goes where the text would go on: after the kept glyphs, or
+	// before them in a right-to-left line.
+	if right_to_left {
+		v.ellipsis = v.left
+		v.pen = v.left + ellipsis_em * px - (v.glyphs[0].x_em * px if len(v.glyphs) > 0 else 0)
+	} else {
+		v.pen = v.left - glyphs[0].x_em * px
+		v.ellipsis = v.pen
+		if len(v.glyphs) > 0 {v.ellipsis = v.pen + (v.glyphs[len(v.glyphs) - 1].x_em + v.glyphs[len(v.glyphs) - 1].advance_em) * px}
+	}
+	return
+}
+
+// How far right of the content box's left edge a line `free` target px
+// narrower than the box starts. A line wider than the box (free below zero)
+// keeps its start edge at the box's.
+@(private = "file")
+align_offset :: proc(align: Text_Align, right_to_left: bool, free: f32) -> f32 {
+	if free < 0 {return free if right_to_left else 0}
+	switch align {
+	case .Start:  return free if right_to_left else 0
+	case .Center: return free / 2
+	case .End:    return 0 if right_to_left else free
+	}
+	return 0
+}
+
+// The underline and the strikethrough of one line, in the text's color, from
+// round(left) to round(right). Style.underline gives the rows.
+@(private = "file")
+paint_rules :: proc(f: ^Frame, style: ^Style, line: Visible_Line, metrics: text.Line_Metrics, px: f32, color: Color, clip: draw.Rect) -> Maybe(Limit) {
+	if !style.underline && !style.strikethrough {return nil}
+	left, right := math.round(line.left), math.round(line.right)
+	if right <= left {return nil}
+	thickness := max(1, math.round(px / 14))
+	if style.underline {
+		top := line.baseline + max(1, math.round(metrics.descent / 3))
+		emit(f, draw.rect_instance({{left, top}, {right, top + thickness}}, color), clip) or_return
+	}
+	if style.strikethrough {
+		top := math.round(line.baseline - metrics.ascent / 3 - thickness / 2)
+		emit(f, draw.rect_instance({{left, top}, {right, top + thickness}}, color), clip) or_return
 	}
 	return nil
 }
 
 // The glyphs of a line too wide for its box that a truncated label keeps: the
 // start of its text, as much of it as fits in `room` px at `size`. A line
-// whose clusters fall reads right to left, so its start is at the right.
+// that reads right to left starts at the right.
 @(private = "file")
-kept_glyphs :: proc(glyphs: []text.Glyph, size, room: f32) -> (kept: []text.Glyph, right_to_left: bool) {
+kept_glyphs :: proc(glyphs: []text.Glyph, right_to_left: bool, size, room: f32) -> []text.Glyph {
 	n := len(glyphs)
-	if n > 1 && glyphs[0].cluster > glyphs[n - 1].cluster {
+	if right_to_left {
 		right := glyphs[n - 1].x_em + glyphs[n - 1].advance_em
 		start := 0
 		for start < n && (right - glyphs[start].x_em) * size > room + 0.001 {start += 1}
-		return glyphs[start:], true
+		return glyphs[start:]
 	}
 	end := n
 	for end > 0 && (glyphs[end - 1].x_em + glyphs[end - 1].advance_em) * size > room + 0.001 {end -= 1}
-	return glyphs[:end], false
+	return glyphs[:end]
 }
 
 // The x of byte `at` of a label's single line, in target px.

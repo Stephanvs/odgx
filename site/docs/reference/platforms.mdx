@@ -86,7 +86,7 @@ The port ran on a NixOS machine with no graphical session, on Mesa's software re
 
 ## Limits on every platform
 
-- **Text direction.** A line that mixes directions is laid out wrong. A right to left label is drawn from the left edge of its box, and the arrow keys in a text field move the caret in byte order.
+- **Text direction.** A line that mixes directions is laid out wrong. A label's line of one character reads left to right, so a one-letter right to left label starts at the left of its box. The arrow keys in a text field move the caret in byte order.
 - **Text fields.** A `ui.Text_Field` holds one line of at most 512 bytes. Undo reaches back at most seven edits. Pasted line breaks are dropped.
 - **Glyphs.** An atlas holds 24,576 glyphs, counting a glyph once per size and position on the pixel grid. A frame that needs more does not draw the ones that do not fit.
 - **Borders under a camera.** The border width and corner radii of a rectangle scale with its transform, so a border in a retained layer grows thicker as the camera zooms in. Lines keep their width.

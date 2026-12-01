@@ -261,7 +261,8 @@ drag_ended :: proc(cx: ^Context, $E: typeid) -> (item: Dragged(E), target: Id, e
 // preview never covers a drop target: the drag is over what lies under it.
 //
 // The preview shows at once, in the frame the drag starts, where an overlay
-// fades in. A drag that rests asks for no frame.
+// fades in. An opacity in the style makes it translucent from that frame on
+// and does not make it fade in. A drag that rests asks for no frame.
 //
 // Returns false, building nothing, while no drag between boxes is in
 // progress. Files from the OS have no preview. Read `dragging` to choose what

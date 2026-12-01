@@ -191,7 +191,7 @@ app_build :: proc(cx: ^ui.Context, app: ^App) {
 | Targets under it | It covers none. The drag is over whatever lies under the preview. |
 | At the window's edge | It is neither flipped nor moved back inside. It leaves the window with the pointer. |
 | Its margin | Moves it off that corner. `margin = {32, 0, 0, 0}` hangs the preview 32 pixels lower, where it does not cover the box the pointer is on. |
-| When it shows | At once, in the frame the drag starts. It does not fade in. |
+| When it shows | At once, in the frame the drag starts. It does not fade in, also when its style has an `opacity`: that makes it translucent from the first frame. |
 
 Build the preview outside the source, for example at the end of your build procedure. It then shows whether or not the source is built. Read `ui.dragging` to choose what goes in it.
 

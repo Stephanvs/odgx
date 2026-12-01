@@ -54,7 +54,7 @@ build :: proc(cx: ^ui.Context, proof: ^Proof) {
 }
 ```
 
-Controls such as `ui.button` and `ui.tab` report activation through `signal.clicked`. Use a stable `id` for controls built in a loop. `ui.Style` supplies size, per-edge padding and margins, gaps, borders, shadows, and interaction colors. A child's margin stays outside its paint and hit rectangle. Applications supply field decorations through `ui.Field_Paint`, overlay placement through `ui.Float`, and the thumbs of scroll views and virtual lists through `ui.Scrollbar`.
+Controls such as `ui.button` and `ui.tab` report activation through `signal.clicked`. Use a stable `id` for controls built in a loop. `ui.Style` supplies size, per-edge padding and margins, gaps, borders, corner radii, shadows, opacity, text alignment, underline and strikethrough, and interaction colors. A child's margin stays outside its paint and hit rectangle. Applications supply field decorations through `ui.Field_Paint`, overlay placement through `ui.Float`, and the thumbs of scroll views and virtual lists through `ui.Scrollbar`.
 
 Pass `host.Desc.theme` for the window clear color, fallback text, icon and border colors, base text and icon sizes, and fade and caret timing. The host uses zero-initialized settings when the application omits the theme. Each frame also records names, roles, focus, and control state such as checked, expanded, and selected. Headless tests can query these through `uitest.find`. A native accessibility adapter is on the roadmap. [Theme settings](ui/theme.odin) · [UI interaction tests](tests/ui) · [Roadmap](docs/plan.md)
 

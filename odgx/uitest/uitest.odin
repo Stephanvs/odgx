@@ -615,10 +615,13 @@ utf8_first :: proc(s: string) -> rune {
 //
 // The clip table comes first, one line per entry, then the transforms after
 // the identity at index 0. Rects are x, y, width, and height in target px, a
-// line's rect is its two end points, and colors are #rrggbbaa.
+// line's rect is its two end points, and colors are #rrggbbaa. A Rect or a
+// Shadow whose four corners agree prints `radius r` (a Rect only when r is
+// above zero), and one whose corners differ prints `radii tl tr br bl`.
 //
 //   Xform 1 scale 2 offset 10 20
 //   Line [10 20 30 40] #ffffffff width 1 xform 1 clip 1
+//   Rect [10 10 40 20] #ff0000ff radii 8 0 8 0 clip 0
 //   Retained layer 10000 count 3 xform 1 clip 1
 dump_draw :: proc(h: ^Harness, allocator := context.allocator) -> string {
 	l := h.last.draw
@@ -663,9 +666,18 @@ write_instance :: proc(sb: ^strings.Builder, inst: draw.Instance) {
 	case .Rect:
 		if inst.param[0] > 0 {fmt.sbprintf(sb, " border %s %v", hex(inst.color2), inst.param[0])}
 		if inst.flags & {.Border_Top, .Border_Right, .Border_Bottom, .Border_Left} != {} {fmt.sbprint(sb, "", inst.flags)}
-		if inst.data[0] > 0 {fmt.sbprintf(sb, " radius %v", inst.data[0])}
+		if !corners_agree(inst.data) {
+			write_radii(sb, inst.data)
+		} else if inst.data[0] > 0 {
+			fmt.sbprintf(sb, " radius %v", inst.data[0])
+		}
 	case .Shadow:
-		fmt.sbprintf(sb, " sigma %v spread %v radius %v", inst.param[0], inst.param[1], inst.data[0])
+		fmt.sbprintf(sb, " sigma %v spread %v", inst.param[0], inst.param[1])
+		if corners_agree(inst.data) {
+			fmt.sbprintf(sb, " radius %v", inst.data[0])
+		} else {
+			write_radii(sb, inst.data)
+		}
 	case .Line:
 		fmt.sbprintf(sb, " width %v", inst.param[0])
 	case .Glyph_Sdf:
@@ -675,6 +687,16 @@ write_instance :: proc(sb: ^strings.Builder, inst: draw.Instance) {
 	}
 	if inst.xform != 0 {fmt.sbprintf(sb, " xform %d", inst.xform)}
 	fmt.sbprintf(sb, " clip %d\n", inst.clip)
+}
+
+@(private = "file")
+corners_agree :: proc(radii: [4]f32) -> bool {
+	return radii[1] == radii[0] && radii[2] == radii[0] && radii[3] == radii[0]
+}
+
+@(private = "file")
+write_radii :: proc(sb: ^strings.Builder, radii: [4]f32) {
+	fmt.sbprintf(sb, " radii %v %v %v %v", radii[0], radii[1], radii[2], radii[3])
 }
 
 @(private = "file")

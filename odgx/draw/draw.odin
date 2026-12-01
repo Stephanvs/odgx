@@ -54,6 +54,13 @@ Logical_Rect :: Rect_Of(Logical)
 // fully transparent, and every style field reads zero as "none" or "default".
 Color :: distinct [4]u8
 
+// The radii of the four corners of a rounded rectangle: top left, top right,
+// bottom right, bottom left, the order Instance.data holds them in. A scalar
+// gives all four, so `radius = 6` is four corners of 6. The zero value is
+// four square corners. The Rect and Shadow kinds clamp each radius on its own
+// to half the shorter side of their rectangle.
+Corners :: distinct [4]f32
+
 // Uniform scale plus translation: p' = p*scale + offset. Rotation cannot be
 // expressed: nothing in this product rotates, and axis-aligned instances keep
 // exact clipping and crisp edges. Build one with camera_xform or XFORM_IDENTITY;
@@ -361,14 +368,14 @@ list_hash :: proc(l: ^List) -> u64 {
 // xform expects: target pixels for immediate chrome, world units for layers.
 // ---------------------------------------------------------------------------
 
-// A rounded rectangle with one radius for every corner, and a border on all
-// four sides when border_w > 0. Clip, transform, and flags are 0: set them on
-// the result.
-rect_instance :: proc(r: Rect, fill: Color, radius: f32 = 0, border: Color = {}, border_w: f32 = 0) -> Instance {
+// A rounded rectangle with a radius per corner, and a border on all four sides
+// when border_w > 0. A scalar radius rounds every corner alike. Clip,
+// transform, and flags are 0: set them on the result.
+rect_instance :: proc(r: Rect, fill: Color, radius: Corners = 0, border: Color = {}, border_w: f32 = 0) -> Instance {
 	return {
 		kind = .Rect,
 		rect = {r.min.x, r.min.y, r.max.x, r.max.y},
-		data = {radius, radius, radius, radius},
+		data = cast([4]f32)radius,
 		color = fill,
 		color2 = border,
 		param = {border_w, 0},
@@ -381,12 +388,14 @@ line_instance :: proc(a, b: [2]f32, width_px: f32, color: Color) -> Instance {
 }
 
 // The blurred shadow of a rounded rectangle: sigma is the Gaussian's standard
-// deviation and spread grows the box before the blur.
-shadow_instance :: proc(r: Rect, radius, sigma, spread: f32, color: Color) -> Instance {
+// deviation and spread grows the box before the blur. Each quarter of the
+// shadow takes the radius of its own corner, and spread grows every corner
+// that is rounded. A scalar radius rounds every corner alike.
+shadow_instance :: proc(r: Rect, radius: Corners, sigma, spread: f32, color: Color) -> Instance {
 	return {
 		kind = .Shadow,
 		rect = {r.min.x, r.min.y, r.max.x, r.max.y},
-		data = {radius, radius, radius, radius},
+		data = cast([4]f32)radius,
 		color = color,
 		param = {sigma, spread},
 	}

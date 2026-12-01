@@ -379,8 +379,10 @@ status_bar :: proc(cx: ^ui.Context, app: ^Workbench) {
 			if s.clicked {palette_toggle(cx, app)}
 		}
 		ui.label(cx, app.status, {text_size = th.metrics.text_sm, text_color = th.colors.text_muted})
-		ui.spacer(cx)
-		ui.label(cx, fmt.tprintf("%d of %d symbols", len(app.filtered), len(app.symbols)), {text_size = th.metrics.text_sm, text_color = th.colors.text_muted})
+		// The rest of the bar, with the count at its end.
+		ui.label(cx, fmt.tprintf("%d of %d symbols", len(app.filtered), len(app.symbols)), {
+			w = ui.grow(), text_size = th.metrics.text_sm, text_color = th.colors.text_muted, text_align = .End,
+		})
 	}
 }
 

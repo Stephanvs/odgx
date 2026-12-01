@@ -115,9 +115,11 @@ _canvas_end :: proc(cx: ^Context, _: Style, _: Id_Source, _: runtime.Source_Code
 // than the frame arena holds beside its reserve (RECORDING_ARENA_RESERVE);
 // past either, the policy on Limits applies (Limit.Instances).
 
-// A rounded rectangle. With xf, the rect and radius scale with zoom; the border
-// width stays in screen pixels, so outlines stay crisp at every zoom.
-draw_rect :: proc(cx: ^Context, r: draw.Rect, fill: Color, radius: f32 = 0, border := Color{}, border_w: f32 = 0, xf: Maybe(draw.Xform) = nil) {
+// A rounded rectangle, with a radius per corner (top left, top right, bottom
+// right, bottom left) or one scalar for all four. With xf, the rect and radii
+// scale with zoom; the border width stays in screen pixels, so outlines stay
+// crisp at every zoom.
+draw_rect :: proc(cx: ^Context, r: draw.Rect, fill: Color, radius: Corners = 0, border := Color{}, border_w: f32 = 0, xf: Maybe(draw.Xform) = nil) {
 	rec := innermost_canvas(cx)
 	index, ok := canvas_xform(cx, rec, xf)
 	if !ok {return}

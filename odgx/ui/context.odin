@@ -55,6 +55,10 @@ import "odgx:text"
 Logical :: draw.Logical
 Rect :: draw.Logical_Rect
 Color :: draw.Color
+// The radii of a box's four corners (Style.radius) or of a canvas rect, in
+// logical px here: top left, top right, bottom right, bottom left. A scalar
+// gives all four.
+Corners :: draw.Corners
 
 // Chrome and key-label conventions (title-bar buttons, "Ctrl" or "⌘"). Never a
 // behavior switch inside the core.
