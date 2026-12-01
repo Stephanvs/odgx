@@ -1,5 +1,6 @@
 package text
 
+import "core:mem"
 import "core:slice"
 
 // Positions come from pens, the sum of the advances before a glyph, and never
@@ -189,4 +190,48 @@ hit_byte :: proc(run: ^Shaped_Run, size_px: f32, x: f32) -> int {
 		}
 	})
 	return search.byte
+}
+
+// The clusters of `line`, a line of `run` as wrap appends it, one cell each in
+// the order they are drawn, at size_px. The glyphs of one cluster are
+// adjacent and share a cell, so a ligature is one cell however many bytes it
+// holds. A cell's bytes run from its cluster to the next larger cluster of the
+// line, or to line.end_byte, whichever way the line reads. A newline ends the
+// bytes of the cell before it and has no cell of its own. The whitespace that
+// hangs at the end of a wrapped line keeps its cells: Line.width says where
+// the advance the line shows ends.
+//
+// The cells are in `allocator`, and so is a scratch list of the line's
+// cluster boundaries; the caller frees both with it. An allocation that fails
+// returns its error and no cells.
+cluster_cells :: proc(run: ^Shaped_Run, line: Line, size_px: f32, allocator: mem.Allocator) -> (cells: []Cluster_Cell, err: mem.Allocator_Error) {
+	glyphs := run.glyphs[line.first_glyph:line.end_glyph]
+	clusters := 0
+	for g, i in glyphs {
+		if i == 0 || g.cluster != glyphs[i - 1].cluster {clusters += 1}
+	}
+	cells = make([]Cluster_Cell, clusters, allocator) or_return
+	// Every cluster where bytes start, newlines included, and the line's end.
+	bounds := make([]u32, clusters + 1, allocator) or_return
+	count, bound := 0, 0
+	pen: f32
+	for g, i in glyphs {
+		if i == 0 || g.cluster != glyphs[i - 1].cluster {
+			bounds[bound] = g.cluster
+			bound += 1
+			if .Line_Break not_in g.flags {
+				cells[count] = {bytes = {first = Byte_Offset(g.cluster)}, x0 = pen * size_px}
+				count += 1
+			}
+		}
+		pen += g.advance_em
+		if count > 0 && cells[count - 1].bytes.first == Byte_Offset(g.cluster) {cells[count - 1].x1 = pen * size_px}
+	}
+	bounds[bound] = u32(line.end_byte)
+	slice.sort(bounds)
+	for &cell in cells[:count] {
+		next, _ := slice.binary_search(bounds, u32(cell.bytes.first) + 1)
+		cell.bytes.end = Byte_Offset(bounds[next] if next < len(bounds) else u32(run.byte_len))
+	}
+	return cells[:count], nil
 }

@@ -143,6 +143,13 @@ painted_colors :: proc(th: ^Theme, b: ^Box, t: [3]f32) -> (c: [3]Color) {
 // its thumb is a box, which can be hovered and dragged.
 Decoration :: union {
 	Edit_Decoration,
+	Styled_Text,
+}
+
+// The ranges of a styled_label that it kept, copied into the frame arena:
+// what paint draws its text with, and where collect finds its links.
+Styled_Text :: struct {
+	ranges: []Text_Range,
 }
 
 Edit_Decoration :: struct {
@@ -175,7 +182,10 @@ Edit_Decoration :: struct {
 //           for no frame, and reports nothing. Truncate with "…" when the run
 //           overflows and wrap is off; one line per Frame.lines entry when wrapped.
 //           Each line sits across the box by style.text_align (visible_line),
-//           and its underline and strikethrough follow its glyphs.
+//           and its underline and strikethrough follow its glyphs. A styled
+//           label paints each line's range backgrounds first, then its glyphs
+//           in their ranges' colors, then each range's rules
+//           (paint_styled_line).
 //   opacity style.opacity and an opening overlay's Slot.open_t, times the
 //           parent's, scale the alpha of everything the box and its subtree
 //           emit, by draw.fade: this frame's instances here, a retained draw
@@ -307,7 +317,9 @@ SIDE_FLAGS := [Side]draw.Instance_Flag {
 // Single-line text truncates with an ellipsis when it is wider than the box;
 // wrapped text draws one line per Frame.lines entry. Each line's underline and
 // strikethrough follow its glyphs. Text is clipped to its own box only when it
-// overflows it, so neighbors keep sharing one clip.
+// overflows it, so neighbors keep sharing one clip. A styled label draws each
+// line with paint_styled_line, from the looks of its ranges; when the frame
+// arena cannot hold those, it draws as a plain label.
 @(private = "file")
 paint_label :: proc(cx: ^Context, f: ^Frame, b: ^Box, clip_px: draw.Rect, color: Color) -> Maybe(Limit) {
 	lines, has_text := label_lines(cx, f, b)
@@ -315,13 +327,50 @@ paint_label :: proc(cx: ^Context, f: ^Frame, b: ^Box, clip_px: draw.Rect, color:
 	px := lines.size * lines.scale
 	clip := clip_px
 	if lines.overflows {clip = draw.rect_intersect(clip_px, snap(draw.rect_to_target(b.rect, lines.scale)))}
+	if styled, ok := b.deco.(Styled_Text); ok {
+		base := Text_Look{color = color, underline = b.style.underline, strikethrough = b.style.strikethrough}
+		if looks := look_runs(styled.ranges, base, f.allocator); looks != nil {
+			for k in 0 ..< lines.count {paint_styled_line(cx, f, &lines, k, looks, base, clip) or_return}
+			return nil
+		}
+	}
 	for k in 0 ..< lines.count {
 		line := visible_line(&lines, k)
 		for g in line.glyphs {glyph_instance(cx, f, g, line.pen, line.baseline, px, color, clip) or_return}
 		if at, truncated := line.ellipsis.?; truncated && lines.ellipsis != nil {
 			for g in lines.ellipsis.glyphs {glyph_instance(cx, f, g, at, line.baseline, px, color, clip) or_return}
 		}
-		paint_rules(f, &b.style, line, lines.metrics, px, color, clip) or_return
+		paint_rules(f, b.style.underline, b.style.strikethrough, line.left, line.right, line.baseline, lines.metrics, px, color, clip) or_return
+	}
+	return nil
+}
+
+// Line k of a styled label. First the backgrounds of its ranges, a line box
+// tall, behind everything else on the line; then its glyphs, each in the color
+// of the range its cluster starts in, and a truncated line's ellipsis in the
+// label's own; then the underline and strikethrough of each range, in its
+// color. Neighboring cells that share a background, or share their rules and
+// color, take one rect, so a range across several clusters draws one.
+@(private = "file")
+paint_styled_line :: proc(cx: ^Context, f: ^Frame, lines: ^Label_Lines, k: int, looks: []Look_Run, base: Text_Look, clip: draw.Rect) -> Maybe(Limit) {
+	line := visible_line(lines, k)
+	px := lines.size * lines.scale
+	cells := shown_cells(lines, k, line, looks, base, f.allocator)
+	for at := 0; at < len(cells); {
+		left, right, look := next_run(cells, &at, same_background)
+		if look.background.a == 0 {continue}
+		rect := snap({{left, line.top}, {right, line.bottom}})
+		if rect.max.x > rect.min.x {emit(f, draw.rect_instance(rect, look.background), clip) or_return}
+	}
+	for g in line.glyphs {
+		glyph_instance(cx, f, g, line.pen, line.baseline, px, look_at(looks, text.Byte_Offset(g.cluster)).color, clip) or_return
+	}
+	if at, truncated := line.ellipsis.?; truncated && lines.ellipsis != nil {
+		for g in lines.ellipsis.glyphs {glyph_instance(cx, f, g, at, line.baseline, px, base.color, clip) or_return}
+	}
+	for at := 0; at < len(cells); {
+		left, right, look := next_run(cells, &at, same_rules)
+		paint_rules(f, look.underline, look.strikethrough, left, right, line.baseline, lines.metrics, px, look.color, clip) or_return
 	}
 	return nil
 }
@@ -399,6 +448,10 @@ Visible_Line :: struct {
 	pen:         f32,
 	ellipsis:    Maybe(f32), // nil unless the line is truncated
 	left, right: f32,
+	// The part of left to right that the line's own glyphs take: all of it,
+	// or a truncated line's less its ellipsis.
+	text_left, text_right: f32,
+	top, bottom: f32, // the line's box, one line height tall; not snapped
 	baseline:    f32, // a whole pixel
 }
 
@@ -407,7 +460,9 @@ Visible_Line :: struct {
 visible_line :: proc(lines: ^Label_Lines, k: int) -> (v: Visible_Line) {
 	line := lines.wrapped[k] if len(lines.wrapped) > 0 else lines.single
 	px := lines.size * lines.scale
-	v.baseline = math.round((lines.origin.y + f32(k) * lines.line_height) * lines.scale + lines.metrics.ascent)
+	v.top = (lines.origin.y + f32(k) * lines.line_height) * lines.scale
+	v.bottom = v.top + lines.line_height * lines.scale
+	v.baseline = math.round(v.top + lines.metrics.ascent)
 	glyphs := lines.run.glyphs[line.first_glyph:line.end_glyph]
 	n := len(glyphs)
 	right_to_left := n > 1 && glyphs[0].cluster > glyphs[n - 1].cluster
@@ -420,17 +475,24 @@ visible_line :: proc(lines: ^Label_Lines, k: int) -> (v: Visible_Line) {
 		v.glyphs = glyphs
 		v.left = start + align_offset(lines.align, right_to_left, (lines.room - line.width) * lines.scale)
 		v.right = v.left + line.width * lines.scale
+		v.text_left, v.text_right = v.left, v.right
 		v.pen = v.left - hang * lines.scale - glyphs[0].x_em * px
 		return
 	}
 	ellipsis_em := lines.ellipsis.width_em if lines.ellipsis != nil else 0
 	v.glyphs = kept_glyphs(glyphs, right_to_left, lines.size, lines.room - ellipsis_em * lines.size)
-	shown := ellipsis_em * lines.size
+	kept: f32
 	if len(v.glyphs) > 0 {
-		shown += (v.glyphs[len(v.glyphs) - 1].x_em + v.glyphs[len(v.glyphs) - 1].advance_em - v.glyphs[0].x_em) * lines.size
+		kept = (v.glyphs[len(v.glyphs) - 1].x_em + v.glyphs[len(v.glyphs) - 1].advance_em - v.glyphs[0].x_em) * lines.size
 	}
+	shown := ellipsis_em * lines.size + kept
 	v.left = start + align_offset(lines.align, right_to_left, (lines.room - shown) * lines.scale)
 	v.right = v.left + shown * lines.scale
+	if right_to_left {
+		v.text_left, v.text_right = v.right - kept * lines.scale, v.right
+	} else {
+		v.text_left, v.text_right = v.left, v.left + kept * lines.scale
+	}
 	// The ellipsis goes where the text would go on: after the kept glyphs, or
 	// before them in a right-to-left line.
 	if right_to_left {
@@ -458,21 +520,22 @@ align_offset :: proc(align: Text_Align, right_to_left: bool, free: f32) -> f32 {
 	return 0
 }
 
-// The underline and the strikethrough of one line, in the text's color, from
-// round(left) to round(right). Style.underline gives the rows.
+// The underline and the strikethrough, either or both, of the stretch of a
+// line from x = left to right, in `color`: from round(left) to round(right),
+// in rows that Style.underline gives.
 @(private = "file")
-paint_rules :: proc(f: ^Frame, style: ^Style, line: Visible_Line, metrics: text.Line_Metrics, px: f32, color: Color, clip: draw.Rect) -> Maybe(Limit) {
-	if !style.underline && !style.strikethrough {return nil}
-	left, right := math.round(line.left), math.round(line.right)
-	if right <= left {return nil}
+paint_rules :: proc(f: ^Frame, underline, strikethrough: bool, left, right, baseline: f32, metrics: text.Line_Metrics, px: f32, color: Color, clip: draw.Rect) -> Maybe(Limit) {
+	if !underline && !strikethrough {return nil}
+	x0, x1 := math.round(left), math.round(right)
+	if x1 <= x0 {return nil}
 	thickness := max(1, math.round(px / 14))
-	if style.underline {
-		top := line.baseline + max(1, math.round(metrics.descent / 3))
-		emit(f, draw.rect_instance({{left, top}, {right, top + thickness}}, color), clip) or_return
+	if underline {
+		top := baseline + max(1, math.round(metrics.descent / 3))
+		emit(f, draw.rect_instance({{x0, top}, {x1, top + thickness}}, color), clip) or_return
 	}
-	if style.strikethrough {
-		top := math.round(line.baseline - metrics.ascent / 3 - thickness / 2)
-		emit(f, draw.rect_instance({{left, top}, {right, top + thickness}}, color), clip) or_return
+	if strikethrough {
+		top := math.round(baseline - metrics.ascent / 3 - thickness / 2)
+		emit(f, draw.rect_instance({{x0, top}, {x1, top + thickness}}, color), clip) or_return
 	}
 	return nil
 }

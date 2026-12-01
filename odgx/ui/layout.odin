@@ -1038,9 +1038,11 @@ clamp_size :: proc(v: f32, s: Size) -> f32 {
 // clipped by their ancestors, and the Dispatch boxes with their parent links.
 // It copies what routing will need out of each box while the box is valid
 // (rect, senses, Scroll_Room, the axes it scrolls on, key context), so that
-// `route` never reads a box. What the build declared about drags is in the
-// snapshot already (Drag_Box). Each record gets its box's top left corner
-// here, not clipped, which a press on a drag source is measured from.
+// `route` never reads a box. A styled label with links records a hit box per
+// link cell in place of its own (collect_text_cells). What the build declared
+// about drags is in the snapshot already (Drag_Box). Each record gets its
+// box's top left corner here, not clipped, which a press on a drag source is
+// measured from.
 // Also fills Window_Out.regions from boxes with window
 // senses and the interactive boxes on top of them. A title bar with more than
 // MAX_HIT_REGIONS such boxes is a programmer error (assert): dropping one
@@ -1065,6 +1067,12 @@ collect :: proc(cx: ^Context, f: ^Frame) {
 		if b.senses == {} && .Disabled not_in b.flags {continue}
 		// A thumb that layout hid: nothing overflows on its axis.
 		if .Thumb in b.flags && b.rect == {} {continue}
+		overlay := f.boxes[f.layer_roots[b.layer]].id if b.layer > 0 else 0
+		// A styled label senses only through its links: their cells are its hit boxes.
+		if styled, ok := b.deco.(Styled_Text); ok {
+			collect_text_cells(cx, f, i, styled.ranges, overlay)
+			continue
+		}
 		room := b.scroll_room
 		if .Scroll in b.senses && b.flags & {.Scroll_X, .Scroll_Y} == {} && b.scrolls == {} {room = ~Scroll_Room{}}
 		// The Scroll flags add the vertical axis for a row of tabs, which moves
@@ -1072,7 +1080,7 @@ collect :: proc(cx: ^Context, f: ^Frame) {
 		axes := b.scrolls
 		if .Scroll_X in b.flags {axes += {.X}}
 		if .Scroll_Y in b.flags {axes += {.Y}}
-		append(&r.hitboxes, Hitbox{id = b.id, box = i, rect = draw.rect_intersect(b.rect, b.clip), senses = b.senses, room = room, axes = axes, layer = b.layer, overlay = f.boxes[f.layer_roots[b.layer]].id if b.layer > 0 else 0, disabled = .Disabled in b.flags})
+		append(&r.hitboxes, Hitbox{id = b.id, box = i, rect = draw.rect_intersect(b.rect, b.clip), senses = b.senses, room = room, axes = axes, layer = b.layer, overlay = overlay, disabled = .Disabled in b.flags})
 		if .Focus in b.senses {
 			scope: Id
 			for p := i; p != 0; p = f.boxes[p].parent {

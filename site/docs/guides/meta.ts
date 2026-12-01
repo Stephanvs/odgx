@@ -5,6 +5,7 @@ export default defineMeta({
   pages: [
     "layout",
     "styling",
+    "styled-text",
     "controls",
     "lists",
     "scrolling",

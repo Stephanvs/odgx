@@ -184,6 +184,8 @@ Every `ui` procedure that builds a box takes `loc` for this reason.
 
 Labels, icons, spacers, and dividers have none. They hold no state, cannot be clicked, and cost nothing between frames, so a loop can build them freely.
 
+The one exception is a [styled label with a link](/guides/styled-text#identity), which takes the pointer and so has an identity.
+
 ## Names and roles
 
 Apart from its identity, every control carries a name and a role: a `Button` called "Save", a `Switch` called "Proof marks". They are recorded in every frame together with the focus and with states such as checked, expanded, and selected.

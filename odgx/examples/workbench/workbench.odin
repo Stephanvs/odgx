@@ -2,7 +2,8 @@
 // The headless test in ../workbench_test imports this package.
 //
 // An editor-style window in the manner of Zed: custom title bar, a symbol panel
-// with a filter field over a virtualized list of 100,000 symbols, a tab bar
+// with a filter field over a virtualized list of 100,000 symbols whose rows
+// show the part of each name that the filter matched, a tab bar
 // whose tabs reorder by dragging, a document view that scrolls, a status bar,
 // and a command palette that opens on a key binding as a modal overlay.
 // Keyboard first: every command has a binding, Tab moves focus, the list and
@@ -13,6 +14,7 @@ import "core:fmt"
 import "core:mem/virtual"
 import "core:strings"
 import "odgx:host"
+import "odgx:text"
 import "odgx:ui"
 import example_style "odgx:examples"
 
@@ -250,6 +252,7 @@ symbol_panel :: proc(cx: ^ui.Context, app: ^Workbench, focus_filter: bool) {
 			selected_rect: ui.Rect // where the selected row was laid out, for a menu opened from the keyboard
 
 			focused := ui.interact(cx, {}).focused
+			needle := ui.text_field_string(&app.filter)
 			for row in app.list.visible.first ..< app.list.visible.end {
 				sym := &app.symbols[app.filtered[row]]
 				// A loop needs an id. The symbol's own id keeps hover state with
@@ -258,7 +261,15 @@ symbol_panel :: proc(cx: ^ui.Context, app: ^Workbench, focus_filter: bool) {
 				if ui.list_item(cx, selected = selected, style = list_row_style(th, selected, focused), id = int(sym.id)) {
 					s := ui.interact(cx)
 					ui.icon(cx, kind_icon(sym.kind), {text_color = kind_color(th, sym.kind)})
-					ui.label(cx, sym.name)
+					// The part of the name that the filter matched, in the accent
+					// color, as Zed's pickers show it.
+					match: [1]ui.Text_Range
+					matched: []ui.Text_Range
+					if at := strings.index(sym.name, needle); needle != "" && at >= 0 {
+						match[0] = {bytes = {text.Byte_Offset(at), text.Byte_Offset(at + len(needle))}, paint = {text_color = th.colors.text_accent}}
+						matched = match[:]
+					}
+					ui.styled_label(cx, sym.name, matched)
 					ui.spacer(cx)
 					ui.label(cx, sym.file, {text_color = th.colors.text_muted, text_size = th.metrics.text_sm})
 

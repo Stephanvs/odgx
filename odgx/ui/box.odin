@@ -590,7 +590,8 @@ divider :: proc(cx: ^Context, style: Style, loc := #caller_location) {
 // Opens a box under the innermost open box. Shared by every container.
 // Every container gets its Id here, from `id` or `loc` and the parent's Id: one
 // hash, so ids are always structural and never depend on whether some call
-// later in the block asked for state. Labels and icons get Id 0.
+// later in the block asked for state. Labels and icons get Id 0, except a
+// styled_label with a link, which derives its own the same way.
 //
 // At max_boxes or max_depth the policy on Limits applies: in release builds the
 // result is nil, the container returns false, and its `if` body, with the whole

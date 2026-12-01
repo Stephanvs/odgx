@@ -240,7 +240,15 @@ Hitbox :: struct {
 	// holds only a label). Hover and scrolls still reach it and the boxes under
 	// it, so its tooltip shows and the list it is in scrolls.
 	disabled: bool,
+	// For a cell of a styled_label's link, the tag of its range; 0 for every
+	// other hit box. A styled label has no hit box of its own: each run of a
+	// line's clusters that one tag covers is one, with the label's Id. It
+	// sits in what was padding, so that a hit box is no larger for it.
+	text_tag: Text_Tag_Index,
 }
+
+// Into Routing_Snapshot.text_tags. 0 = no tag: the hit box is no link cell.
+Text_Tag_Index :: distinct u32
 
 Focus_Stop :: struct {
 	id:    Id,
@@ -271,6 +279,7 @@ Routing_Snapshot :: struct {
 	dispatch:        [dynamic]Dispatch_Node, // pre-order: a parent comes before its children
 	handlers:        [dynamic]Handler, // in the order ui.action declared them
 	drag_boxes:      [dynamic]Drag_Box, // what drag_source and drop_target declared, one record per box, in the order the boxes first declared
+	text_tags:       [dynamic]Text_Tag, // the tags of link cells, which Hitbox.text_tag indexes; [0] is no tag, and the list is empty in a frame with no link
 	dismiss_outside: [MAX_LAYERS]Id, // per layer: the root of an open overlay that a press outside it closes; 0 = none
 	modal:           Id, // the topmost open modal dialog, a focus scope; 0 = none
 	modal_layer:     u8,
@@ -336,6 +345,7 @@ Interaction :: struct {
 	mods:                Mods,
 	held:                [Mouse_Button]Id, // press target per button, until release
 	held_senses:         [Mouse_Button]Senses, // what the press target sensed: only a target with Drag turns into a drag
+	held_tag:            [Mouse_Button]Text_Tag, // the link a press on a styled_label landed on; 0 for any other press target. The release clicks only that link
 	press_pos:           [Mouse_Button]Logical,
 	dragging:            [Mouse_Button]bool,
 	// The left press on a drag source, with the offer copied from the source
@@ -380,6 +390,15 @@ Routed :: struct {
 	hover:         [MAX_HOVER_DEPTH]Id, // under the pointer, topmost first, through the first Block
 	hover_len:     int,
 	hot:           Id, // the first entry with Hover or Click: gets the pointer cursor and hover look
+	// The link under the pointer: the topmost link cell in the hover stack,
+	// and the styled_label it belongs to. Zero = none. State, like the hover
+	// stack, and found again after every pass. While a button is held, it is
+	// the held link or nothing (see capture).
+	hover_text:    Text_Hit,
+	// The link that this frame's left click activated: the label is
+	// clicked[.Left], and the tag is the one the press landed on. Zero for a
+	// click on anything else.
+	clicked_text:  Text_Hit,
 	// The drop target that the drag in progress is over: the first box under
 	// the pointer, topmost first, that senses Drop and takes the drag's kind;
 	// 0 = none, or no drag is in progress. State, like the hover stack: the
@@ -437,16 +456,20 @@ Routed :: struct {
 // they walk every box under the pointer the same way, so "the stack" below
 // means that walk.
 //   Down    target = first in the stack with Click (or Drag). Remember it per
-//           button (ix.held). A left press on the target of the previous left
-//           press, within double_click_ms of it (by the events' own times) and
-//           within drag_threshold px of where it landed, adds one to the click
-//           count; any other press starts the count again at 1.
+//           button (ix.held), and when it is a link cell of a styled_label,
+//           the cell's tag with it (ix.held_tag). A left press on the target
+//           of the previous left press, within double_click_ms of it (by the
+//           events' own times) and within drag_threshold px of where it
+//           landed, adds one to the click count; any other press starts the
+//           count again at 1.
 //           If an overlay with Dismiss_Outside is open and the stack holds none
 //           of its boxes, set `dismissed`, consume the press, and stop here.
 //           Only the topmost such overlay is tested, so a press in a menu
 //           closes the submenu above it and not the menu.
 //   Up      released = held; clicked = held if held is still in the stack and
-//           the press never became a drag.
+//           the press never became a drag. A held link counts as in the stack
+//           only through a cell of its own tag, so a press on one link that
+//           is released on another clicks neither (clicked_text).
 //   Move    while held: drag_delta accumulates; past drag_threshold, dragging.
 //           Only a target that senses Drag becomes a drag, so a button still
 //           clicks when the pointer slips a few px during the press. The move
@@ -454,7 +477,8 @@ Routed :: struct {
 //           the deltas of one drag add up to the pointer's path.
 //           While anything is held, the stack is cut to the held box and what
 //           lies under it, and it is empty while the pointer is off the held box
-//           (capture): no other box lights up during a press or a drag.
+//           (capture): no other box lights up during a press or a drag. A held
+//           link is the cells of its tag.
 //   Scroll  A wheel notch (not `precise`) with Shift held and no sideways part
 //           is turned sideways first: {0, y} becomes {y, 0}. That happens
 //           before the target is picked, so the run goes to a box that can
@@ -677,7 +701,7 @@ route :: proc(prev: ^Routing_Snapshot, ix: ^Interaction, km: ^Keymap, input: Fra
 			if e.kind == .Focus_Lost {
 				_, in_progress := drag_in_progress(ix)
 				drag_stop(ix)
-				ix.held, ix.held_senses, ix.dragging = {}, {}, {}
+				ix.held, ix.held_senses, ix.held_tag, ix.dragging = {}, {}, {}, {}
 				ix.scroll_latch = nil
 				if in_progress {
 					taken = i + 1
@@ -704,7 +728,7 @@ route :: proc(prev: ^Routing_Snapshot, ix: ^Interaction, km: ^Keymap, input: Fra
 		}
 	}
 	hover := route_hover(prev, ix)
-	r.hover, r.hover_len, r.hot, r.drop_over = hover.hover, hover.hover_len, hover.hot, hover.drop_over
+	r.hover, r.hover_len, r.hot, r.drop_over, r.hover_text = hover.hover, hover.hover_len, hover.hot, hover.drop_over, hover.hover_text
 	return
 }
 
@@ -833,6 +857,7 @@ route_hover :: proc(snapshot: ^Routing_Snapshot, ix: ^Interaction) -> (r: Routed
 		h := &snapshot.hitboxes[st.at[k]]
 		r.hover[k] = h.id
 		if r.hot == 0 && h.senses & {.Hover, .Click} != {} {r.hot = h.id}
+		if r.hover_text == {} && h.text_tag != 0 {r.hover_text = {h.id, snapshot.text_tags[h.text_tag]}}
 	}
 	r.hover_len = st.len
 	if drag, in_progress := drag_in_progress(ix); in_progress {r.drop_over = drop_target_at(snapshot, ix.pointer, drag.item)}
@@ -928,13 +953,21 @@ holds :: proc(r: Rect, p: Logical) -> bool {
 	return p.x >= r.min.x && p.y >= r.min.y && p.x < r.max.x && p.y < r.max.y
 }
 
+// Whether a hit box of `id` with tag `tag` is under `p`: for a box, any of
+// its hit boxes, and for a styled_label, a cell of that link.
 @(private = "file")
-is_under :: proc(s: ^Routing_Snapshot, p: Logical, id: Id) -> bool {
+is_under :: proc(s: ^Routing_Snapshot, p: Logical, id: Id, tag: Text_Tag) -> bool {
 	u := under(s, p)
 	for h in under_next(&u) {
-		if h.id == id {return true}
+		if h.id == id && hit_tag(s, h) == tag {return true}
 	}
 	return false
+}
+
+// The tag of a link cell, and 0 for any other hit box.
+@(private = "file")
+hit_tag :: proc(s: ^Routing_Snapshot, h: ^Hitbox) -> Text_Tag {
+	return s.text_tags[h.text_tag] if h.text_tag != 0 else 0
 }
 
 // The hover stack: the hit boxes under a point, topmost first, as indices into
@@ -961,10 +994,11 @@ stack_at :: proc(s: ^Routing_Snapshot, p: Logical) -> (st: Stack) {
 @(private = "file")
 capture :: proc(s: ^Routing_Snapshot, stack: Stack, ix: ^Interaction) -> Stack {
 	st := stack
-	for held in ix.held {
+	for held, button in ix.held {
 		if held == 0 {continue}
 		for k in 0 ..< st.len {
-			if s.hitboxes[st.at[k]].id != held {continue}
+			h := &s.hitboxes[st.at[k]]
+			if h.id != held || hit_tag(s, h) != ix.held_tag[button] {continue}
 			cut := Stack {
 				len = st.len - k,
 			}
@@ -1019,17 +1053,18 @@ press :: proc(s: ^Routing_Snapshot, ix: ^Interaction, r: ^Routed, e: Pointer_Eve
 	target: Id
 	senses: Senses
 	box: Box_Index
+	tag: Text_Tag
 	u := under(s, e.pos)
 	for h in under_next(&u) {
 		if h.disabled {break}
 		if h.senses & {.Click, .Drag} != {} {
-			target, senses, box = h.id, h.senses, h.box
+			target, senses, box, tag = h.id, h.senses, h.box, hit_tag(s, h)
 			break
 		}
 	}
 	b := e.button
 	r.pressed[b] = target
-	ix.held[b], ix.held_senses[b], ix.press_pos[b], ix.dragging[b] = target, senses, e.pos, false
+	ix.held[b], ix.held_senses[b], ix.held_tag[b], ix.press_pos[b], ix.dragging[b] = target, senses, tag, e.pos, false
 	if b == .Left && target != 0 {ix.drag = drag_press(s, target, box, e.pos)}
 	chain := &ix.clicks
 	if b != .Left {
@@ -1048,11 +1083,12 @@ press :: proc(s: ^Routing_Snapshot, ix: ^Interaction, r: ^Routed, e: Pointer_Eve
 @(private = "file")
 release :: proc(s: ^Routing_Snapshot, ix: ^Interaction, r: ^Routed, e: Pointer_Event) {
 	b := e.button
-	held := ix.held[b]
+	held, tag := ix.held[b], ix.held_tag[b]
 	r.released[b] = held
-	if held != 0 && !ix.dragging[b] && is_under(s, e.pos, held) {
+	if held != 0 && !ix.dragging[b] && is_under(s, e.pos, held, tag) {
 		r.clicked[b] = held
 		if b == .Left {r.click_count = ix.clicks.count if ix.clicks.id == held else 1}
+		if b == .Left && tag != 0 {r.clicked_text = {held, tag}}
 	}
 	if drag, in_progress := drag_in_progress(ix); b == .Left && in_progress {
 		r.drag_release = Drag_Release{item = drag.item, target = drop_target_at(s, e.pos, drag.item)}
@@ -1083,7 +1119,7 @@ release_held_by :: proc(cx: ^Context, id: Id) {
 @(private)
 release_capture :: proc(ix: ^Interaction, button: Mouse_Button) {
 	if button == .Left {drag_stop(ix)}
-	ix.held[button], ix.held_senses[button], ix.dragging[button] = 0, {}, false
+	ix.held[button], ix.held_senses[button], ix.held_tag[button], ix.dragging[button] = 0, {}, 0, false
 }
 
 // Picks the target of a scroll at `pos` and keeps the run going (see route).
@@ -1207,20 +1243,20 @@ far :: proc(a, b: Logical, distance: f32) -> bool {
 }
 
 // Keeps hover and held state from `r`, drops everything event-derived (presses,
-// releases, clicks, drag and scroll deltas, pinch, actions, a focus move, text,
-// IME, clipboard, dismissals, window events, a drag's release, and the end of
-// the drag before): the second build pass sees no events, because each event
-// is delivered once.
+// releases, clicks, a link's click, drag and scroll deltas, pinch, actions, a
+// focus move, text, IME, clipboard, dismissals, window events, a drag's
+// release, and the end of the drag before): the second build pass sees no
+// events, because each event is delivered once.
 //
 // Held buttons and drags live in Interaction, not in Routed, so they carry over
-// by themselves; of a Routed only the hover stack and the drop target that a
-// drag is over are state. Both come from `hover`, which the caller found
-// against the layout the next pass is built on (route_hover). So a target
-// keeps reporting the drag over it in every pass, the settle check's
-// included.
+// by themselves; of a Routed only the hover stack, the link under the pointer,
+// and the drop target that a drag is over are state. They come from `hover`,
+// which the caller found against the layout the next pass is built on
+// (route_hover). So a target keeps reporting the drag over it in every pass,
+// the settle check's included.
 @(private)
 routed_quiet :: proc(r: Routed, hover: Routed) -> Routed {
-	return {hover = hover.hover, hover_len = hover.hover_len, hot = hover.hot, drop_over = hover.drop_over}
+	return {hover = hover.hover, hover_len = hover.hover_len, hot = hover.hot, hover_text = hover.hover_text, drop_over = hover.drop_over}
 }
 
 // ---------------------------------------------------------------------------

@@ -28,7 +28,7 @@
 //   system_fonts_darwin.odin
 //   system_fonts_linux.odin
 //   shape.odin                  Shaper over kb_text_shape and the icon cmap, break opportunities, shape cache
-//   lines.odin                  wrap, measure, caret and hit positions (pure)
+//   lines.odin                  wrap, measure, caret and hit positions, cluster cells (pure)
 //   glyph_cache.odin            Glyph_Key table, per-frame raster budget, glyphs made ahead
 //   atlas.odin                  pages, skyline packer, shortfalls, eviction, uploads
 //   raster_stb.odin             portable rasterizer: coverage and SDF
@@ -145,6 +145,25 @@ Line_Metrics :: struct {
 	ascent:      f32,
 	descent:     f32,
 	line_height: f32,
+}
+
+// A position in a string, counted in UTF-8 bytes: not a codepoint, a
+// cluster, or a glyph.
+Byte_Offset :: distinct u32
+
+// The bytes from `first` up to, and not including, `end`. Empty when they are
+// equal.
+Byte_Range :: struct {
+	first, end: Byte_Offset,
+}
+
+// One cluster of a line as it is drawn (see cluster_cells): the source bytes
+// it holds, and the advance its glyphs take, from x0 to x1, measured from the
+// pen of the line's first glyph. x0 <= x1. A cell is as wide as the advances
+// of its glyphs and no wider, so a mark drawn over its base widens nothing.
+Cluster_Cell :: struct {
+	bytes:  Byte_Range,
+	x0, x1: f32,
 }
 
 // ---------------------------------------------------------------------------

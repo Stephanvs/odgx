@@ -29,6 +29,7 @@
 //   input.odin    input events (the platform port), routing, focus
 //   keymap.odin   actions, key bindings, key contexts
 //   paint.odin    animation and draw-list emission
+//   styled_text.odin  labels whose byte ranges paint in their own colors and rules, and links in them
 //   theme.odin    Zed-derived theme tokens and metrics
 //   widgets.odin  buttons, text fields, lists, tabs, title bar
 //   form_controls.odin  unstyled form controls with application-owned values
@@ -91,6 +92,7 @@ Limits :: struct {
 	max_depth:       int, // open boxes; 0 = 256
 	max_slots:       int, // live State_Table entries; 0 = 16_384
 	max_instances:   int, // immediate instances per frame; 0 = 262_144
+	max_text_ranges: int, // the ranges every styled_label of one build pass keeps, together; 0 = 16_384. One label keeps at most MAX_TEXT_RANGES_PER_LABEL
 	frame_arena_mib: int, // reserve per Frame; 0 = 64. A canvas recording leaves an eighth of it free for the rest of the frame, and is cut short past that (Limit.Instances)
 }
 
@@ -102,6 +104,7 @@ Limit :: enum u8 {
 	Commands, // draw.MAX_CMDS: every retained draw takes a command of its own
 	Clips, // the draw list's clip table: an instance whose clip differs from the one before it takes an entry
 	Transforms, // a canvas's transform table, and the draw list's: a transform that differs from the one before it takes an entry
+	Text_Ranges, // the ranges of one styled_label, or of every one in a build pass (Limits.max_text_ranges). A label keeps the ranges that came before the one that did not fit, and its whole text
 }
 Limits_Hit :: distinct bit_set[Limit; u8]
 
@@ -114,6 +117,7 @@ LIMIT_MESSAGES := [Limit]string {
 	.Commands   = "ODGX: draw command limit; a frame holds draw.MAX_CMDS commands, and each retained draw takes one",
 	.Clips      = "ODGX: clip limit; a frame holds 65,535 clips, and each label that overflows its box needs one of its own",
 	.Transforms = "ODGX: transform limit; a frame and each canvas hold 65,535 transforms, and a transform that differs from the one before takes one",
+	.Text_Ranges = "ODGX: text range limit; a styled_label keeps 256 ranges, and a build pass Limits.max_text_ranges",
 }
 
 // The policy written on Limits, in one place.
@@ -190,6 +194,12 @@ Context :: struct {
 	// flag, so that every pass of the frame agrees and no later frame scrolls
 	// anything: the person can scroll the box out of view again.
 	focus_moved_frame: u64,
+	// The link under the pointer as the last pass built reported it to every
+	// styled_label (Routed.hover_text). A label returns its hovered link after
+	// it is built, so a build that draws the link's hover look from it draws
+	// it one pass late: a pass that reports another link than the pass before
+	// is not settled.
+	hover_text_reported: Text_Hit,
 }
 
 // One frame's worth of boxes and everything derived from them. Two of these
@@ -210,6 +220,7 @@ Frame :: struct {
 	scroll_adjusted: bool, // layout scrolled a box by another offset than the build sent, or found another extent or size for it than the build read (see Scroll_Record)
 	in_motion:       bool, // a tween or a cycle that this pass called still moves. The last pass built is the one shown, so its answer decides whether the frame asks for the next refresh (see motion.odin)
 	next_step:       Maybe(i64), // when the first of the stepped cycles that this pass called takes its next step; nil = none was called. The last pass's answer decides, as for in_motion
+	text_ranges:     int, // the ranges the styled labels of this pass kept, against Limits.max_text_ranges
 	deferred_glyphs: bool, // some glyphs are not drawn yet (see text.Glyph_Status): ask for another frame
 	over_limit:      Limits_Hit, // limits this frame ran into, in any of its passes
 	findings:        [dynamic]Finding, // what the checks found in this frame; empty unless Context_Desc.checks
@@ -263,8 +274,9 @@ Unsettled_Reason :: enum u8 {
 
 // The build procedure is not repeatable. A pass came out settled (it consumed
 // no input, layout confirmed every size it assumed, every rect its signals
-// reported, and every scroll offset it sent, and neither hover nor the drop
-// target that a drag is over changed),
+// reported, and every scroll offset it sent, neither hover, the link under the
+// pointer, nor the drop target that a drag is over changed, and its styled
+// labels reported the link under the pointer that the pass before did),
 // so building again from the same state has to describe the same window. The
 // check built once more, and it did not. The usual causes: work outside
 // `if !ui.settling(cx)`, a clock other than ui.now_ns, a random number, or
@@ -319,6 +331,7 @@ context_init :: proc(cx: ^Context, desc: Context_Desc) -> Error {
 	if limits.max_depth == 0 {limits.max_depth = 256}
 	if limits.max_slots == 0 {limits.max_slots = 16_384}
 	if limits.max_instances == 0 {limits.max_instances = 262_144}
+	if limits.max_text_ranges == 0 {limits.max_text_ranges = 16_384}
 	if limits.frame_arena_mib == 0 {limits.frame_arena_mib = 64}
 
 	cx^ = {
@@ -406,15 +419,17 @@ frame :: proc(cx: ^Context, input: Frame_Input, build: Build_Proc, user: rawptr)
 	// makes the presented frame consistent.
 	unsettled: bool
 	for cx.pass = 0;; cx.pass += 1 {
+		reported_other_link := cx.routed.hover_text != cx.hover_text_reported
+		cx.hover_text_reported = cx.routed.hover_text
 		run_pass(cx, build, user, build_allocator)
 		refocused, by_keyboard := resolve_focus(cx)
 		// The pass after this one scrolls the newly focused box into view. With
 		// no pass left, the frame this one asks for does.
 		if by_keyboard {cx.focus_moved_frame = cx.frame if cx.pass + 1 < MAX_PASSES else cx.frame + 1}
 		hover := route_hover(&cx.curr.routing, &cx.ix)
-		unsettled = f.consumed_input || f.size_mismatch || f.moved || f.scroll_adjusted || refocused || hover.hover_len != cx.routed.hover_len || hover.hover != cx.routed.hover || hover.drop_over != cx.routed.drop_over
+		unsettled = f.consumed_input || f.size_mismatch || f.moved || f.scroll_adjusted || refocused || reported_other_link || hover.hover_len != cx.routed.hover_len || hover.hover != cx.routed.hover || hover.hover_text != cx.routed.hover_text || hover.drop_over != cx.routed.drop_over
 		if !unsettled || cx.pass + 1 >= MAX_PASSES {
-			cx.routed.hover, cx.routed.hover_len, cx.routed.hot, cx.routed.drop_over = hover.hover, hover.hover_len, hover.hot, hover.drop_over
+			cx.routed.hover, cx.routed.hover_len, cx.routed.hot, cx.routed.hover_text, cx.routed.drop_over = hover.hover, hover.hover_len, hover.hot, hover.hover_text, hover.drop_over
 			// Out of passes: show this one, and settle in the next frame.
 			if unsettled {cx.request = true}
 			break
@@ -490,8 +505,10 @@ run_pass :: proc(cx: ^Context, build: Build_Proc, user: rawptr, build_allocator:
 		focus_order = make([dynamic]Focus_Stop, 0, max(len(cx.prev.routing.focus_order), 16), a),
 		dispatch    = make([dynamic]Dispatch_Node, 0, max(len(cx.prev.routing.dispatch), 16), a),
 		handlers    = make([dynamic]Handler, 0, max(len(cx.prev.routing.handlers), 16), a),
-		// A window with no drag source and no drop target takes no room for them.
+		// A window with no drag source and no drop target takes no room for them,
+		// and one with no link none for its tags.
 		drag_boxes  = make([dynamic]Drag_Box, 0, len(cx.prev.routing.drag_boxes), a),
+		text_tags   = make([dynamic]Text_Tag, 0, len(cx.prev.routing.text_tags), a),
 	}
 	f.layer_roots = {}
 	f.consumed_input = false
@@ -500,6 +517,7 @@ run_pass :: proc(cx: ^Context, build: Build_Proc, user: rawptr, build_allocator:
 	f.scroll_adjusted = false
 	f.in_motion = false
 	f.next_step = nil
+	f.text_ranges = 0
 
 	append(&f.boxes, Box{})
 	append(
@@ -611,7 +629,9 @@ settle_check :: proc(cx: ^Context, build: Build_Proc, user: rawptr, build_alloca
 // differently. A canvas box is described by its recording too: its items and
 // its transforms. A retained draw is its layer and its transform; the layer's
 // contents are not compared. A text run is compared by its glyphs, so a run
-// shaped again in each pass into the frame arena is the same run.
+// shaped again in each pass into the frame arena is the same run. A styled
+// label's ranges are compared one by one, in order, so ranges copied again in
+// each pass are the same ranges.
 @(private = "file")
 first_difference :: proc(a, b: []Box, a_canvases, b_canvases: []Canvas_Rec) -> (Unsettled, bool) {
 	for i in 1 ..< min(len(a), len(b)) {
@@ -619,7 +639,7 @@ first_difference :: proc(a, b: []Box, a_canvases, b_canvases: []Canvas_Rec) -> (
 		if x.id != y.id || x.parent != y.parent || x.role != y.role || x.layer != y.layer {
 			return {reason = .Structure, id = y.id, loc = y.loc}, true
 		}
-		if x.style.properties != y.style.properties || !slice.equal(x.style.shadows, y.style.shadows) || x.label != y.label || x.name != y.name || x.range_value != y.range_value || x.flags != y.flags || x.senses != y.senses || x.scroll != y.scroll || x.scrolls != y.scrolls || x.scroll_room != y.scroll_room || x.key_context != y.key_context || x.deco != y.deco {
+		if x.style.properties != y.style.properties || !slice.equal(x.style.shadows, y.style.shadows) || x.label != y.label || x.name != y.name || x.range_value != y.range_value || x.flags != y.flags || x.senses != y.senses || x.scroll != y.scroll || x.scrolls != y.scrolls || x.scroll_room != y.scroll_room || x.key_context != y.key_context || !same_decoration(x.deco, y.deco) {
 			return {reason = .Content, id = y.id, loc = y.loc}, true
 		}
 		recorded, again := a_canvases[x.canvas], b_canvases[y.canvas]
@@ -632,6 +652,21 @@ first_difference :: proc(a, b: []Box, a_canvases, b_canvases: []Canvas_Rec) -> (
 		return {reason = .Structure, id = extra.id, loc = extra.loc}, true
 	}
 	return {}, false
+}
+
+@(private = "file")
+same_decoration :: proc(a, b: Decoration) -> bool {
+	switch x in a {
+	case nil:
+		return b == nil
+	case Edit_Decoration:
+		y, ok := b.(Edit_Decoration)
+		return ok && x == y
+	case Styled_Text:
+		y, ok := b.(Styled_Text)
+		return ok && slice.equal(x.ranges, y.ranges)
+	}
+	return false
 }
 
 @(private = "file")

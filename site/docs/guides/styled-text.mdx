@@ -1,0 +1,188 @@
+---
+title: Styled text
+description: Paint byte ranges of one label in their own colors, with a background, an underline, or a line through them, layer a search highlight over syntax colors, and make a range a link that reports hover and clicks.
+---
+
+`ui.styled_label` is a label whose parts paint differently. You give it the text and a list of byte ranges, each with the paint it changes. It is laid out exactly as `ui.label` lays out the same text and style, so a range never moves a letter.
+
+```odin
+HELP :: "Read the guide or ask in the forum."
+
+help_line :: proc(cx: ^ui.Context, app: ^App) {
+	link := [1]ui.Text_Range {
+		{bytes = {9, 14}, paint = {text_color = FERN, underline = true}, tag = 1}, // "guide"
+	}
+	help := ui.styled_label(cx, HELP, link[:], {w = ui.grow(), wrap = true, cursor = .Pointer})
+	if help.clicked == 1 {app.page = .Guide}
+}
+```
+
+The word "guide" is green and underlined, the hand shows over it, and a click on it opens the page. The rest of the sentence is an ordinary label.
+
+## Ranges
+
+A `ui.Text_Range` names its bytes and what it changes.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `bytes` | `text.Byte_Range` | `first` up to, and not including, `end`, in UTF-8 bytes of the label's text. |
+| `paint.text_color` | `Maybe(ui.Color)` | The color of the letters. |
+| `paint.background` | `Maybe(ui.Color)` | A fill behind the letters, as tall as the line. |
+| `paint.underline` | `Maybe(bool)` | A line under the letters, in their color. |
+| `paint.strikethrough` | `Maybe(bool)` | A line through the letters, in their color. |
+| `tag` | `ui.Text_Tag` | 0 for plain paint. Any other value makes the range a link with that tag. |
+
+A field left out changes nothing. The label's own style gives the rest: its text color, no background, and its `underline` and `strikethrough`.
+
+The offsets count bytes, not characters. A range must start and end on a character's first byte and stay inside the text. A range that is reversed, runs past the end, or splits a character is a mistake in the program, and the label asserts. An empty range does nothing.
+
+The text and the ranges are copied when you call, so a temporary array is a fine argument.
+
+## Syntax colors and a search highlight
+
+Ranges may overlap and come in any order. They decide field by field: for each letter and each field, the last range in the list that covers the letter and sets that field wins.
+
+So ranges that set different fields layer without you merging them. Here a lexer's tokens set text colors, and the match of a search sets only a background, so the match keeps the colors of the code under it.
+
+```odin
+code_line :: proc(cx: ^ui.Context, line: string, tokens: []Token, query: string) {
+	ranges := make([dynamic]ui.Text_Range, context.temp_allocator)
+	for token in tokens {
+		append(&ranges, ui.Text_Range{
+			bytes = {text.Byte_Offset(token.first), text.Byte_Offset(token.end)},
+			paint = {text_color = SYNTAX[token.kind]},
+		})
+	}
+	if at := strings.index(line, query); query != "" && at >= 0 {
+		append(&ranges, ui.Text_Range{
+			bytes = {text.Byte_Offset(at), text.Byte_Offset(at + len(query))},
+			paint = {background = MATCH},
+		})
+	}
+	ui.styled_label(cx, line, ranges[:], {font = .Mono})
+}
+```
+
+A set field also wins over the label. A transparent background clears a background that an earlier range set, and `underline = false` takes an underline away.
+
+## What a range paints
+
+A range paints the letters whose cluster starts inside it. A cluster is what the font draws as one unit: one letter, a letter with its accents, or a ligature.
+
+| Case | What happens |
+| --- | --- |
+| A ligature, such as "fi" in the interface font | It is one cluster. It takes the look of the range its first byte is in, all of it. |
+| Right to left text | Each letter follows its own bytes, wherever it is drawn. |
+| Two ranges side by side with the same look | One background and one underline across both. |
+| A space inside a range | It gets the range's background and underline. |
+| A wrapped label | A background and rules per line. The space that hangs at the end of a line gets none. |
+| A label cut with an ellipsis | The letters it hides show nothing of their ranges. The ellipsis takes the label's own look, never a range's, and is no link. |
+
+Backgrounds are drawn behind the line, then the letters, then the rules.
+
+Ranges change paint and nothing else. The width, the height, the lines a label wraps into, and where each letter sits are those of the plain label. A range cannot change the font, the size, or the weight.
+
+The accessible name of a styled label is all of its text, as for `ui.label`. A test finds it with `uitest.find(&h, {role = .Label, name = HELP})`.
+
+## Links
+
+A range with a tag other than 0 is a link. Several ranges may share a tag, and then they are one link. `ui.styled_label` returns a `ui.Text_Signal`.
+
+| Field | Meaning |
+| --- | --- |
+| `hovered` | The tag of the link under the pointer, or 0. A state, like `Signal.hovered`. |
+| `clicked` | The tag of the link that was clicked, or 0. An event, reported once, in the first pass of the frame. |
+
+Only the links take the pointer. Each run of letters on a line that one tag covers takes it, a line tall. The plain letters of the label take none, so a press there goes to whatever lies under the label: a row reacts to it as if the label were not there.
+
+| The person | Result |
+| --- | --- |
+| Presses a link and releases on it | `clicked` is its tag. |
+| Presses a link and releases on another link, or off it | No click. |
+| Presses a plain letter and releases on a link | No click on the link. The press went to what lies under the label. |
+| Holds the button on a link and moves over another | `hovered` is 0 until the pointer is back on the pressed link. |
+
+The style's `cursor` shows over the links only, so `cursor = .Pointer` puts the hand over them and not over the rest of the text.
+
+### A hover look
+
+To underline a link only while the pointer is on it, keep the tag it reports and build its range from it.
+
+```odin
+help_line :: proc(cx: ^ui.Context, app: ^App) {
+	link := [1]ui.Text_Range {
+		{bytes = {9, 14}, paint = {text_color = FERN, underline = app.help_hovered == 1}, tag = 1},
+	}
+	help := ui.styled_label(cx, HELP, link[:], {cursor = .Pointer})
+	app.help_hovered = help.hovered
+	if help.clicked == 1 {app.page = .Guide}
+}
+```
+
+The label reports `hovered` after you built its ranges, so this build draws the look one pass late. Odgx knows that: a pass whose labels report another link under the pointer than the pass before is built again. The look shows in the frame the pointer reaches the link, and the build stays [repeatable](/concepts/frames#a-build-procedure-may-run-twice).
+
+The `hover` and `active` looks of the style still work. They follow the links, as a button's follow the button, and change the whole label.
+
+### Identity
+
+A label with a link has an identity, made from where you call it, as a container has. Give a label built in a loop an `id`, so that the links of two labels never share one.
+
+```odin
+for row in rows {
+	ui.styled_label(cx, row.text, row.links, {}, id = int(row.id))
+}
+```
+
+A label with no link has no identity and keeps no state, like a plain label.
+
+## Limits
+
+A label keeps at most 256 ranges, `ui.MAX_TEXT_RANGES_PER_LABEL`. All the labels of one build pass keep at most `Limits.max_text_ranges`, 16,384 unless you set another number in `host.Desc.limits`.
+
+Past either, the policy of every limit applies. A debug build stops with a message that names the limit. A release build keeps the ranges that came before the one that did not fit, and the whole text, and reports `.Text_Ranges` in `Frame_Result.over_limit`.
+
+## Testing
+
+A [headless test](/guides/testing) clicks a link where it is drawn and checks your state. In `.Mono` at size 10 every letter is 6 pixels wide and a line is 13 tall, so a test can say where a link is without measuring it.
+
+```odin
+help_build :: proc(cx: ^ui.Context, app: ^App) {
+	link := [1]ui.Text_Range{{bytes = {9, 14}, paint = {underline = true}, tag = 1}}
+	help := ui.styled_label(cx, HELP, link[:], {font = .Mono, text_size = 10})
+	if help.clicked == 1 {app.page = .Guide}
+}
+
+@(test)
+the_guide_link_opens_the_guide :: proc(t: ^testing.T) {
+	h: uitest.Harness
+	uitest.init(&h, {size = {400, 100}})
+	defer uitest.destroy(&h)
+	app: App
+	uitest.run(&h, &app, help_build)
+	label, _ := uitest.find(&h, {role = .Label, name = HELP})
+
+	// "guide", bytes 9 to 14, spans x = 54 to 84 from the label's left edge.
+	uitest.click_at(&h, label.rect.min + {69, 6})
+	uitest.run(&h, &app, help_build)
+	testing.expect_value(t, app.page, Page.Guide)
+}
+```
+
+With a font whose letters differ in width, read where the letters are from the glyphs in `uitest.last_draw`, or put the link at the start of the text.
+
+## What is not there
+
+| Not there | What to do |
+| --- | --- |
+| A font, a size, or a weight per range | Not built. A range changes paint only. Put text in another font in a label of its own. |
+| A link reached by the keyboard, or named to a screen reader | Not built. Give an action that a link leads to a button or a menu item too. |
+| Selecting styled text | Not built. A `ui.text_field` selects, and takes no ranges. |
+| A tooltip on one link | Read `hovered` and build a tooltip from it. |
+| A wavy underline | Not built. |
+
+## Next
+
+- [Styling](/guides/styling#text) covers the text fields of `ui.Style` that a styled label starts from.
+- [Testing](/guides/testing) covers the harness.
+- [`examples/workbench`](https://github.com/Stephanvs/odgx/blob/main/odgx/examples/workbench/workbench.odin) shows the part of each symbol's name that its filter matched.
+- [`ui/styled_text.odin`](https://github.com/Stephanvs/odgx/blob/main/odgx/ui/styled_text.odin) holds the call and the types.

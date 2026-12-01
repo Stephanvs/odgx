@@ -118,6 +118,53 @@ filter_narrows_the_list_and_arrows_move_the_selection :: proc(t: ^testing.T) {
 	testing.expect(t, list.focused)
 }
 
+// The colors of the glyphs drawn inside `rect`, in paint order.
+glyph_colors_in :: proc(r: ui.Frame_Result, rect: ui.Rect) -> []ui.Color {
+	colors := make([dynamic]ui.Color, context.temp_allocator)
+	for inst in r.draw.instances {
+		center := ui.Logical{(inst.rect[0] + inst.rect[2]) / 2, (inst.rect[1] + inst.rect[3]) / 2}
+		if inst.kind == .Glyph && center.x >= rect.min.x && center.x < rect.max.x && center.y >= rect.min.y && center.y < rect.max.y {
+			append(&colors, inst.color)
+		}
+	}
+	return colors[:]
+}
+
+// One Dark's text color and its accent color.
+TEXT :: ui.Color{0xdc, 0xe0, 0xe5, 0xff}
+ACCENT :: ui.Color{0x74, 0xad, 0xe8, 0xff}
+
+// The filter "tree_1" first matches walk_tree_13, from its sixth byte: of the
+// name's twelve glyphs, "walk_" and "3" keep the text color and "tree_1" takes
+// the accent color. With the filter emptied, the first row, parse_file_0, is
+// in the text color alone, as before the filter: eleven glyphs, since its
+// "fi" is one.
+@(test)
+a_row_shows_the_part_of_its_name_that_the_filter_matched :: proc(t: ^testing.T) {
+	f: Fixture
+	fixture_init(&f)
+	defer fixture_destroy(&f)
+	step(&f)
+	uitest.key(&f.h, "mod-p")
+	uitest.type_text(&f.h, "tree_1")
+	r := step(&f)
+	name, found := uitest.find(&f.h, {role = .Label, name = "walk_tree_13", within = .List})
+	if !testing.expect(t, found, "the first row is walk_tree_13") {return}
+	testing.expect_value(t, f.app.filtered[0], 13)
+	expect_glyph_colors(t, glyph_colors_in(r, name.rect), {TEXT, TEXT, TEXT, TEXT, TEXT, ACCENT, ACCENT, ACCENT, ACCENT, ACCENT, ACCENT, TEXT})
+
+	for _ in 0 ..< 6 {uitest.key(&f.h, "backspace")}
+	r = step(&f)
+	name, found = uitest.find(&f.h, {role = .Label, name = "parse_file_0", within = .List})
+	if !testing.expect(t, found, "the first row is parse_file_0") {return}
+	expect_glyph_colors(t, glyph_colors_in(r, name.rect), {TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT})
+}
+
+expect_glyph_colors :: proc(t: ^testing.T, got, want: []ui.Color, loc := #caller_location) {
+	if !testing.expectf(t, len(got) == len(want), "%d glyphs, want %d: %v", len(got), len(want), got, loc = loc) {return}
+	for color, i in got {testing.expectf(t, color == want[i], "glyph %d is %v, want %v", i, color, want[i], loc = loc)}
+}
+
 // In a window 152 px tall the document view is 60 px tall: it spans y = 66 to
 // 126, under the 34 px title bar and the 32 px tab bar and above the 26 px
 // status bar, right of the 300 px symbol panel. A document's page has 16 px of

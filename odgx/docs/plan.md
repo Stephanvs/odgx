@@ -351,7 +351,7 @@ Canopy's own work (tree-sitter parsing, graph layout) can run alongside from M8.
 
 **Not scheduled yet.** Each of these fits the design as it stands and waits for a caller that needs it:
 - *A drawing helper for large canvases.* The graph example carries about 150 lines of its own spatial grid, picking, and label level-of-detail. Once that code has settled inside Canopy, it can move into an optional package on top of retained layers (a sealed, spatially indexed drawing with hit keys, as one of the rejected designs proposed). Extracting it before it has a second user would be guessing.
-- *Styled text runs* (per-range color and weight) for a code preview, and a multi-line editor.
+- *A font per range of a styled label* (a weight, a size, or code inside prose) for a code preview, and a multi-line editor. `ui.styled_label` paints ranges of one label in their own colors, backgrounds, and rules, and makes tagged ranges links. A font per range changes shaping and measurement, so it would come as a call of its own beside it, and no caller of `ui.styled_label` changes.
 - *Images* (section 5, question 13).
 - *Files dropped by the OS, and a drag out of the window.* The core is ready for the first: a `ui.Drop_Event` is a drag of `ui.Drag_Std.Files` that a drop target takes like any other (section 5, question 1), and headless tests send it. No platform produces the event yet, and none hands a drag to the OS.
 - *An accessibility adapter.* Every frame already carries role, name, rect, focus, and available actions per box. The likely route is AccessKit: a C library with adapters for UI Automation, NSAccessibility, and AT-SPI behind one tree format. An Odin binding for it exists and has not been evaluated.
