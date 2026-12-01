@@ -144,7 +144,7 @@ _uniform_list_end :: proc(
 	at := cx.stack[len(cx.stack) - 1]
 	for c := f.boxes[at].first; c != 0; c = f.boxes[c].next {
 		row := &f.boxes[c]
-		if row.float != nil {continue}
+		if row.style.float != nil {continue}
 		top := clamp(row.style.margin[0], 0, rh)
 		bottom := clamp(row.style.margin[2], 0, rh - top)
 		row.style.margin[0], row.style.margin[2] = top, bottom
@@ -235,7 +235,7 @@ list_scrollbar :: proc(cx: ^Context, state: ^List_State, at: Box_Index, stride, 
 	bar := open_box(cx, look, .None, {}, "scrollbar", loc)
 	if bar == nil {return}
 	defer close_box(cx)
-	bar.float = Float_At_Point{corner}
+	bar.style.float = Float_At_Point{corner}
 	s := interact(cx, {.Hover, .Drag})
 	if s.drag_delta.y != 0 && travel > 0 {list_scroll_to(state, pos + f64(s.drag_delta.y) * scrollable / f64(travel), stride, scrollable)}
 }

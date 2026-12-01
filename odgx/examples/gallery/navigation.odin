@@ -1,5 +1,6 @@
 package gallery
 
+import "core:fmt"
 import "odgx:ui"
 
 // The example reuses the Lucide face and license shipped with the workbench.
@@ -65,6 +66,7 @@ page_tabs :: proc(cx: ^ui.Context, state: ^State) {
 			}, id = int(page)) {
 				if tab.clicked {state.page = page}
 				ui.label(cx, names[page], {font = .Ui_Semibold, text_size = 15, text_color = INK if active else MUTED})
+				if page == .Glyphs {reviewed_badge(cx, state)}
 				if page == .Summary {
 					close: ui.Signal
 					if ui.tab_close(cx, "Close summary", &close, {w = ui.px(26), h = ui.px(24), align = .Center, justify = .Center, hover = {bg = RULE}}) {
@@ -77,5 +79,23 @@ page_tabs :: proc(cx: ^ui.Context, state: ^State) {
 				}
 			}
 		}
+	}
+}
+
+// The number of display pairs marked as reviewed, in the top right corner of
+// the Glyphs tab. It is pinned there and takes no room in the tab, so the tabs
+// keep their widths while the count changes.
+@(private)
+reviewed_badge :: proc(cx: ^ui.Context, state: ^State) {
+	count := 0
+	for reviewed in state.reviewed {
+		if reviewed {count += 1}
+	}
+	if count == 0 {return}
+	if ui.h_flex(cx, {
+		w = ui.fit(min = 14), h = ui.px(14), pad = ui.pad_xy(3, 0), justify = .Center,
+		bg = FERN, float = ui.Float_Pin{top = 3, right = 0},
+	}) {
+		ui.label(cx, fmt.tprintf("%d", count), {font = .Mono, text_size = 10, text_color = PAPER})
 	}
 }

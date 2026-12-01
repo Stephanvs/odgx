@@ -3,7 +3,7 @@ title: Layout
 description: Arrange a window with rows and columns, size boxes with fixed, growing, and fitted sizes, and space their children with padding, margins, and gaps.
 ---
 
-A window is a tree of boxes. A container opens a box, its style says how large the box is and how its children flow, and the layout pass turns that into rectangles. This guide covers the containers, the four kinds of size, spacing, alignment, and clipping.
+A window is a tree of boxes. A container opens a box, its style says how large the box is and how its children flow, and the layout pass turns that into rectangles. This guide covers the containers, the four kinds of size, spacing, alignment, clipping, and boxes placed out of the flow.
 
 ```odin
 build :: proc(cx: ^ui.Context, app: ^App) {
@@ -129,6 +129,64 @@ if ui.v_flex(cx, {w = ui.px(280), h = ui.px(120), pad = ui.pad_all(12), clip = t
 
 Odgx has no general scrolling container yet. The controls that scroll do it themselves: [`ui.uniform_list`](/guides/lists) scrolls its rows, `ui.tab_bar` scrolls its strip, and a text field scrolls to keep its caret visible.
 
+## Placing a box out of the flow
+
+A box with `float` in its style leaves the flow. It takes no room in its parent, and the parent's size does not depend on it. It is still the parent's child: it paints and takes the pointer in the order it was built among its siblings, and it is clipped where they are.
+
+`ui.Float_Pin` pins a box inside its parent by insets from the parent's edges.
+
+```odin
+bell: ui.Signal
+if ui.button(cx, "Notifications", &bell, {w = ui.px(28), h = ui.px(28), align = .Center, justify = .Center}) {
+	ui.label(cx, "N")
+	if app.unread > 0 {
+		if ui.h_flex(cx, {
+			w = ui.px(14), h = ui.px(14), radius = 7, justify = .Center, bg = {168, 69, 45, 255},
+			float = ui.Float_Pin{top = -4, right = -4},
+		}) {
+			ui.label(cx, fmt.tprint(app.unread), {text_size = 9})
+		}
+	}
+}
+```
+
+The badge sits across the button's top right corner. The button is 28 pixels wide with the badge and without it.
+
+Each of the four insets is optional. An inset you leave out leaves that edge free. Any number pins the edge, and that includes 0 and negative numbers, which reach outside the parent.
+
+| On one axis | The box |
+| --- | --- |
+| Both edges pinned | Spans the space between them. The kind of its size on that axis is not used. |
+| One edge pinned | Sits at that inset, and its size gives its length. |
+| No edge pinned | Is centered in the parent, and its size gives its length. |
+
+```odin
+if ui.v_flex(cx, {w = ui.px(320), h = ui.px(app.panel_height), clip = true}) {
+	panel_rows(cx, app)
+	if app.loading {
+		// A scrim over the whole panel, and a label in its center.
+		ui.divider(cx, {bg = {0, 0, 0, 96}, float = ui.Float_Pin{top = 0, right = 0, bottom = 0, left = 0}})
+		ui.label(cx, "Loading", {float = ui.Float_Pin{}})
+	}
+	// A handle along the bottom edge that resizes the panel.
+	if ui.div(cx, {h = ui.px(6), cursor = .Resize_NS, float = ui.Float_Pin{left = 0, right = 0, bottom = 0}}) {
+		handle := ui.interact(cx, {.Hover, .Drag})
+		app.panel_height = clamp(app.panel_height + handle.drag_delta.y, 80, 600)
+	}
+}
+```
+
+A pinned box is laid out with its parent, so the handle is at the panel's new bottom edge in the frame the panel changes its height.
+
+- Insets count from the parent's rectangle, not from inside its padding.
+- `ui.pct` takes a fraction of the parent's rectangle. `ui.grow` runs from the pinned edge to the parent's other edge, or spans the parent when no edge is pinned.
+- A margin adds to the inset on its side.
+- `min` and `max` still bound the box, and the minimum wins over the maximum. A box that comes out longer or shorter than the space between two pinned edges keeps its left or top edge in place.
+- A pinned box does not move with its parent's scroll offset. Pinned inside a list, it stays in view while the rows scroll under it.
+- It is never moved to keep it inside the window.
+
+`float` takes any `ui.Float`. The other values place a box by a point, by the window, or beside another box, and they are meant for [overlays](/guides/overlays#placement). A plain box placed that way stays in its own layer and is clipped by the boxes around it, so use an overlay for a panel that has to show above everything. A plain box that names an anchor needs the anchor built before it.
+
 ## Boxes built in a loop
 
 A box that has state gets an identity from its call site. A loop runs one call site many times, so a box built per iteration passes `id`.
@@ -165,5 +223,5 @@ A frame holds at most 16,384 boxes, nested at most 256 deep. Reaching a limit us
 ## Next
 
 - [Styling](/guides/styling) covers the paint fields of the same style struct.
-- [Overlays](/guides/overlays) covers boxes that leave the flow: menus, modals, and tooltips.
+- [Overlays](/guides/overlays) covers boxes that leave the flow and paint above the window: menus, modals, and tooltips.
 - [`ui/box.odin`](https://github.com/Stephanvs/odgx/blob/main/odgx/ui/box.odin) declares `Style`, `Size`, and the containers.

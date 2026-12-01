@@ -111,7 +111,7 @@ context_menu :: proc(cx: ^Context, p: ^Popup, placement: Float, style := Style{}
 		close_box(cx)
 		return false
 	}
-	b.float = placement
+	b.style.float = placement
 	key_context(cx, CTX_MENU)
 	interact(cx, {.Focus, .Block})
 	if open.opened_frame == cx.frame {request_focus(cx, b.id, .Explicit)}
@@ -228,7 +228,7 @@ modal :: proc(cx: ^Context, p: ^Popup, placement: Float, backdrop := Style{}, st
 		close_box(cx)
 		return false
 	}
-	scrim.float = Float_Fill_Window{}
+	scrim.style.float = Float_Fill_Window{}
 	interact(cx, {.Click, .Block})
 
 	dialog := open_box(cx, style, .Dialog, {.Focus_Scope, .Dispatch}, nil, loc)
@@ -237,7 +237,7 @@ modal :: proc(cx: ^Context, p: ^Popup, placement: Float, backdrop := Style{}, st
 		close_box(cx)
 		return false
 	}
-	dialog.float = placement
+	dialog.style.float = placement
 	interact(cx, {.Block})
 	if open.opened_frame == cx.frame {request_focus(cx, dialog.id, .Autofocus)}
 	append(&cx.popups, Popup_Scope{popup = p})
@@ -369,7 +369,7 @@ tooltip :: proc(cx: ^Context, target: Id, placement: Float, delay_ms: i64, style
 		close_box(cx)
 		return false
 	}
-	b.float = placement
+	b.style.float = placement
 	return true
 }
 

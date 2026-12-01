@@ -68,11 +68,21 @@ ink_and_glyph_inspectors_update_the_same_print :: proc(t: ^testing.T) {
 	list, _ := uitest.find(&h, {role = .List})
 	if !testing.expect(t, row_visible) {return}
 	testing.expect(t, selected.rect.max.y <= list.rect.max.y)
+	_, counted := uitest.find(&h, {role = .Group, within = .Tab})
+	testing.expect(t, !counted, "no pair is reviewed yet, so the Glyphs tab shows no count")
 	if !click(t, &h, &state, {role = .Checkbox, name = "Reviewed"}) {return}
 	review, visible := uitest.find(&h, {role = .Progress_Bar, name = "Glyphs reviewed"})
 	if !testing.expect(t, visible) {return}
 	testing.expect_value(t, review.range_value.max, f32(27))
 	testing.expect_value(t, review.range_value.value, f32(1))
+	// The Glyphs tab spans 141.03 to 215.18 across and 54 to 96 down. Its count
+	// is a 14 px square pinned 3 px under its top edge, at its right edge.
+	tab, _ := uitest.find(&h, {role = .Tab, name = "Glyphs"})
+	expect_rect(t, tab, {141.03, 54, 215.18, 96})
+	badge, pinned := uitest.find(&h, {role = .Group, within = .Tab})
+	if !testing.expect(t, pinned) {return}
+	testing.expect_value(t, badge.text, "1")
+	expect_rect(t, badge, {201.18, 57, 215.18, 71})
 	if !click(t, &h, &state, {role = .Tab, name = "Type"}) {return}
 	glyph, found := uitest.find(&h, {role = .Label, name = "Zz"})
 	if !testing.expect(t, found) {return}
@@ -91,6 +101,18 @@ click :: proc(t: ^testing.T, h: ^uitest.Harness, state: ^gallery.State, query: u
 	uitest.click(h, node)
 	uitest.run(h, state, gallery.build)
 	return true
+}
+
+// `want` is the left, top, right, and bottom edge in logical px.
+@(private)
+expect_rect :: proc(t: ^testing.T, node: uitest.Node, want: [4]f32, loc := #caller_location) {
+	got := [4]f32{node.rect.min.x, node.rect.min.y, node.rect.max.x, node.rect.max.y}
+	for edge, i in got {
+		if abs(edge - want[i]) > 0.01 {
+			testing.expectf(t, false, "%v %q is at %v, want %v", node.role, node.text, got, want, loc = loc)
+			return
+		}
+	}
 }
 
 @(test)

@@ -77,9 +77,10 @@ Style_Properties :: struct {
 	dir:        Direction,
 	gap:        f32,
 	pad:        Edges,
-	margin:     Edges, // outside an in-flow child's rect; adjoining margins add
+	margin:     Edges, // outside an in-flow child's rect; adjoining margins add. Around a pinned box it adds to the insets (see Float_Pin)
 	align:      Align,
 	justify:    Justify,
+	float:      Float, // where the box sits out of the flow; nil = in the flow (see Float)
 	clip:       bool, // clip descendants to this box
 	// Paint.
 	bg:         Color, // zero = no background
@@ -197,15 +198,31 @@ Box_Flag :: enum u8 {
 }
 Box_Flags :: distinct bit_set[Box_Flag; u16]
 
-// Where a box sits when it leaves the flow. A tagged union: each placement is
-// its own variant and carries only what that placement needs, so there is no
-// anchor to forget on a point placement and no point to ignore on a scrim.
-// nil (the zero value) = in flow.
+// Where a box sits when it leaves the flow: Style.float. A tagged union: each
+// placement is its own variant and carries only what that placement needs, so
+// there is no anchor to forget on a point placement and no point to ignore on
+// a scrim. nil (the zero value) = in flow.
+//
+// Every floating box, whatever the variant:
+//   - takes no room in its parent's flow and is left out of its parent's
+//     measured size;
+//   - is laid out in the same layout as its parent, so it never lags a frame;
+//   - paints and takes the pointer in tree order among its siblings, and
+//     inherits its parent's clip (an overlay's parent is its layer's root,
+//     whose clip is the window);
+//   - sizes itself by its own Style. Percent and Grow are taken of the
+//     parent's rect for Float_Pin and of the window for every other variant.
+//
+// An overlay widget (context_menu, modal, tooltip, select_listbox) writes the
+// placement it is given into its box's style, in place of whatever `float` the
+// style it is given holds. A modal's backdrop always fills the window.
 Float :: union {
 	Float_At_Point,
 	Float_Below,
 	Float_Window_Top_Center,
 	Float_Fill_Window,
+	Float_Pin,
+	Float_Beside,
 }
 
 // Top-left at `point`, flipped or clamped to stay in the window.
@@ -213,7 +230,10 @@ Float_At_Point :: struct {
 	point: Logical, // window space
 }
 
-// Under the rect of `anchor`.
+// Under the rect of `anchor`, with their left edges in line. When it would
+// pass the window's bottom it goes above the anchor, whether or not it fits
+// there, and is then moved back inside the window. The anchor follows the rule
+// written on Float_Beside.
 Float_Below :: struct {
 	anchor: Id,
 }
@@ -223,6 +243,61 @@ Float_Window_Top_Center :: struct {}
 
 // A modal's scrim.
 Float_Fill_Window :: struct {}
+
+// Pinned inside the parent's rect by insets from the parent's edges, in
+// logical px. A nil inset (the zero value) leaves that edge free. Any number
+// pins it, zero and negative numbers included: a badge at
+// {top = -4, right = -4} reaches across the parent's corner.
+//
+// Per axis:
+//   both edges pinned  the box spans the space between them, and the kind of
+//                      its Size on that axis is not used
+//   one edge pinned    that edge of the box sits at the inset, and its Size
+//                      gives its length: Fit = its content, Fixed, Percent of
+//                      the parent's rect, Grow = up to the parent's other edge
+//   no edge pinned     the box is centered in the parent, and its Size gives
+//                      its length as above, where Grow spans the parent
+//
+// An inset places the outer edge of the box's margin, so a margin adds to the
+// inset on its side, and two pinned edges span what is left between the
+// margins, never less than zero. A growing box stops its margin short of the
+// parent's other edge, and a centered one is centered in what its margins
+// leave. The min and max of the Size then bound the length, and where they
+// disagree the minimum wins. A box that comes out longer or shorter than the
+// space between two pinned edges keeps its left (or top) edge in place, so it
+// may pass the other one.
+//
+// Insets are measured from the parent's rect, not from inside its padding, and
+// do not move with the parent's scroll offset: a pinned box stays where it is
+// while the content scrolls under it. It is never flipped or moved back into
+// the window.
+Float_Pin :: struct {
+	top, right, bottom, left: Maybe(f32),
+}
+
+// Outside the rect of the box `anchor`, on `side`, `gap` px away from it, and
+// aligned along that side: Start lines up the left (or top) edges, Center
+// centers the box on the anchor, End lines up the right (or bottom) edges, and
+// Stretch starts where the anchor does and makes the box as long as that side
+// of the anchor (a listbox as wide as its trigger). Stretch takes the place of
+// the kind of the box's Size on that axis, and the Size's min and max still
+// bound the length.
+//
+// When the box does not fit in the window on `side` and the opposite side has
+// more room, it goes there. Then it is moved back inside the window.
+//
+// The anchor needs its rect by the time the box is placed. Layout places boxes
+// layer by layer, and inside a layer in the order they are built, so an anchor
+// in a lower layer, or one built before the box in the same layer, has it. A
+// box whose anchor has no rect yet, or is not built in this frame at all, goes
+// to the window's top left corner, and a checking build reports it as an
+// Unanchored_Float.
+Float_Beside :: struct {
+	anchor: Id,
+	side:   Side,
+	align:  Align,
+	gap:    f32,
+}
 
 Canvas_Index :: distinct u32 // into Frame.canvases; 0 = not a canvas
 
@@ -244,7 +319,6 @@ Box :: struct {
 	name:        string, // accessible name; defaults to label
 	range_value: Slider_Value, // slider or progress bounds; step is for sliders, value is absent when Indeterminate
 	key_context: u64, // hashed context name; 0 = none
-	float:       Float,
 	canvas:      Canvas_Index,
 	deco:        Decoration, // selection, caret, and composition for editable text
 	slot:        ^Slot, // nil until the box registers; slots only move during eviction, after paint

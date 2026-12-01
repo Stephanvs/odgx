@@ -92,7 +92,7 @@ place_tab_scroll :: proc(f: ^Frame, bar: ^Box, size: [][2]f32, axis: int, viewpo
 	start: f32
 	for c := bar.first; c != 0; c = f.boxes[c].next {
 		child := &f.boxes[c]
-		if child.float != nil {continue}
+		if child.style.float != nil {continue}
 		start += child.style.margin[begin_edge]
 		end := start + size[c][axis]
 		if child.role == .Tab && .Selected in child.flags {

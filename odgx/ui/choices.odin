@@ -253,7 +253,7 @@ select_listbox :: proc(cx: ^Context, state: ^Select_State, style := Style{}, pla
 		return false
 	}
 	b.name = name
-	b.float = placement if placement != nil else Float_Below{anchor}
+	b.style.float = placement if placement != nil else Float_Below{anchor}
 	interact(cx, {.Block})
 	group := push_choices(cx, .Listbox, &state.value, false)
 	group.popup = state

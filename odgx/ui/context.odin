@@ -227,6 +227,7 @@ Frame_Result :: struct {
 Finding :: union {
 	Unsettled,
 	Unnamed_Control,
+	Unanchored_Float,
 }
 
 Unsettled_Reason :: enum u8 {
@@ -256,6 +257,24 @@ Unnamed_Control :: struct {
 	role: Role,
 	id:   Id,
 	loc:  runtime.Source_Code_Location,
+}
+
+Unanchored_Reason :: enum u8 {
+	Not_Built, // no box of this frame has the anchor's Id, or the Id is 0
+	Laid_Out_Later, // the anchor is built, and layout reaches it after the box that names it
+}
+
+// A box placed by an anchor (Float_Below or Float_Beside) names one that has
+// no rect to place it by, so the box was put at the window's top left corner.
+// Layout places boxes layer by layer, and inside a layer in the order they are
+// built. Build the anchor in this frame, and before the box when both are in
+// one layer, or put the box in an overlay, which is laid out after everything
+// under it. One finding is reported per such box and frame.
+Unanchored_Float :: struct {
+	reason: Unanchored_Reason,
+	anchor: Id, // the Id the placement names
+	id:     Id, // the box that names it
+	loc:    runtime.Source_Code_Location, // where that box is built
 }
 
 Build_Proc :: #type proc(cx: ^Context, user: rawptr)
@@ -373,9 +392,14 @@ frame :: proc(cx: ^Context, input: Frame_Input, build: Build_Proc, user: rawptr)
 
 	if cx.desc.checks {
 		if !unsettled {settle_check(cx, build, user, build_allocator)}
-		for &b in f.boxes[1:] {
+		for &b, i in f.boxes[1:] {
 			if b.senses >= {.Focus, .Click} && b.name == "" && b.label == "" {
 				append(&f.findings, Unnamed_Control{role = b.role, id = b.id, loc = b.loc})
+			}
+			if anchor, anchored := float_anchor(b.style.float); anchored {
+				if _, unusable := anchor_box(f, Box_Index(i + 1), anchor); unusable != nil {
+					append(&f.findings, Unanchored_Float{reason = unusable.?, anchor = anchor, id = b.id, loc = b.loc})
+				}
 			}
 		}
 	}
@@ -550,7 +574,7 @@ first_difference :: proc(a, b: []Box, a_canvases, b_canvases: []Canvas_Rec) -> (
 		if x.id != y.id || x.parent != y.parent || x.role != y.role || x.layer != y.layer {
 			return {reason = .Structure, id = y.id, loc = y.loc}, true
 		}
-		if x.style.properties != y.style.properties || !slice.equal(x.style.shadows, y.style.shadows) || x.label != y.label || x.name != y.name || x.range_value != y.range_value || x.flags != y.flags || x.senses != y.senses || x.scroll != y.scroll || x.scroll_room != y.scroll_room || x.key_context != y.key_context || x.float != y.float || x.deco != y.deco {
+		if x.style.properties != y.style.properties || !slice.equal(x.style.shadows, y.style.shadows) || x.label != y.label || x.name != y.name || x.range_value != y.range_value || x.flags != y.flags || x.senses != y.senses || x.scroll != y.scroll || x.scroll_room != y.scroll_room || x.key_context != y.key_context || x.deco != y.deco {
 			return {reason = .Content, id = y.id, loc = y.loc}, true
 		}
 		recorded, again := a_canvases[x.canvas], b_canvases[y.canvas]

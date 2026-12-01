@@ -371,6 +371,8 @@ observe_frame :: proc(h: ^Host, slot: ^Window_Slot, reasons: Frame_Reasons, r: u
 			loc = f.loc
 		case ui.Unnamed_Control:
 			loc = f.loc
+		case ui.Unanchored_Float:
+			loc = f.loc
 		}
 		seen := false
 		for site in o.finding_sites[:o.finding_count] {

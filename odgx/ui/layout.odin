@@ -19,7 +19,9 @@ import "odgx:text"
 //   2. Widths, top-down. Percent takes a share of the parent's content box. Grow
 //      children split the leftover space by weight. On overflow, Fit children
 //      shrink toward their min, widest first; a label that shrinks truncates
-//      with an ellipsis at paint time.
+//      with an ellipsis at paint time. A floating box shares with nobody: it
+//      takes Percent and Grow of its parent's rect when it is pinned in it
+//      (Float_Pin), else of the window.
 //   3. Text. Labels with style.wrap are wrapped at their final width
 //      (text.wrap); their lines go into Frame.lines.
 //   4. Heights, bottom-up: pass 1 on Y, with wrapped heights.
@@ -28,8 +30,10 @@ import "odgx:text"
 //      A scrolling box offsets its children by Box.scroll, which the scrolling
 //      widget copied in during the build (a uniform_list writes the offset
 //      inside its top row; layout never reaches back into the caller's
-//      List_State). Float boxes are placed by their anchor, then flipped to the
-//      other side or clamped to stay in the window.
+//      List_State). A box pinned in its parent goes by its insets from the
+//      parent's rect, which the scroll offset does not move. The other floating
+//      boxes are placed by their point or anchor, then flipped to the other
+//      side or clamped to stay in the window.
 //      Rects stay fractional; paint snaps them to physical pixels.
 //   7. Clips: intersect clip rects down the tree; record content extents.
 //
@@ -112,7 +116,7 @@ measure :: proc(cx: ^Context, f: ^Frame, size: [][2]f32, i: Box_Index, axis: int
 		main := axis == main_axis(&b.style)
 		count := 0
 		for c := b.first; c != 0; c = f.boxes[c].next {
-			if f.boxes[c].float != nil {continue}
+			if f.boxes[c].style.float != nil {continue}
 			outer := size[c][axis] + edge_sum(f.boxes[c].style.margin, axis)
 			content = content + outer if main else max(content, outer)
 			count += 1
@@ -141,14 +145,14 @@ measure :: proc(cx: ^Context, f: ^Frame, size: [][2]f32, i: Box_Index, axis: int
 @(private = "file")
 distribute :: proc(f: ^Frame, size: [][2]f32, i: Box_Index, axis: int, window: Logical) {
 	b := &f.boxes[i]
-	if b.float != nil || b.parent == 0 {float_size(b, size, i, axis, window)}
+	if b.style.float != nil || b.parent == 0 {float_size(f, size, i, axis, window)}
 	if b.first == 0 {return}
 	inner := size[i][axis] - pad_sum(&b.style, axis)
 
 	if axis != main_axis(&b.style) {
 		for c := b.first; c != 0; c = f.boxes[c].next {
 			child := &f.boxes[c]
-			if child.float != nil {continue}
+			if child.style.float != nil {continue}
 			s := axis_size(&child.style, axis)
 			available := inner - edge_sum(child.style.margin, axis)
 			switch s.kind {
@@ -169,7 +173,7 @@ distribute :: proc(f: ^Frame, size: [][2]f32, i: Box_Index, axis: int, window: L
 	count := 0
 	for c := b.first; c != 0; c = f.boxes[c].next {
 		child := &f.boxes[c]
-		if child.float != nil {continue}
+		if child.style.float != nil {continue}
 		if s := axis_size(&child.style, axis); s.kind == .Percent {size[c][axis] = clamp_size(s.value * inner, s)}
 		used += size[c][axis] + edge_sum(child.style.margin, axis)
 		count += 1
@@ -225,15 +229,30 @@ distribute :: proc(f: ^Frame, size: [][2]f32, i: Box_Index, axis: int, window: L
 	}
 }
 
-// A root or a floating box has no parent to share space with: Grow and Percent
-// are taken of the window, and Float_Fill_Window is the window.
+// A root or a floating box has no siblings to share space with. A box pinned
+// in its parent takes its length from the parent's, which is final by now:
+// layout walks parents first. Every other one takes Grow and Percent of the
+// window. Float_Fill_Window is the window, and a Float_Beside that stretches
+// is as long as its anchor's side.
 @(private = "file")
-float_size :: proc(b: ^Box, size: [][2]f32, i: Box_Index, axis: int, window: Logical) {
-	if _, fill := b.float.(Float_Fill_Window); fill {
+float_size :: proc(f: ^Frame, size: [][2]f32, i: Box_Index, axis: int, window: Logical) {
+	b := &f.boxes[i]
+	s := axis_size(&b.style, axis)
+	#partial switch v in b.style.float {
+	case Float_Fill_Window:
 		size[i][axis] = window[axis]
 		return
+	case Float_Pin:
+		size[i][axis] = pin_size(v, &b.style, axis, size[b.parent][axis], size[i][axis])
+		return
+	case Float_Beside:
+		if v.align == .Stretch && axis != side_axis(v.side) {
+			if anchor, unusable := anchor_box(f, i, v.anchor); unusable == nil {
+				size[i][axis] = clamp_size(size[anchor][axis], s)
+				return
+			}
+		}
 	}
-	s := axis_size(&b.style, axis)
 	#partial switch s.kind {
 	case .Grow:
 		size[i][axis] = clamp_size(window[axis], s)
@@ -242,15 +261,40 @@ float_size :: proc(b: ^Box, size: [][2]f32, i: Box_Index, axis: int, window: Log
 	}
 }
 
+// The length on `axis` of a box pinned in a parent that is `parent` long there
+// (see Float_Pin). `measured` is the length its content and its Size gave it.
+@(private = "file")
+pin_size :: proc(pin: Float_Pin, style: ^Style, axis: int, parent, measured: f32) -> f32 {
+	s := axis_size(style, axis)
+	start, end := pin_insets(pin, axis)
+	// What the insets and the margins leave of the parent. A free edge leaves all of it.
+	room := parent - edge_sum(style.margin, axis) - (start.? or_else 0) - (end.? or_else 0)
+	if start != nil && end != nil {return clamp_size(room, s)}
+	#partial switch s.kind {
+	case .Percent:
+		return clamp_size(s.value * parent, s)
+	case .Grow:
+		return clamp_size(room, s)
+	}
+	return measured
+}
+
+// The insets of a pinned box's leading and trailing edge on `axis`.
+@(private = "file")
+pin_insets :: proc(pin: Float_Pin, axis: int) -> (start, end: Maybe(f32)) {
+	if axis == 0 {return pin.left, pin.right}
+	return pin.top, pin.bottom
+}
+
 @(private = "file")
 can_grow :: proc(b: ^Box, s: Size, v: f32) -> bool {
-	return b.float == nil && s.kind == .Grow && s.value > 0 && (s.max <= 0 || v < s.max)
+	return b.style.float == nil && s.kind == .Grow && s.value > 0 && (s.max <= 0 || v < s.max)
 }
 
 @(private = "file")
 can_shrink :: proc(b: ^Box, axis: int, v: f32) -> bool {
 	s := axis_size(&b.style, axis)
-	return b.float == nil && (s.kind == .Fit || s.kind == .Grow) && v > s.min
+	return b.style.float == nil && (s.kind == .Fit || s.kind == .Grow) && v > s.min
 }
 
 // Top-down: the children of box `i` flow along its main axis from its padded,
@@ -264,8 +308,8 @@ place :: proc(f: ^Frame, size: [][2]f32, i: Box_Index, window: Logical) {
 	if b.parent == 0 {
 		b.rect = {{}, Logical(size[i])}
 		b.clip = {{}, window}
-	} else if b.float != nil {
-		b.rect = float_rect(f, b, Logical(size[i]), window)
+	} else if b.style.float != nil {
+		b.rect = float_rect(f, i, Logical(size[i]), window)
 	}
 	child_clip := draw.rect_intersect(b.clip, b.rect) if b.style.clip else b.clip
 	if b.first == 0 && b.role != .Tab_List {return}
@@ -277,7 +321,7 @@ place :: proc(f: ^Frame, size: [][2]f32, i: Box_Index, window: Logical) {
 	used: f32
 	count := 0
 	for c := b.first; c != 0; c = f.boxes[c].next {
-		if f.boxes[c].float != nil {continue}
+		if f.boxes[c].style.float != nil {continue}
 		used += size[c][main] + edge_sum(f.boxes[c].style.margin, main)
 		count += 1
 	}
@@ -303,7 +347,7 @@ place :: proc(f: ^Frame, size: [][2]f32, i: Box_Index, window: Logical) {
 	for c := b.first; c != 0; c = f.boxes[c].next {
 		child := &f.boxes[c]
 		child.clip = child_clip
-		if child.float != nil {continue}
+		if child.style.float != nil {continue}
 		margin := child.style.margin
 		pos := [2]f32{margin[3], margin[0]}
 		pos[main] += cursor
@@ -321,12 +365,16 @@ place :: proc(f: ^Frame, size: [][2]f32, i: Box_Index, window: Logical) {
 	}
 }
 
-// Where a floating box goes, flipped to the other side of its anchor point or
-// clamped so that it stays inside the window.
+// Where floating box `i` goes: by its insets inside its parent's rect when it
+// is pinned there, else by its point or anchor, flipped to the other side of
+// it or clamped so that it stays inside the window. A Float_Beside whose
+// anchor cannot be used goes where a Float_Below with no anchor goes, the
+// window's top left corner.
 @(private = "file")
-float_rect :: proc(f: ^Frame, b: ^Box, size: Logical, window: Logical) -> Rect {
+float_rect :: proc(f: ^Frame, i: Box_Index, size: Logical, window: Logical) -> Rect {
+	b := &f.boxes[i]
 	at: Logical
-	switch v in b.float {
+	switch v in b.style.float {
 	case Float_At_Point:
 		at = v.point
 		for axis in 0 ..< 2 {
@@ -343,9 +391,98 @@ float_rect :: proc(f: ^Frame, b: ^Box, size: Logical, window: Logical) -> Rect {
 	case Float_Window_Top_Center:
 		at = {(window.x - size.x) / 2, (window.y - size.y) / 5}
 	case Float_Fill_Window:
+	case Float_Pin:
+		return pin_rect(v, b.style.margin, f.boxes[b.parent].rect, size)
+	case Float_Beside:
+		if anchor, unusable := anchor_box(f, i, v.anchor); unusable == nil {at = beside_point(v, f.boxes[anchor].rect, size, window)}
 	}
 	for axis in 0 ..< 2 {at[axis] = clamp(at[axis], 0, max(window[axis] - size[axis], 0))}
 	return {at, at + size}
+}
+
+// Where a pinned box of `size` goes inside `parent`, its parent's rect (see
+// Float_Pin).
+@(private = "file")
+pin_rect :: proc(pin: Float_Pin, margin: Edges, parent: Rect, size: Logical) -> Rect {
+	at: Logical
+	for axis in 0 ..< 2 {
+		start, end := pin_insets(pin, axis)
+		before, after := margin[3], margin[1]
+		if axis == 1 {before, after = margin[0], margin[2]}
+		if leading, pinned := start.?; pinned {
+			at[axis] = parent.min[axis] + leading + before
+		} else if trailing, held := end.?; held {
+			at[axis] = parent.max[axis] - trailing - after - size[axis]
+		} else {
+			at[axis] = (parent.min[axis] + before + parent.max[axis] - after - size[axis]) / 2
+		}
+	}
+	return {at, at + size}
+}
+
+// The top left corner of a box of `size` beside `anchor` (see Float_Beside),
+// before it is moved back inside the window.
+@(private = "file")
+beside_point :: proc(v: Float_Beside, anchor: Rect, size, window: Logical) -> (at: Logical) {
+	across := side_axis(v.side)
+	along := 1 - across
+	switch v.align {
+	case .Start, .Stretch:
+		at[along] = anchor.min[along]
+	case .Center:
+		at[along] = (anchor.min[along] + anchor.max[along] - size[along]) / 2
+	case .End:
+		at[along] = anchor.max[along] - size[along]
+	}
+	before := anchor.min[across] - v.gap - size[across]
+	after := anchor.max[across] + v.gap
+	// The gap is the same on both sides, so the window's room there decides.
+	room_before := anchor.min[across]
+	room_after := window[across] - anchor.max[across]
+	if v.side == .Top || v.side == .Left {
+		at[across] = after if before < 0 && room_after > room_before else before
+	} else {
+		at[across] = before if after + size[across] > window[across] && room_before > room_after else after
+	}
+	return
+}
+
+// The axis along which `side` lies off its box: 0 for Left and Right, 1 for
+// Top and Bottom.
+@(private = "file")
+side_axis :: proc(side: Side) -> int {
+	return 0 if side == .Left || side == .Right else 1
+}
+
+// The anchor a floating box is placed by, when its placement names one.
+@(private)
+float_anchor :: proc(float: Float) -> (anchor: Id, anchored: bool) {
+	#partial switch v in float {
+	case Float_Below:
+		return v.anchor, true
+	case Float_Beside:
+		return v.anchor, true
+	}
+	return 0, false
+}
+
+// The box that `anchor` names for floating box `i` to be placed by, or why
+// there is none to use: no box of the frame has that Id, or layout reaches it
+// after `i`. Layout walks the boxes in paint order, parents first, and a box
+// in the flow gets its size and its rect when its parent is visited. So the
+// anchor has both once the box that lays it out came before `i`: its parent,
+// or itself when it floats or is a root.
+@(private)
+anchor_box :: proc(f: ^Frame, i: Box_Index, anchor: Id) -> (at: Box_Index, unusable: Maybe(Unanchored_Reason)) {
+	if anchor == 0 {return 0, .Not_Built}
+	for &other, k in f.boxes[1:] {
+		if other.id != anchor {continue}
+		at = Box_Index(k + 1)
+		by := at if other.style.float != nil || other.parent == 0 else other.parent
+		if f.boxes[by].layer < f.boxes[i].layer || (f.boxes[by].layer == f.boxes[i].layer && by < i) {return at, nil}
+		return 0, .Laid_Out_Later
+	}
+	return 0, .Not_Built
 }
 
 // The text size of a label or an icon in logical px, with the theme's default
