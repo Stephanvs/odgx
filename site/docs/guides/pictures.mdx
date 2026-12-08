@@ -51,7 +51,7 @@ Registering takes two steps. The first makes the picture's pixels, and touches n
 
 `text.Picture_Pixels` holds the picture premultiplied, as a chain of levels: the picture, then the picture at half the size, and so on down to one pixel. Making the levels is the slow part of a picture, so it happens here, where it can run on a thread of your own. Decode on a loader thread, send the pixels through a channel, and register them in the build under `if !ui.settling(cx)`. [Background work](/guides/background-work) shows the channel and the waker.
 
-`picture_create` and `picture_replace` take the pixels: on success they leave your value empty, and the text system frees the levels later, with the allocator that made them. On an error your value is as it was, and freeing it is yours.
+`picture_create` and `picture_replace` take ownership of the pixels. On success they leave your value empty, and the text system frees the levels later with the allocator that made them. On an error your value is unchanged, and you remain responsible for freeing it.
 
 `density` is how many pixels of the file make one logical pixel. An asset drawn for 200 percent takes `density = 2`, so its intrinsic size is half its pixel size.
 
@@ -96,7 +96,7 @@ ui.picture(cx, g.photo, {h = ui.px(48)})                  // 48 tall, as wide as
 ui.picture(cx, g.photo, {w = ui.grow()})                  // as wide as the parent lets it grow
 ```
 
-A picture whose height is Grow or Percent and whose width is Fit takes its width from the height of the last layout. Its first frame is built against the picture's own width, and the second pass of that frame against the height of the first, so the frame shows the right size. The frame then asks for one more, which settles and draws the same. Such a box keeps that height between frames, so it has an identity like a container: give it an `id` when you build it in a loop.
+A picture whose height is Grow or Percent and whose width is Fit takes its width from the height of the last layout. The first pass builds against the picture's own width, and the second pass builds against the height from the first, so the shown frame has the right size. The frame then asks for one more, which settles and draws the same. Because that box keeps its height between frames, it has an identity like a container, so pass an `id` when you build it in a loop.
 
 ### Fit
 
@@ -110,7 +110,7 @@ A picture whose height is Grow or Percent and whose width is Fit takes its width
 | `.Scale_Down` | `.None` when the picture fits the box, else `.Contain`. |
 | `.None` | The picture at its own size, centered, cut to the box. |
 
-The picture never paints outside its box: a fit that would put part of it outside draws only the part inside. Its edges sit on whole pixels.
+The picture never paints outside its box. A fit that would put part of it outside draws only the part inside, and its edges sit on whole pixels.
 
 ### Tint
 
@@ -130,7 +130,7 @@ ui.picture(cx, logo, {w = ui.px(16), h = ui.px(16), text_color = INK, hover = {t
 ui.picture(cx, avatar, {w = ui.px(32), h = ui.px(32), radius = 16, bg = SURFACE}, .Cover, name = user.name)
 ```
 
-A rounded picture is baked: the part that shows is resampled to the size it is drawn at, up to 1,022 pixels a side, with the corners cut out, and then drawn one pixel for one pixel. Its edge is the edge of a background with the same corners. An avatar baked once is drawn from the bake in every later frame. A box whose size changes in every frame, as in an animation, bakes again for every size.
+A rounded picture is baked. Odgx resamples the visible region to its drawn size, up to 1,022 pixels a side, cuts out the corners, and draws the result one pixel for one pixel. Its edge matches a box background with the same corners. An avatar baked once is reused in every later frame. A box whose size changes in every frame, such as during an animation, bakes again for every size.
 
 ### When it is not drawn
 
@@ -157,21 +157,21 @@ if ui.canvas(cx, {w = ui.grow(), h = ui.grow(), bg = BACKGROUND}) {
 }
 ```
 
-A canvas picture takes its size on screen from the transform, so a zoom draws it from the level that fits. Its corners stay square. It cannot go into a retained layer: where a picture sits on the atlas changes over time, and a layer's instances are written once.
+A canvas picture takes its size on screen from the transform, so a zoom draws it from the level that fits. Its corners stay square. It cannot go into a retained layer because a picture's atlas location can move across frames while a layer's instances are written once.
 
 ## Change or remove a picture
 
-`text.picture_replace` gives a picture new pixels, of any size, and keeps the handle. The next frame that draws it shows the new pixels. `text.picture_destroy` frees a picture. A handle kept after that names nothing for the life of the text system: it draws nothing, `text.picture_size` gives it no size, and `text.picture_replace` and `text.picture_destroy` answer `.Stale`. A handle never comes back for a newer picture.
+`text.picture_replace` gives a picture new pixels of any size and keeps the handle. The next frame that draws it shows the new pixels. `text.picture_destroy` frees a picture. A handle kept after that stays stale for the life of the text system. It draws nothing, `text.picture_size` returns no size, and `text.picture_replace` and `text.picture_destroy` return `.Stale`. A handle is never reused for a newer picture.
 
 ## Shrunk pictures stay sharp
 
-A picture drawn smaller than its pixels is drawn from the level that is still at least as large as it is drawn, so no more than two pixels fall on one, and a fine pattern does not shimmer. A picture squeezed much more along one axis than the other takes its level from the axis squeezed less, and can shimmer along the other.
+A picture drawn smaller than its pixels is drawn from the level that is still at least as large as it is drawn. No more than two pixels then fall on one, so a fine pattern does not shimmer. A picture squeezed much more along one axis than the other picks its level from the axis squeezed less, and can shimmer along the other.
 
-A picture drawn larger than its pixels is drawn from its largest level and blurs as it grows. Its edge keeps its color to the last pixel.
+A picture drawn larger than its pixels uses its largest level and blurs as it grows. Its edge keeps its color to the last pixel.
 
 ## How many pictures fit
 
-Pictures are drawn from the same atlas as color glyphs: by default two pages of 1,024 by 1,024 pixels. Each picture takes a page area as large as the level it is drawn from, with one pixel of border around it.
+Pictures share the color atlas with color glyphs, which defaults to two pages of 1,024 by 1,024 pixels. Each picture takes a page area equal to the level it draws from, plus a border of one pixel around it.
 
 | Shown | Takes | One page holds |
 | --- | --- | --- |
@@ -179,25 +179,25 @@ Pictures are drawn from the same atlas as color glyphs: by default two pages of 
 | 256 px pictures at 96 px | Level 1, 130 by 130 | 49 |
 | 256 px pictures at 256 px | Level 0, 258 by 258 | 9 |
 
-So fifty 96 px thumbnails of 256 px pictures fill one page, and the fiftieth opens the second. Only the pictures a frame paints take room: a picture scrolled out of view or clipped away takes none.
+So forty-nine 96 px thumbnails of 256 px pictures fill one page, and the fiftieth opens the second. Only the pictures a frame paints take room. A picture scrolled out of view or clipped away takes none.
 
-A picture that finds no room waits for the next frame, which the window asks for and which makes room by emptying the page drawn longest ago. A frame that needs more than the whole atlas draws what fits and asks for no further frame, so the window does not spin. The next frame that runs for another reason tries again.
+A picture that finds no room waits for the next frame. The window asks for that frame, and it makes room by emptying the page drawn longest ago. A frame that needs more than the whole atlas draws what fits and asks for no further frame, so the window does not spin. The next frame that runs for another reason tries again.
 
-`host.Desc` sets the size of the atlas, and the text system and the GPU device are both made from it.
+`host.Desc` sets the size of the atlas, and both the text system and the GPU device use it.
 
 | Field | Default | Range |
 | --- | --- | --- |
 | `color_atlas_pages` | 2 | 1 to 64 |
 | `color_atlas_page_size` | 1,024 | 64 to 4,096 |
 
-A page holds a level of at most its size less 2 on a side: 1,022 by default. A larger picture draws from its largest level that fits, so it shows less detail than it has. A GPU device holds every page from the start, 4 MiB for each page of 1,024.
+A page holds a level up to `(page_size - 2)` pixels on a side (1,022 by default). A larger picture draws from the largest level that fits, showing less detail than its full resolution. A GPU device allocates every page up front, 4 MiB for each page of 1,024.
 
 A frame copies at most `text.System_Desc.picture_budget_texels` pixels of pictures into the atlas, 4 million by default. A picture past that waits for the next frame, which the window asks for.
 
 ## Limits
 
-- PNG is the one decoder. Any other format arrives through `text.picture_pixels_from_rgba8`.
-- No animated pictures, no filters such as grayscale, and no color management: pixels are taken as sRGB.
+- PNG is the only built-in decoder. Any other format arrives through `text.picture_pixels_from_rgba8`.
+- No animated pictures, no filters such as grayscale, and no color management. Odgx treats pixels as sRGB.
 - Odgx keeps no cache by file name or address. Your application holds the handles.
 - `gpu.capture_list` and `gpu.reference_render` draw with the default atlas, so a headless test does too.
 

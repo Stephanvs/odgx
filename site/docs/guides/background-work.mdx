@@ -52,7 +52,7 @@ Without one of these, the host waits in the OS and the window draws nothing. Set
 Three parts make up the pattern.
 
 1. **A channel** carries the results. It belongs to your application.
-2. **A waker** tells the host that the window has something to show. It is a doorbell and carries no data.
+2. **A waker** tells the host that the window has something to show. It carries no data.
 3. **The build procedure** drains the channel.
 
 ```odin
@@ -140,7 +140,7 @@ The channel in the sample holds 256 lines. When the loader is faster than the wi
 
 ## Work in the build, once per frame
 
-A frame that consumed input is built a second time before it is shown, so that the frame on screen is never half updated. A build procedure therefore follows two rules.
+A frame that consumed input is built a second time before it is shown, so the frame on screen is never half updated. A build procedure therefore follows two rules.
 
 1. **React to input through signals and `ui.action`.** They report each event in the first pass only, so a reaction runs once.
 2. **Do work that is not a reaction to input under `if !ui.settling(cx)`.** Draining a channel and advancing a simulation are such work. `ui.settling` is true in the second pass.

@@ -3,7 +3,7 @@ title: Environment variables
 description: The ODGX environment variables that trace, capture, script, record, and hide a running program, and the format of a script.
 ---
 
-A program built on the host can be watched and driven from outside, with no change to its code. The host reads these variables once, in `host.init`.
+You can watch and drive any program built on the host from outside, with no change to its code. The host reads these variables once, in `host.init`.
 
 | Variable | Value | What the host does |
 | --- | --- | --- |
@@ -13,7 +13,7 @@ A program built on the host can be watched and driven from outside, with no chan
 | `ODGX_SCRIPT` | A file | Injects the events of a script into the first open window. |
 | `ODGX_RECORD` | A file | Writes the real input it receives, in the script format. |
 | `ODGX_HIDDEN` | `1` | Never shows a window. Windows still run frames and draw. |
-| `ODGX_SCALE` | A number | On macOS only: every window reports and draws at this scale. |
+| `ODGX_SCALE` | A number | On macOS only, every window reports and draws at this scale. |
 
 An empty value, and `0` for `ODGX_TRACE` and `ODGX_HIDDEN`, count as not set.
 
@@ -61,7 +61,7 @@ odgx: startup  first present after process start     48.40 ms, from the Software
 ODGX_CAPTURE=build/captures build/hello
 ```
 
-Every presented frame of each window is written as `<folder>/<window>-<frame>.png`, read back from what the window shows. The host creates the folder.
+The host writes every presented frame of each window as `<folder>/<window>-<frame>.png`, read back from what the window shows, and creates the folder if needed.
 
 While a capture folder is set, F12 writes the window's current frame there and does not reach your application. A program can set the folder itself with `host.Desc.capture_dir`, which enables F12 without writing every frame.
 
@@ -97,7 +97,7 @@ quit
 | `scroll <x> <y> <dx> <dy>` | Scrolls the wheel at that position. A positive `dy` scrolls the content up. |
 | `type <text>` | Types the rest of the line, as a US keyboard would. |
 | `key <chord>` | Presses and releases each keystroke of a chord: `enter`, `ctrl-s`, `ctrl-k ctrl-o`. |
-| `capture <file>` | Writes the window's presented frame as a PNG, once its queued events have run. A relative path is taken from the `ODGX_CAPTURE` folder when that is set. |
+| `capture <file>` | Writes the window's presented frame as a PNG once its queued events have run. The host resolves a relative path against `ODGX_CAPTURE` when that variable is set. |
 | `dialog <path>` | Answers the window's open file or folder dialog request with this path, as if a person chose it. |
 | `dialog-cancel` | Answers the request as if a person cancelled. |
 | `quit` | Stops the loop once the window's queued events have run, so `host.run` returns. |
@@ -146,11 +146,11 @@ The `rects` and `text` examples open their window without the host, and read `OD
 
 ## Set the scale on macOS
 
-`ODGX_SCALE=1.5` makes every window report and draw at that scale instead of its display's. It exists so that a capture can be taken at a set scale on a Retina display, and it does nothing on Windows and Linux.
+`ODGX_SCALE=1.5` makes every window report and draw at that scale instead of its display's. Use it to capture at a fixed scale on a Retina display. It does nothing on Windows and Linux.
 
 ## Build time settings
 
-Two values are set when you compile, with `-define:`:
+Set these two constants at compile time with `-define:`:
 
 | Define | Default | What it changes |
 | --- | --- | --- |

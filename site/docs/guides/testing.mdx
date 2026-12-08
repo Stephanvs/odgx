@@ -228,16 +228,17 @@ Finding by role and name is what makes these tests survive a restyle. The test a
 
 The harness turns on the checks of the UI core, and a frame that reports a finding ends the test with the call site to fix.
 
-- **A build that is not repeatable.** A settled frame is built once more, and it must describe the same window. Work outside `if !ui.settling(cx)`, a clock of your own, or a random number breaks that. See [Background work](/guides/background-work#work-in-the-build-once-per-frame).
-- **A control with no name.** A box that can be focused and clicked needs a name. So does a [scroll view that is a tab stop](/guides/scrolling#name-the-view-and-show-its-focus).
+- **A build that is not repeatable (`Unsettled`).** A settled frame is built once more, and it must describe the same window. Work outside `if !ui.settling(cx)`, a clock of your own, or a random number breaks that. See [Background work](/guides/background-work#work-in-the-build-once-per-frame).
+- **A control with no name (`Unnamed_Control`).** A box that can be focused and clicked needs a name. So does a [scroll view that is a tab stop](/guides/scrolling#name-the-view-and-show-its-focus).
+- **A float with no anchor (`Unanchored_Float`).** A box placed with `Float_Below` or `Float_Beside` whose anchor has no rectangle yet, or is not built in the frame, goes to the window's top left corner. See [Overlays](/guides/overlays).
 
-## Time
+## Control the clock
 
 The harness has a clock of its own. Each frame moves it by `frame_ms`, and `uitest.advance(&h, ms)` moves it without running a frame. Use it for a tooltip delay, a chord timeout, or a timer of your own made with `ui.request_frame_at`. Your build procedure sees the same clock through `ui.now_ns`. An [animation](/guides/animation#testing) reads that clock too, so a test knows its value in every frame.
 
 Two clicks queued before one `run` are a double click, because they carry the same time. An `advance` between them pulls them apart.
 
-## Idle
+## Assert idle state
 
 A frame result says what the window asks for next. A test can assert that a window at rest asks for nothing.
 
@@ -261,7 +262,7 @@ The harness keeps a clipboard in memory. Read it with `uitest.clipboard(&h)` aft
 
 A file dialog request waits in the harness for the test to answer. [File dialogs](/guides/dialogs#test-a-dialog) shows how.
 
-## Outlines
+## Compare frame outlines
 
 `uitest.dump_tree` writes the last frame as an indented outline, one box per line, with roles, names, rectangles, and state.
 
@@ -296,7 +297,7 @@ the_outline_starts_with_the_window :: proc(t: ^testing.T) {
 }
 ```
 
-## Pixels
+## Render and inspect pixels
 
 `uitest.last_draw` returns the draw list of the last frame, ready to render. `gpu.reference_render` draws it on the CPU, with no GPU at all, and `gpu.capture_list` draws it on a software GPU device. Both return an image you can probe or save.
 

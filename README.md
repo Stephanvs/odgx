@@ -1,7 +1,6 @@
 # odgx
-Odin based UI Framework
 
-odgx draws its UI on the GPU and runs on Windows, macOS, and Linux.
+Odgx is a GPU rendered UI framework for native apps in Odin. It runs on Windows, macOS, and Linux.
 
 ## Repository layout
 

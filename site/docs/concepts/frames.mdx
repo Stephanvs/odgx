@@ -3,7 +3,7 @@ title: Frames
 description: When odgx runs a frame, what happens inside one, why a build procedure may run twice, and how to ask for a frame yourself.
 ---
 
-A frame is one trip from your state to pixels: the host calls your build procedure, lays the result out, and paints it. The host owns the loop and decides when a window gets a frame. With nothing to do, it waits in the OS and draws nothing.
+A frame is one trip from your state to pixels. The host calls your build procedure, lays the result out, and paints it. The host owns the loop and decides when a window gets a frame. With nothing to do, it waits in the OS and draws nothing.
 
 ## When a frame runs
 
@@ -25,17 +25,17 @@ Nothing else runs a frame. An idle window sits in the OS wait with no timeout. A
 
 ## Inside a frame
 
-1. **Route.** The frame's input is resolved against the layout of the previous frame, in paint order, before your code runs. Hover, presses, clicks, scroll targets, focus moves, and key bindings are all decided here.
+1. **Route.** Before your code runs, odgx resolves the frame's input against the previous frame's layout in paint order. Hover, presses, clicks, scroll targets, focus moves, and key bindings are all decided here.
 2. **Build.** Your build procedure runs. Containers open boxes, and controls report what routing decided for them through their signals.
 3. **Lay out.** Styles become rectangles.
 4. **Settle.** If the build changed something the frame was built against, the build runs once more with no input, and only that second result is shown.
 5. **Paint.** Each box becomes instances in a draw list. The GPU backend draws that list.
 
-Routing before the build has two consequences that you can rely on. A container's signal is ready the moment the container opens, so its children can depend on it. And the order you build things in never decides which control gets a click: paint order does, so a menu drawn over a list wins without any special case.
+Routing before the build has two consequences that you can rely on. A container's signal is ready the moment the container opens, so its children can depend on it. And the order you build things in never decides which control gets a click. Paint order decides, so a menu drawn over a list wins without any special case.
 
 ## A build procedure may run twice
 
-A click changes your state partway through a build. Everything built before that line saw the old state. To never show such a half updated window, the frame is built a second time when the first pass:
+A click changes your state partway through a build. Everything built before that line saw the old state. To avoid showing a half updated window, odgx builds the frame a second time when the first pass:
 
 - consumed input, such as a click, a drag, or a scroll,
 - moved the focus,
@@ -86,7 +86,7 @@ A frame lasts until the next cause. When your application knows that more is com
 
 **At the next refresh.** `ui.request_frame(cx)` asks for another frame at the next refresh of the display, even if nothing else happens. The example above uses it while its queue still holds lines.
 
-**At a time.** `ui.request_frame_at(cx, time_ns)` asks for a frame once the frame clock reaches that time. The window sleeps until then, so waiting costs no frames. The request lasts for one frame: a build that still wants the wake asks again every time it runs, and one that no longer wants it stops asking. There is nothing to cancel.
+**At a time.** `ui.request_frame_at(cx, time_ns)` asks for a frame once the frame clock reaches that time. The window sleeps until then, so waiting costs no frames. The request lasts for one frame. A build that still wants the wake asks again every time it runs, and one that no longer wants it stops asking. There is nothing to cancel.
 
 ```odin
 SURFACE :: ui.Color{39, 39, 42, 255}
@@ -127,23 +127,23 @@ status_build :: proc(cx: ^ui.Context, status: ^Status) {
 
 Read the time with `ui.now_ns(cx)`, never from the OS clock. It is the same in both passes of a frame, so the second pass describes the same window as the first. A test that moves its own clock then moves your application with it.
 
-**From another thread.** `host.waker(&h, window)` returns a `ui.Waker` for a window, and `ui.wake(waker)` rings it from any thread. A waker is a doorbell, not a mailbox: the data travels through a channel or a queue of your own, and the frame it causes picks the data up. The [background work guide](/guides/background-work) shows the whole pattern.
+**From another thread.** `host.waker(&h, window)` returns a `ui.Waker` for a window, and `ui.wake(waker)` rings it from any thread. A waker carries no data. The data travels through a channel or a queue of your own, and the frame the waker causes picks the data up. The [background work guide](/guides/background-work) shows the whole pattern.
 
 ## Bursts of input
 
 When several events are already queued, one frame does not take them all. Routing takes the events up to and including the first discrete one: a button press or release, or a key that resolves to a binding. Before that point pointer moves merge into one, scrolls add up, and typed text joins.
 
-The host then runs the next frame at once for the rest, and presents only the last frame of the burst. Each event is routed against the result of the one before it. That is what makes typing ahead land where it was meant: a shortcut opens a palette, and the characters typed right after it go to the palette.
+The host then runs the next frame at once for the rest, and presents only the last frame of the burst. Each event is routed against the result of the one before it. That makes typing ahead land where the person meant it. A shortcut opens a palette, and the characters typed right after it go to the palette.
 
 ## Frames that are not presented
 
-Every frame ends with a hash of what it would draw. When the hash equals the one of the frame on screen, the frame is neither sent to the GPU nor presented. A pointer that moves over a part of the window with no hover look runs frames, and none of them costs a present.
+Every frame ends with a hash of what it would draw. When the hash equals the one on screen, the host skips both the GPU submit and the present. A pointer that moves over a part of the window with no hover look runs frames, and none of them costs a present.
 
 In the trace such a frame reads `present=no`.
 
 ## Animation pacing
 
-A frame caused by an animation waits for the window's own display to refresh. Two windows on two displays are paced separately, and a wake for one window gives the other no frame. A display that sends no refresh, such as one whose monitor sleeps, still animates: each frame then starts 50 ms after the last one ended.
+A frame caused by an animation waits for the window's own display to refresh. Two windows on two displays are paced separately, and a wake for one window gives the other no frame. A display that sends no refresh, such as one whose monitor sleeps, still animates, with each frame starting 50 ms after the last one ended.
 
 Input, a timer, and a wake never wait for a refresh. They run their frame at once.
 

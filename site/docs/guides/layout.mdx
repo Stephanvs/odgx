@@ -35,7 +35,7 @@ A container is an `if`. The box closes when the block ends, so a missing end can
 
 The root of a window is a column that fills the window, so boxes built at the top level of a build procedure stack from top to bottom.
 
-`h_flex` cannot be asked for `align = .Start`, because `.Start` is the zero value and reads as "not set". A row whose children sit at the top is a `div`.
+You cannot pass `align = .Start` to `h_flex`, because `.Start` is the zero value and reads as "not set". For a row whose children sit at the top, use `div`.
 
 A container returns `true`. The one exception is a frame that ran into a [limit](#limits) in a release build: the container returns `false` and its block is skipped.
 
@@ -130,7 +130,7 @@ if ui.h_flex(cx, {w = ui.grow(), h = ui.px(56), pad = ui.pad_xy(12, 6), gap = 8}
 }
 ```
 
-The row centers its children, and the count sits at the row's bottom, inside its padding. A child that leaves `align_self` out follows its parent. That is not the same as `.Start`: a child of an `h_flex` can ask for `align_self = .Start` and sit at the top, which the row itself cannot be asked for.
+The row centers its children, and the count sits at the row's bottom, inside its padding. A child that leaves `align_self` out follows its parent. That is not the same as `.Start`. A child of an `h_flex` can pass `align_self = .Start` and sit at the top, which the row itself cannot be asked for.
 
 `align_self = .Stretch` stretches one fitting child across the flow, as `align = .Stretch` on the parent stretches all of them.
 
@@ -150,7 +150,7 @@ if ui.h_flex(cx, {w = ui.grow(), h = ui.px(40), pad = ui.pad_xy(12, 0), gap = 8}
 
 ## Rows that wrap
 
-A box with `dir = .Row_Wrap` is a row that starts a new line with the child that no longer fits. `gap` is the space between the children of a line, and `line_gap` the space between two lines.
+A box with `dir = .Row_Wrap` is a row that starts a new line with the child that no longer fits. `gap` is the space between the children of a line, and `line_gap` is the space between two lines.
 
 ```odin
 if ui.div(cx, {w = ui.grow(), dir = .Row_Wrap, gap = 6, line_gap = 6}) {
@@ -189,7 +189,7 @@ The search field is at least 160 pixels wide and fills what the buttons leave of
 
 `ui.h_flex` keeps a `dir = .Row_Wrap` from its style, and centers each child in its line. A `ui.spacer` in a row that wraps takes what its line has left.
 
-**A row wraps at a width that something else decides.** Its own fitted width is the width of one line that holds every child. So in a parent that fits its content, the row is that wide and never wraps. Give the row a width, such as `w = ui.grow()` or `ui.px(n)`, or put it in a parent that has one: a row that fits its content is shrunk to the room its parent has, and breaks its lines there.
+**A row wraps at a width that something else decides.** Its own fitted width is the width of one line that holds every child. So in a parent that fits its content, the row stays that wide and never wraps. Give the row a width, such as `w = ui.grow()` or `ui.px(n)`, or put it in a parent that has one. A fitting row then shrinks to the room its parent allows and breaks its lines there.
 
 Only a row wraps. `dir` has no value for a column that wraps, because its lines would break by the heights of the children, and layout decides every width before any height.
 

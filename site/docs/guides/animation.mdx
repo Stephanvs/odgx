@@ -198,11 +198,11 @@ Some people ask their system for less motion. Odgx has a setting for it, `ui.OS_
 
 | With reduced motion | Result |
 | --- | --- |
-| `ui.tween` | Returns its target at once. Nothing moves, and no frame is asked for. |
-| `ui.cycle` | Returns 0, and no frame is asked for. |
+| `ui.tween` | Returns its target at once. Nothing moves, and `ui.tween` asks for no frame. |
+| `ui.cycle` | Returns 0 and asks for no frame. |
 | The fades of hover, press, and focus, and the fade of an opening overlay | Run as always. They change colors and move nothing. |
 
-You write nothing for it: the same build works with and without the setting. A spinner stands still under it, so say in words as well that something is going on.
+You write nothing extra for it. The same build works with and without the setting. A spinner stands still under reduced motion, so pair it with text explaining what is happening.
 
 No platform reports the setting yet, so a window runs with it off. A [headless test](/guides/testing) can turn it on.
 
@@ -230,7 +230,7 @@ A test can check all of this. `Frame_Result.next.asap` is true while something m
 
 ## Testing
 
-The [harness clock](/guides/testing#time) moves only when the test moves it, so an animation is exact in a test. This one uses the sidebar from the top of the page.
+The [harness clock](/guides/testing#control-the-clock) moves only when the test moves it, so an animation is exact in a test. This one uses the sidebar from the top of the page.
 
 ```odin
 @(test)
@@ -262,7 +262,7 @@ the_sidebar_slides_open :: proc(t: ^testing.T) {
 
 | Not there | Why |
 | --- | --- |
-| Springs | A spring keeps a velocity and only comes close to its target, so each use would need a rule for when it counts as arrived, where a curve over a duration ends at a known time. |
+| Springs | A spring keeps a velocity and only comes close to its target, so each use would need a rule for when it counts as arrived, whereas a curve over a duration ends at a known time. |
 | Implicit transitions: a style field that animates by itself when you change it | Odgx would have to keep every box's last style and own the values in between, which is state you could neither read nor reset. |
 | Layout animation: a box that glides to its new place when the layout changes | A layout would then depend on the layouts before it, and not only on what you built in this frame. |
 | Presence animation: a box that animates out by itself when you stop building it | Odgx would have to go on drawing a box your build no longer describes, so you keep building the box while its tween moves. |
@@ -284,5 +284,5 @@ the_sidebar_slides_open :: proc(t: ^testing.T) {
 - [Frames](/concepts/frames) explains when a frame runs and why a build may run twice.
 - [Styling](/guides/styling#fades) covers the fades of hover, pressed, and focused looks, which need no tween.
 - [Layout](/guides/layout#placing-a-box-out-of-the-flow) covers `ui.Float_Pin`, which places a box by insets.
-- [Testing](/guides/testing#time) covers the harness clock.
+- [Testing](/guides/testing#control-the-clock) covers the harness clock.
 - [`ui/motion.odin`](https://github.com/Stephanvs/odgx/blob/main/odgx/ui/motion.odin) holds the tween, the easings, and the cycle.
