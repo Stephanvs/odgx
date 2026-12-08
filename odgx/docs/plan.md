@@ -72,7 +72,7 @@ Output is premultiplied, with blend `ONE, INV_SRC_ALPHA`, into a UNORM target. B
 
 | OS | Layer | What it provides |
 | --- | --- | --- |
-| Windows | Odgx's own Win32 layer on `core:sys/windows`, plus small bindings Odin lacks: `imm32` (6 functions), the display's vertical-blank wait (`gdi32`, 4 functions), and, in `gpu`, DirectComposition (3 interfaces) | Custom frame (`WM_NCCALCSIZE`). `WM_NCHITTEST` answered from the published hit regions, including `HTMAXBUTTON` for Windows 11 snap layouts. Per-monitor-v2 DPI and `WM_DPICHANGED`. IME through `WM_IME_*` and `ImmSetCompositionWindow` / `ImmSetCandidateWindow`. A wake event plus `MsgWaitForMultipleObjects`, with a high-resolution waitable timer for its timeout. A `USER_TIMER_MINIMUM` timer during size and move loops. Dark-mode attribute. Window cloaking until the first frame. |
+| Windows | Odgx's own Win32 layer on `core:sys/windows`, plus small bindings Odin lacks: `imm32` (6 functions), the display's vertical-blank wait (`gdi32`, 4 functions), and, in `gpu`, DirectComposition (3 interfaces) | Custom frame (`WM_NCCALCSIZE`). `WM_NCHITTEST` answered from the published hit regions, including `HTMAXBUTTON` for Windows 11 snap layouts. Per-monitor-v2 DPI and `WM_DPICHANGED`. IME through `WM_IME_*`, `ImmSetCompositionWindow`, and `ImmSetCandidateWindow`. A wake event plus `MsgWaitForMultipleObjects`, with a high-resolution waitable timer for its timeout. A `USER_TIMER_MINIMUM` timer during size and move loops. Dark-mode attribute. Window cloaking until the first frame. |
 | macOS | Its own AppKit layer on `vendor:darwin` | `NSWindow` with a full-size content view and transparent title bar, traffic lights inset into the app's bar. An `NSView` subclass backed by `CAMetalLayer` that implements `NSTextInputClient` from the published IME state. A `CFRunLoopSource` for wake. Live-resize redraws. |
 | Linux | SDL3 (system library, `vendor:sdl3`) behind the same interface | Wayland and X11, fractional scaling, text-input-v3 and XIM, xkb, clipboard, `SDL_SetWindowHitTest` answered from the published hit regions, an OpenGL context, `SDL_PushEvent` for wake. |
 
@@ -132,7 +132,7 @@ Color emoji, ClearType, and hinting are not in the first renderer. The RGBA atla
 - **During the Windows modal resize loop.** `WM_ENTERSIZEMOVE` starts a `USER_TIMER_MINIMUM` timer. `WM_SIZE`, `WM_TIMER`, and `WM_PAINT` call `on_modal_tick`, which runs the host's normal `tick`: the resized window renders at its new size and presents before the message handler returns. Animations and background work keep flowing while the user drags.
   - Frames never nest. `pump` is never called from a frame, and window actions run after the frame. If a tick still arrives while one is running (a build procedure opened a native dialog, which pumps messages), it does no work: it marks the windows due and returns, and the outer loop picks them up. The file dialog of `dialog_open` is not such a case: `pump` shows it between frames.
   - macOS live resize calls the same tick from the view's resize and draw callbacks.
-- **Waking from a background thread.** `ui.wake(waker)` sets the window's bit in an atomic mask and calls `platform.wake` (`SetEvent`). It is a doorbell, not a mailbox: the data travels in the application's own channel, and the next frame drains a bounded amount of it.
+- **Waking from a background thread.** `ui.wake(waker)` sets the window's bit in an atomic mask and calls `platform.wake` (`SetEvent`). It signals the host without carrying data. Data travels in the application's own channel, and the next frame drains a bounded amount of it.
 
 **Rejected, why, and the cost of being wrong.**
 - *An app-owned loop.* It would still have to re-enter during resize: two entry paths, and a nesting hazard.
@@ -149,31 +149,26 @@ Color emoji, ClearType, and hinting are not in the first renderer. The RGBA atla
 The repository root holds no build configuration. Each project owns its folder and its toolchain files.
 
 ```
-canopy/                         repository root
-├─ web/                         the website (exists)
-├─ odgx/                     the UI library; extractable as-is into its own repository
-│  ├─ README.md
-│  ├─ draw/                     pixels: geometry, color, Instance, List, retained layers, camera
-│  ├─ docs/                     this plan and the rationale
-│  ├─ text/                     fonts, shaping, glyph cache, atlas, rasterizers
-│  │  └─ fonts/                 IBM Plex Sans, Lilex, and their licenses
-│  ├─ ui/                       immediate-mode layout, interaction, controls, and paint
-│  ├─ platform/                 Win32, AppKit, SDL3 (one file set per OS, by build tag)
-│  ├─ gpu/                      D3D11, Metal, GL backends
-│  │  └─ shaders/               ui.hlsl (+ ui_vs.dxbc, ui_ps.dxbc, ui.hash), ui.metal (+ ui.metallib, ui_metal.hash), ui.glsl
-│  ├─ host/                     the loop and the wiring
-│  ├─ uitest/                   the headless harness
-│  ├─ examples/                 rects, text, hello, workbench, graph_view, gallery, and their application styles
-│  │                            headless tests hello_test, workbench_test, graph_view_test, gallery_test
-│  ├─ tests/                    draw, text, text_render, ui, gpu, platform, host
-│  │                            (goldens under tests/gpu/golden/<backend>/ and tests/text_render/golden/<backend>/)
-│  └─ tools/task/               task.odin: check | test | examples | shaders | goldens | compare
-└─ app/                         the Canopy application, not started; uses odgx only through the collection
+odgx/                           repository root
+├─ README.md
+├─ site/                        the website and documentation
+└─ odgx/                        the UI library
    ├─ README.md
-   ├─ src/                      main, plus domain packages: repo/ (git, tree-sitter), graph/, workbench/
-   ├─ vendor/tree-sitter/       C sources and the script that builds the static library
-   ├─ tests/
-   └─ tools/task/
+   ├─ draw/                     pixels: geometry, color, Instance, List, retained layers, camera
+   ├─ docs/                     this plan and the rationale
+   ├─ text/                     fonts, shaping, glyph cache, atlas, rasterizers
+   │  └─ fonts/                 IBM Plex Sans, Lilex, and their licenses
+   ├─ ui/                       immediate-mode layout, interaction, controls, and paint
+   ├─ platform/                 Win32, AppKit, SDL3 (one file set per OS, by build tag)
+   ├─ gpu/                      D3D11, Metal, GL backends
+   │  └─ shaders/               ui.hlsl (+ ui_vs.dxbc, ui_ps.dxbc, ui.hash), ui.metal (+ ui.metallib, ui_metal.hash), ui.glsl
+   ├─ host/                     the loop and the wiring
+   ├─ uitest/                   the headless harness
+   ├─ examples/                 rects, text, hello, workbench, graph_view, gallery, open_folder, and their styles
+   │                            headless tests hello_test, workbench_test, graph_view_test, gallery_test
+   ├─ tests/                    draw, text, text_render, ui, gpu, platform, host
+   │                            (goldens under tests/gpu/golden/<backend>/ and tests/text_render/golden/<backend>/)
+   └─ tools/task/               task.odin: check | test | examples | shaders | goldens | compare
 ```
 
 ### 2.2 Packages
@@ -207,13 +202,13 @@ odin build examples/workbench -collection:odgx=. -o:speed -subsystem:windows -ou
 
 The tool is `tools/task`, not `tools/build`: `odin run` names its executable after the package directory, and on macOS and Linux an executable called `build` would collide with the `build/` output directory.
 
-From `app/`, once it exists:
+From a downstream application that includes this repository as a git submodule:
 
 ```
-odin build src -collection:odgx=vendor/odgx/odgx -collection:canopy=src -o:speed -subsystem:windows -out:build/canopy.exe
+odin build src -collection:odgx=vendor/odgx/odgx -o:speed -subsystem:windows -out:build/app.exe
 ```
 
-`tools/task` is an Odin program, so the same task runner works on every OS with no shell scripts. On macOS Odin is built from source, and its `kb_text_shape` and `stb` libraries with it. Linux additionally runs `vendor/kb_text_shape/src/build_unix.sh` and `vendor/stb/src/build_stb.sh` once (the Odin release does not ship those static libraries for Linux). `tools/linux/` holds a Nix shell with the whole Linux toolchain, a script that builds Odin and those two libraries, and `headless.sh`, which runs a command under Xvfb or a headless weston. [CONTRIBUTING.md](../CONTRIBUTING.md) has the steps for both.
+`tools/task` is an Odin program, so the same task runner works on every OS with no shell scripts. On macOS Odin is built from source, along with its `kb_text_shape` and `stb` libraries. On Linux, also run `vendor/kb_text_shape/src/build_unix.sh` and `vendor/stb/src/build_stb.sh` once (the Odin release does not ship those static libraries for Linux). `tools/linux/` holds a Nix shell with the Linux toolchain, a script that builds Odin and those two libraries, and `headless.sh`, which runs a command under Xvfb or headless weston. [CONTRIBUTING.md](../CONTRIBUTING.md) has the steps for both.
 
 ---
 
@@ -244,7 +239,7 @@ Windows first. Each milestone ends in something a person or an agent can run and
   - M6: resting the pointer on the maximize button shows the Windows 11 snap layouts. A test checks only that the button answers `HTMAXBUTTON`.
   - M7: text stays sharp after a window is dragged from a 100 percent to a 150 percent monitor, and a continuous resize shows no black or stale edges.
   - M9: a real device loss. Recovery is tested with simulated losses only, because a driver reset would hit every program on the machine.
-  - The Windows folder dialog, which no test shows because it would appear on the desktop. One step: from `app/`, run `odin run tools/task -collection:canopy=src -collection:odgx=vendor/odgx/odgx -out:build/task.exe -- build`, start `build/canopy.exe --sample 2000`, press Ctrl+O, and check that the graph stays drawn when the dialog is dragged over it, that choosing this repository's folder loads it, that Ctrl+O and Cancel leave the graph as it was, and that with the dialog open again `taskkill /im canopy.exe` from another terminal ends the program at once and takes the dialog with it. The tests run the same path with a loop in place of `Show`. `tests/platform/dialog_desktop`, which the task runner does not run, runs the real dialog on a desktop of its own that nobody sees, and checks that its loop runs the modal timer and that a close of the owner, `dialog_close`, and `destroy` from a frame end it. So this step checks what neither can: that the dialog draws over a window that keeps drawing, that a chosen folder comes back as its path, and that `taskkill` reaches it. To rerun that program from `odgx/`: `odin build tests/platform/dialog_desktop -collection:odgx=. -out:build/dialog_desktop.exe`, then `build/dialog_desktop.exe`, which prints PASS or FAIL.
+  - The Windows folder dialog, which no test shows because it would appear on the desktop. One step: from `odgx/`, run `odin run examples/open_folder -collection:odgx=. -out:build/open_folder.exe`, press Ctrl+O, and check that the window stays drawn when the dialog is dragged over it, that choosing a folder shows its path, that Ctrl+O and Cancel show `Cancelled`, and that with the dialog open again `taskkill /im open_folder.exe` from another terminal ends the program at once and takes the dialog with it. The tests run the same path with a loop in place of `Show`. `tests/platform/dialog_desktop`, which the task runner does not run, runs the real dialog on a desktop of its own that nobody sees, and checks that its loop runs the modal timer and that a close of the owner, `dialog_close`, and `destroy` from a frame end it. So this step checks what neither can: that the dialog draws over a window that keeps drawing, that a chosen folder comes back as its path, and that `taskkill` reaches it. To rerun that program from `odgx/`: `odin build tests/platform/dialog_desktop -collection:odgx=. -out:build/dialog_desktop.exe`, then `build/dialog_desktop.exe`, which prints PASS or FAIL.
 - Decided by the owner on 2026-11-18: text from the portable rasterizer is crisp enough at 100 percent, so M2b is not built. The comparison was the specimen next to the same strings drawn through DirectWrite the way Zed draws them, at 100 and at 150 percent. DirectWrite is visibly crisper at 12 and 14 px at 100 percent, and the two are close at 150 percent.
 - Decided by the owner on 2026-11-18: the first frame does not wait for the hardware device. It is drawn on the software device (section 6, item 9).
 
@@ -349,10 +344,8 @@ On Linux these hold as well:
 | M10 | Built on 2026-11-25. macOS: the AppKit platform, the Metal backend, `ui.metal`. The Japanese input method waits for a person | Examples run; Metal goldens pass, and Metal captures agree with the reference renderer; Japanese IME works |
 | M11 | Built on 2026-11-25. Linux: the SDL3 platform, the GL 3.3 backend, the vendor libraries built, a Nix shell for the toolchain | Examples run on Wayland (GNOME) and X11; goldens pass on llvmpipe, and its captures agree with the reference renderer. Met under Xvfb and a headless weston; GNOME waits for a person |
 
-Canopy's own work (tree-sitter parsing, graph layout) can run alongside from M8. It has not started, and it is not listed here.
-
 **Not scheduled yet.** Each of these fits the design as it stands and waits for a caller that needs it:
-- *A drawing helper for large canvases.* The graph example carries about 150 lines of its own spatial grid, picking, and label level-of-detail. Once that code has settled inside Canopy, it can move into an optional package on top of retained layers (a sealed, spatially indexed drawing with hit keys, as one of the rejected designs proposed). Extracting it before it has a second user would be guessing.
+- *A drawing helper for large canvases.* The graph example carries about 150 lines of its own spatial grid, picking, and label level-of-detail. Once that code has settled inside an application, it can move into an optional package on top of retained layers (a sealed, spatially indexed drawing with hit keys, as one of the rejected designs proposed). Extracting it before it has a second user would be guessing.
 - *A font per range of a styled label* (a weight, a size, or code inside prose) for a code preview, and a multi-line editor. `ui.styled_label` paints ranges of one label in their own colors, backgrounds, and rules, and makes tagged ranges links. A font per range changes shaping and measurement, so it would come as a call of its own beside it, and no caller of `ui.styled_label` changes.
 - *Files dropped by the OS, and a drag out of the window.* The core is ready for the first: a `ui.Drop_Event` is a drag of `ui.Drag_Std.Files` that a drop target takes like any other (section 5, question 1), and headless tests send it. No platform produces the event yet, and none hands a drag to the OS.
 - *An accessibility adapter.* Every frame already carries role, name, rect, focus, and available actions per box. The likely route is AccessKit: a C library with adapters for UI Automation, NSAccessibility, and AT-SPI behind one tree format. An Odin binding for it exists and has not been evaluated.
@@ -491,7 +484,7 @@ Each pass is a loop over a pre-order index list, with no recursion.
 **14. Errors.**
 - *Values the caller handles:*
   - startup: `host.Error`, a `#shared_nil` union of `platform.Error`, `gpu.Error`, `text.Error`, `ui.Error`, and `host.Script_Error` (no display, no adapter, a window or swap chain that fails, out of memory, a `ODGX_SCRIPT` that cannot be read or parsed);
-  - `text.Error` from loading fonts (only a corrupt embedded font fails; missing system fallbacks are listed in `Font_Set.missing`), and `Out_Of_Memory` from `text.system_init`, also when an allocation fails while the shaper parses a font;
+  - `text.Error` from loading fonts (only a corrupt embedded font fails; missing system fallbacks are listed in `Font_Set.missing`), and `Out_Of_Memory` from `text.system_init`, including when an allocation fails while the shaper parses a font;
   - `ui.Keymap_Error` from a chord that does not parse (keymaps may come from user files);
   - `draw.Error` from creating a retained layer;
   - `text.Picture_Error` from decoding, registering, replacing, or destroying a picture: a size or a PNG past its limits, a full picture table, a handle that names no live picture; every failure leaves things as they were;

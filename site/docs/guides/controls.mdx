@@ -69,7 +69,7 @@ swatch :: proc(cx: ^ui.Context, color: ui.Color, id: ui.Id_Source) -> bool {
 }
 ```
 
-A container that never asks is invisible to the pointer, so it does not swallow clicks meant for what is under it.
+A container that never calls `ui.interact` is invisible to the pointer, so it does not swallow clicks meant for what is under it.
 
 ## The controls by task
 
@@ -126,7 +126,7 @@ if field.submitted {
 }
 ```
 
-The second argument is the placeholder and the third is the name. A field with no name takes its placeholder as its name.
+The argument after the field is the placeholder, and the one after that is the name. A field with no name takes its placeholder as its name.
 
 The field handles pointer selection, a double click on a word, moves by character and by word, the clipboard, undo and redo, and the composition of an input method. On macOS the word and line keys follow the Mac conventions.
 
@@ -303,7 +303,7 @@ While the list is open, the highlight moves without changing `value`. Read it fr
 
 `ui.slider` borrows a `^f32` and a `ui.Slider_Range`: `min`, `max`, and a positive `step`. A press or a drag maps the width of the control onto the range. The arrow keys move one step, Page Up and Page Down move ten, and Home and End go to the ends.
 
-You draw the track and the thumb as children. The sample uses two growing rules around a fixed thumb.
+You draw the track and the thumb as children. The sample uses two growing track segments around a fixed thumb.
 
 ```odin
 bounds := ui.Slider_Range{min = 24, max = 60, step = 2}

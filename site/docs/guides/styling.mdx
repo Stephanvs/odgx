@@ -86,7 +86,7 @@ if ui.div(cx, {bg = PAPER, pad = ui.pad_all(8), opacity = 0.5}) {
 
 Opacities multiply down the tree: a box at 0.5 inside a box at 0.5 paints at 0.25. Each thing drawn is faded once, by the product. So children that overlap show through each other. A faded box is not drawn alone and then faded as a whole. GPUI's `opacity` does the same.
 
-Opacity changes paint and nothing else. A box at 0 is still laid out, hovered, and clicked: to take a control away, do not build it. A drag preview with an opacity shows at once, translucent from its first frame, and does not fade in as an overlay does.
+Opacity changes paint and nothing else. A box at 0 is still laid out, hovered, and clicked. To remove a control, do not build it. A drag preview with an opacity shows at once, translucent from its first frame, and does not fade in as an overlay does.
 
 ## Text
 
@@ -124,7 +124,7 @@ ui.label(cx, "12 of 40", {w = ui.grow(), text_align = .End})
 | One line | Its text. |
 | Wrapped | Each line on its own, without the space that hangs at its end. |
 | Cut with an ellipsis | The text it keeps and the ellipsis. |
-| Wider than the box | Nothing moves: the line starts at the box's start edge. |
+| Wider than the box | Nothing shifts. The line starts at the box's start edge. |
 
 `.Start` and `.End` follow the reading direction. Hebrew or Arabic text starts at the box's right edge, so `.Start` puts it on the right and `.End` on the left. A line that mixes directions is not supported.
 
@@ -132,7 +132,7 @@ A text field keeps its text at the start, where its caret and selection are, wha
 
 ### Underline and strikethrough
 
-`underline` draws a line under the text and `strikethrough` one through it, in the text's color. A wrapped label gets a line per line of text. A line cut with an ellipsis is underlined to the end of the ellipsis.
+`underline` draws a line under the text and `strikethrough` draws one through it, in the text's color. A wrapped label gets a line per line of text. A line cut with an ellipsis is underlined to the end of the ellipsis.
 
 ```odin
 ui.label(cx, "$40", {strikethrough = true, text_color = MUTED})

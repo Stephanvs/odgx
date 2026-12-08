@@ -39,7 +39,7 @@ A drag carries two values, both yours.
 | The kind | A value of an enum you define. It says what sort of thing is dragged, and a target takes a drag by its kind. | `Drag.Tab` |
 | The key | A `u64` you choose. It says which thing. | `u64(doc.id)` |
 
-Odgx copies both when the button goes down and never holds a pointer to your data. When the drop arrives, you look the thing up by its key. So nothing goes wrong when the thing is deleted or its box is not built while it is dragged: you find no document for the key, and do nothing.
+Odgx copies both when the button goes down and never holds a pointer to your data. When the drop arrives, you look the thing up by its key. Nothing goes wrong if the item is deleted or its box is not built during the drag, because you find no document for the key and do nothing.
 
 Use a key that stays with the thing, such as an id. An index into an array names another thing once the array changes.
 
@@ -60,7 +60,7 @@ if ui.list_item(cx, style = ROW, id = int(row.id)) {
 | --- | --- |
 | Presses the box and releases without moving | A click, as before. |
 | Moves less than the drag threshold while pressing | Still a click. The threshold is 4 logical pixels unless the OS reports another. |
-| Moves past the threshold | A drag starts. The press is then no click. |
+| Moves past the threshold | A drag starts. The press does not trigger a click. |
 
 - `ui.drag_source` returns `true` while a drag that began on this box is in progress, so the box can dim itself.
 - The kind and the key are copied when the button goes down. What the box offers later in the hold does not change the drag in progress.
@@ -91,9 +91,9 @@ if ui.v_flex(cx, TRASH, id = "trash") {
 
 Both are `nil` or a `ui.Dragged`, which holds the `kind`, the `key`, and for files the `paths`.
 
-- `over` is a state, like `hovered`. It is found again after each [build pass](/concepts/frames#a-build-procedure-may-run-twice) against that pass's layout, so the frame that is shown marks the target the drag is over in that frame, also when the layout moved under a pointer that rests.
+- `over` is a state, like `hovered`. Odgx recomputes it after each [build pass](/concepts/frames#a-build-procedure-may-run-twice) against that pass's layout, so the shown frame marks the active target even when the layout shifts under a stationary pointer.
 - `dropped` is an event, like `clicked`. It is reported once, in the first pass of the frame of the release, and the frame is then built again and shows what you changed.
-- The boxes a drag passes over show no hover look and report no `hovered`: the source holds the pointer, as any pressed box does. Highlight a target from `over`.
+- Boxes that a drag passes over show no hover look and report no `hovered`, because the source holds the pointer like any pressed box. Highlight a target from `over`.
 
 ### Where in the target
 
@@ -123,7 +123,7 @@ Odgx decides which box a drag is over before your build runs, from what the boxe
 | --- | --- |
 | A target that takes the kind | Is over that box. |
 | A target that does not take the kind | Goes on to the box behind it. |
-| A box that is no target | Goes on to the box behind it. |
+| A box that is not a target | Goes on to the box behind it. |
 | A box that blocks the pointer: a menu, a modal's scrim | Stops. It is over that box if that box takes the kind, and over nothing otherwise. |
 | A disabled control | Stops. It is over nothing. |
 
@@ -136,7 +136,7 @@ tabs := ui.drop_target(cx, Drag, {.Tab})
 files := ui.drop_target(cx, ui.Drag_Std, {.Files})
 ```
 
-A second call with the same enum replaces the first. A third enum on one box is a mistake in the program: a debug build stops at the call, and a release build takes nothing for it.
+A second call with the same enum replaces the first. Passing a third enum on one box is a programming error. A debug build stops at the call, and a release build ignores it.
 
 ## Refusing an item
 
@@ -188,10 +188,10 @@ app_build :: proc(cx: ^ui.Context, app: ^App) {
 | Where it is | Its top left corner is at the pointer, less the offset at which the source was grabbed. A preview the size of its source covers the source when the drag starts. |
 | Above what | Everything: it is in the top layer, with the tooltips. |
 | Input | It takes none. Nothing in it is hovered, pressed, or focused, and a button in it cannot be clicked. |
-| Targets under it | It covers none. The drag is over whatever lies under the preview. |
+| Targets under it | It does not block targets underneath it. The drag reaches whatever lies under the preview. |
 | At the window's edge | It is neither flipped nor moved back inside. It leaves the window with the pointer. |
 | Its margin | Moves it off that corner. `margin = {32, 0, 0, 0}` hangs the preview 32 pixels lower, where it does not cover the box the pointer is on. |
-| When it shows | At once, in the frame the drag starts. It does not fade in, also when its style has an `opacity`: that makes it translucent from the first frame. |
+| When it shows | At once, in the frame the drag starts. It does not fade in, even when its style sets `opacity`, which makes it translucent from the first frame. |
 
 Build the preview outside the source, for example at the end of your build procedure. It then shows whether or not the source is built. Read `ui.dragging` to choose what goes in it.
 
@@ -220,9 +220,9 @@ It returns what was dragged and the `Id` of the target that took it. A target of
 | The source disabled while the drag is held | 0 |
 | The window losing focus, or losing the pointer to another window | 0 |
 
-**The end is reported one frame after it happened.** The frame of the release gives `dropped` to the target. The frame after gives the end to everyone, once, in its first pass. By then the target has had its turn, so `target` names a box only when that box really reported the drop. Odgx asks for that frame itself.
+**The end is reported one frame after it happened.** The frame of the release gives `dropped` to the target. The frame after gives the end to everyone, once, in its first pass. By then the target has already processed the drop, so `target` names a box only when that box really reported the drop. Odgx asks for that frame itself.
 
-Any code may read the end, also code far from the source. A source that is not built loses nothing.
+Any code may read the end, including code outside the source. A source that is not built loses nothing.
 
 Most builds need no more than `dropped`. Use `ui.drag_ended` for what the source side has to undo or announce: a status line, drop zones that showed during the drag, an item that was hidden while it was dragged.
 
@@ -278,7 +278,7 @@ A drag asks for few frames.
 | While | Frames |
 | --- | --- |
 | The pointer moves with the drag | One as moves arrive, as for any input. |
-| The drag rests | None. |
+| The pointer stops moving | None. |
 | The drag has ended | One more, in which `ui.drag_ended` reports it. |
 
 ## Testing

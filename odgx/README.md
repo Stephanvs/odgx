@@ -29,7 +29,7 @@ nix-shell tools/linux/shell.nix --run 'bash tools/linux/build-odin.sh ~/odin'
 nix-shell tools/linux/shell.nix --run 'odin run examples/gallery -collection:odgx=. -out:build/gallery'
 ```
 
-On another distribution, install SDL3 and Mesa from its packages, put an Odin of dev-2026-11 or later on the path, and run `vendor/stb/src/build_stb.sh` and `vendor/kb_text_shape/src/build_unix.sh` of that Odin once. [CONTRIBUTING.md](CONTRIBUTING.md) says how to test on a machine with no display.
+On another distribution, install SDL3 and Mesa from its packages, put an Odin of dev-2026-11 or later on the path, and run `vendor/stb/src/build_stb.sh` and `vendor/kb_text_shape/src/build_unix.sh` from that Odin directory once. [CONTRIBUTING.md](CONTRIBUTING.md) explains how to test on a machine with no display.
 
 ## Build a control
 
@@ -76,19 +76,19 @@ Pass `host.Desc.theme` for the window clear color, fallback text, icon and borde
 | Show a picture | `picture` in a layout, `draw_picture` on a canvas, after `text.picture_pixels_from_png` and `text.picture_create` |
 | Ask the OS for a file or folder | `dialog_open`, then `dialog_answer` in a later frame |
 
-A file or folder dialog never blocks a frame. `ui.dialog_open` asks for one, and the window keeps drawing while it is open. `ui.dialog_answer` returns the chosen paths, or that the person cancelled, in the frame the answer arrives. One dialog is open at a time, of any window, and a second request is answered `Busy` at once. On Windows the dialog runs on the window's own thread between frames, and the frames of every window go on inside its loop, as they do during a live resize. A headless test answers a request with `uitest.dialog_choose` or `uitest.dialog_cancel`, and a script with `dialog <path>` or `dialog-cancel`. Both make a relative path absolute against the working directory, as the OS's dialog would give it, and remove `.` and `..` without asking the file system whether the path exists. [Example](examples/open_folder/open_folder.odin)
+A file or folder dialog never blocks a frame. `ui.dialog_open` asks for one, and the window keeps drawing while it is open. `ui.dialog_answer` returns the chosen paths, or reports that the person cancelled, in the frame the answer arrives. Only one dialog can be open across all windows, and the host immediately answers a second request with `Busy`. On Windows the dialog runs on the window's own thread between frames, and the frames of every window keep running inside its loop, as they do during a live resize. A headless test answers a request with `uitest.dialog_choose` or `uitest.dialog_cancel`, and a script uses `dialog <path>` or `dialog-cancel`. Both resolve relative paths against the working directory and clean `.` and `..` without touching the file system. [Example](examples/open_folder/open_folder.odin)
 
 ## Status
 
 Milestones M0 to M9 are built and run on Windows: the Win32 platform layer, the Direct3D 11 backend, text, the UI core and its widgets, the host, the canvas, and recovery from a lost device. File and folder dialogs work on Windows through `IFileOpenDialog`, and only there. M10 is built on macOS: an AppKit platform layer and a Metal backend, whose captures match the Direct3D ones within 2 per channel. Section 3 of [docs/plan.md](docs/plan.md) says which of their checks pass, what is left, and which checks wait for a person at a Mac.
 
-Linux runs too (milestone M11): the SDL3 platform and the OpenGL 3.3 backend pass every test package, the OpenGL goldens, and the comparison with the reference renderer under a virtual X11 server and a headless Wayland compositor. The checks that need a person at a Linux desktop wait, and section 3 of the plan lists them.
+Linux is also built (milestone M11). The SDL3 platform and the OpenGL 3.3 backend pass every test package, the OpenGL goldens, and the comparison with the reference renderer under a virtual X11 server and a headless Wayland compositor. Section 3 of the plan lists the manual checks that remain for a Linux desktop.
 
 ## Where to start
 
-1. [docs/plan.md](docs/plan.md): the decisions (GPU, windowing, text, frame scheduling), what was rejected and why, the milestones, and how it is tested.
-2. [examples/](examples): what application code looks like.
-   - [rects](examples/rects/rects.odin): one fixed scene drawn by the GPU backend with no UI and no text: rounded rectangles, borders, shadows, a clip, and a transform.
+1. [docs/plan.md](docs/plan.md): the design decisions (GPU, windowing, text, frame scheduling), rejected alternatives, milestones, and testing strategy.
+2. [examples/](examples): sample applications and headless tests.
+   - [rects](examples/rects/rects.odin): one fixed scene drawn by the GPU backend with no UI and no text, showing rounded rectangles, borders, shadows, a clip, and a transform.
    - [text](examples/text/text.odin): a type specimen drawn with `text` and `draw` alone, with Chinese and Japanese lines; `--capture` writes it as a PNG.
    - [hello](examples/hello/hello.odin): a window, a label, a button that counts clicks.
    - [workbench](examples/workbench/workbench.odin): editor chrome in the manner of Zed, with a 100,000-row list, tabs that reorder by dragging, and a command palette.

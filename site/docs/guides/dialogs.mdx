@@ -60,7 +60,7 @@ ask_for_folder :: proc(cx: ^ui.Context, project: ^Project) {
 }
 ```
 
-## Ask
+## Request a dialog
 
 `ui.dialog_open` takes a `ui.Dialog_Open`.
 
@@ -157,7 +157,7 @@ choosing_a_folder_shows_it :: proc(t: ^testing.T) {
 }
 ```
 
-A relative path is made absolute against the working directory, as the dialog of the OS would give it. The file system is not asked, so the path need not exist.
+The harness resolves relative paths against the working directory, matching what an OS dialog returns, without checking the file system. The path need not exist.
 
 A scripted run of the whole program answers the same way, with the script commands `dialog <path>` and `dialog-cancel`. See [Testing](/guides/testing#script-a-whole-program).
 

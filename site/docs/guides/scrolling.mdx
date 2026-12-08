@@ -28,7 +28,7 @@ The arguments after the context are the view's state, the axes it scrolls on, an
 ## What the view does
 
 - It clips its children to its rectangle.
-- On an axis it scrolls, its children keep their own size. Nothing is shrunk to make it fit.
+- On an axis it scrolls, its children keep their own size instead of shrinking to fit.
 - It moves with [the wheel and the touchpad](#the-wheel-and-the-touchpad).
 - It keeps the position inside the content. When the content shrinks or the view grows, the frame that shows the change is already scrolled back, and your state holds the new position.
 - It scrolls a control into view when [keyboard focus moves to it](#following-the-focus).
@@ -63,7 +63,7 @@ Each view needs a state of its own. To scroll two views together, copy one offse
 
 ## Axes
 
-The second argument says which way the view scrolls.
+The third argument (`axes`) says which way the view scrolls.
 
 | Axes | The view scrolls |
 | --- | --- |
@@ -80,7 +80,7 @@ if ui.scroll_view(cx, &app.code_scroll, {.X, .Y}, {w = ui.grow(), h = ui.px(240)
 
 A line wider than the view keeps its width here, and the view scrolls sideways to show the rest of it. The view holds only labels, so it is a tab stop and has a name. [The keyboard](#the-keyboard) explains why.
 
-On an axis the view does not scroll, it lays its children out as any box does: what does not fit shrinks or is clipped, and the offset stays 0. The view takes only the part of a scroll that runs along its axes.
+On an axis the view does not scroll, it lays its children out like any other box. Content that does not fit shrinks or clips, and the offset stays 0. The view takes only the part of a scroll that runs along its axes.
 
 ## Size
 
@@ -130,7 +130,7 @@ if ui.scroll_view(cx, &app.cards_scroll, {.Y}, {
 
 A wider view holds more cards on a line, so it has fewer lines to scroll. What scrolls is the lines, the `line_gap` between them, and the view's padding.
 
-Such a view scrolls on `{.Y}` only. It cannot scroll along its lines as well, because they would have no width left to break at. `.X` in the axes of a view that wraps is a mistake in the program: a debug build stops at the call, and a release build scrolls the view up and down only.
+Such a view scrolls on `{.Y}` only. It cannot scroll along its lines as well, because they would have no width left to break at. Passing `.X` to a wrapping view is a programming error. A debug build stops at the call, and a release build scrolls up and down only.
 
 The other way round, a row that wraps inside a view that scrolls sideways does not wrap. The view does not shrink its children across, so the row keeps the width of one line that holds all of them.
 
@@ -171,7 +171,7 @@ When keyboard focus moves to a control inside a view, the view scrolls that cont
 | A click on a control | No. The person sees what they clicked. |
 | `take_focus = true` | No. |
 
-It works like `ui.scroll_into_view`: the view moves by the least amount, every view around the control moves, and none past a floating box. It happens once, when the focus moves. Afterwards the wheel can take the control out of view again.
+Focus scrolling works like `ui.scroll_into_view`. The view moves by the least amount, every view around the control moves, and none past a floating box. The view scrolls once when the focus moves, and afterwards the wheel can take the control out of view again.
 
 To show a control that you focus with `take_focus`, call `ui.scroll_into_view` inside it in the same frame.
 
@@ -198,9 +198,9 @@ append_line :: proc(app: ^App, line: string) {
 }
 ```
 
-The end is measured when the view is next built, so content that grew in the meantime is followed to its new end. It scrolls down unless you pass other axes: `ui.scroll_to_end(&state, {.X, .Y})`.
+Layout measures the end on the next build, so content that grew in the meantime scrolls to its new end. It scrolls down unless you pass other axes: `ui.scroll_to_end(&state, {.X, .Y})`.
 
-It only writes to the state, so you can call it anywhere, also outside a build procedure.
+`ui.scroll_to_end` writes only to the state, so you can call it anywhere, including outside a build procedure.
 
 ## The wheel and the touchpad
 
@@ -213,7 +213,7 @@ It only writes to the state, so you can call it anywhere, also outside a build p
 
 **A vertical wheel is not turned sideways.** Over a view that scrolls only sideways it goes to a view around it that can still move up or down. When there is none, nothing moves.
 
-**Shift turns a wheel notch sideways.** That happens before odgx picks the box the scroll goes to, so it applies everywhere: the scroll goes to a view that can move sideways, and a view or a list that scrolls only up and down does not move by it. A touchpad reports both axes itself, so its scrolls are left as they are.
+**Shift turns a wheel notch sideways.** Odgx applies that before picking a scroll target, so the scroll goes to a view that can move sideways, and a view or list that scrolls only vertically ignores it. A touchpad reports both axes itself, so odgx leaves its scrolls unchanged.
 
 **A run of scrolls holds to one axis** over a view that scrolls both ways. The axis is the larger one of the run's first scroll, so a swipe that drifts does not drag the content the other way. The run turns to the other axis when a scroll leads that way by 1.9 times and is 6 pixels long or more. A run ends half a second after its last scroll, and the next one picks its axis afresh. A view that scrolls on one axis needs no such rule, since it takes only that axis.
 
@@ -228,14 +228,14 @@ A view with nothing to focus inside is different: a block of code, a license tex
 | A tab stop: a button, a field, a list | Moves between the stops inside. The view takes no focus. | Go to the focused control. |
 | No tab stop | Stops on the view. | Scroll the view. |
 
-Which of the two a view is, is decided in every frame from what was built inside it. A press does not give a view focus. Only Tab does.
+Odgx checks on every frame whether the view holds any tab stops. A press does not give a view focus. Only Tab does.
 
 With focus, the view scrolls by these keys.
 
 | Key | Moves the view |
 | --- | --- |
 | Up, Down, Left, Right | By one line, which is 40 pixels (`ui.SCROLL_LINE`). |
-| Page Up, Page Down | By its own length less one line, and by at least one line. |
+| Page Up, Page Down | By the view's own length less one line, and by at least one line. |
 | Home, End | To its start, and to its end. |
 
 - A key along an axis the view does not scroll does nothing.
@@ -258,7 +258,7 @@ if ui.scroll_view(cx, &app.terms_scroll, {.Y}, {
 }
 ```
 
-Whether a view holds a control can change with its content, for example when every field of a form is disabled. Name every view that may hold none.
+Whether a view holds a control can change with its content, for example when every field of a form is disabled. Name every view that might hold no focusable controls.
 
 Inside the view, `ui.interact(cx, {}).focused` says whether it has focus.
 
@@ -310,8 +310,8 @@ A scroll view can hold other scroll views and lists.
 - A scroll goes to the innermost one under the pointer that can still move that way.
 - A run of scrolls stays with the box it began on. A swipe is not handed to the view around a list the moment the list reaches its end. The next run goes outward.
 - A vertical wheel over a view that scrolls only sideways goes to the view around it.
-- A wheel notch with Shift held goes to the innermost view that can still move sideways, also when the pointer is over a list or a view inside it that scrolls only up and down.
-- Keyboard focus that moves to a control is followed by every view around it. An inner view that holds no tab stop is a tab stop, so the view around it is none.
+- A wheel notch with Shift held goes to the innermost view that can still move sideways, even when the pointer is over a list or a view inside it that scrolls only up and down.
+- Keyboard focus that moves to a control is followed by every view around it. An inner view that holds no tab stop becomes a tab stop itself, so the view around it is not a tab stop.
 
 Give a view inside another one a size that bounds it, such as `ui.px(n)` or `ui.fit(max = n)`. A view that fits its content never scrolls, and the view around it scrolls instead.
 

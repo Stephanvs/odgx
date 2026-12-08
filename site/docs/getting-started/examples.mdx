@@ -44,7 +44,7 @@ An editor window with a custom title bar, a symbol panel with a filter field ove
 
 ### graph_view
 
-A canvas that pans and zooms over a graph while a background thread streams it in. The nodes and edges never enter the widget tree: the application records them into two retained GPU layers under a camera, and draws labels for the visible nodes only. It is the example to read for the canvas, retained layers, and waking a window from another thread. Build it with `-o:speed`:
+A canvas that pans and zooms over a graph while a background thread streams it in. The nodes and edges never enter the widget tree. Instead, the application records them into two retained GPU layers under a camera and draws labels for the visible nodes only. It is the example to read for the canvas, retained layers, and waking a window from another thread. Build it with `-o:speed`:
 
 ```sh
 odin run examples/graph_view -collection:odgx=. -o:speed -out:build/graph_view
@@ -64,7 +64,7 @@ Each of these packages imports an example and drives its build procedure with sy
 
 | Test package | Drives |
 | --- | --- |
-| [`hello_test`](https://github.com/Stephanvs/odgx/blob/main/odgx/examples/hello_test/headless_test.odin) | `hello`: clicks the button, checks the count, and compares the frame's outline with a checked in one. |
+| [`hello_test`](https://github.com/Stephanvs/odgx/blob/main/odgx/examples/hello_test/headless_test.odin) | `hello`: clicks the button, checks the count, and compares the frame's outline with a checked in outline. |
 | [`gallery_test`](https://github.com/Stephanvs/odgx/blob/main/odgx/examples/gallery_test/headless_test.odin) | `gallery`: works its tabs, select, tooltip, and dialog, checks the proof they change, checks where the chips of the reviewed pairs wrap, and follows the slide of a switch frame by frame. |
 | [`workbench_test`](https://github.com/Stephanvs/odgx/blob/main/odgx/examples/workbench_test/headless_test.odin) | `workbench`: runs a palette command from the keyboard, copies a name through the context menu, filters the list, scrolls a document by the wheel and by the keyboard, drags a tab onto another, and checks that an idle window asks for no frames. |
 | [`graph_view_test`](https://github.com/Stephanvs/odgx/blob/main/odgx/examples/graph_view_test/headless_test.odin) | `graph_view`, with its real loader thread streaming the graph: hovers a node while a drag pans and a scroll zooms. |
@@ -79,7 +79,7 @@ The [testing guide](/guides/testing) explains the harness these tests use.
 
 ## Shared styles
 
-Three files directly in `examples/` form a package of their own, `example_style`. It holds the One Dark colors and sizes that `hello`, `workbench`, `graph_view`, and `open_folder` share, a text field with the editor look, and a helper that draws the keys of a binding. It is application code, not part of the library: your application writes its own.
+Three files directly in `examples/` form a package of their own, `example_style`. It holds the One Dark colors and sizes that `hello`, `workbench`, `graph_view`, and `open_folder` share, a text field with the editor look, and a helper that draws the keys of a binding. It is application code, not part of the library, so your application writes its own.
 
 ## Run an example without showing it
 

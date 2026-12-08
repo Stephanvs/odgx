@@ -143,7 +143,7 @@ A loop runs one call site many times under one parent, so every box it builds wo
 
 When rows can move, prefer a number from your data to the loop index. The identity then follows the item, and so do its fades and its focus.
 
-Forgetting an `id` is caught. Two boxes with one identity in a frame fail an assertion in a debug build, and the message names both call sites. A release build keeps going: it tells the two apart by the order they were built in, so if that order changes, the boxes trade their fades and their focus.
+Forgetting an `id` is caught. Two boxes with one identity in a frame fail an assertion in a debug build, and the message names both call sites. A release build keeps going. It tells the two apart by the order they were built in, so if that order changes, the boxes trade their fades and their focus.
 
 ### Forward the call site from a helper
 

@@ -5,7 +5,7 @@ description: The seven packages of odgx, what each one knows, which ones an appl
 
 Odgx is seven Odin packages. Each one is named for the knowledge it holds, and an application imports only a few of them.
 
-## The map
+## Package dependency graph
 
 Arrows point at what a package imports. There are no cycles.
 
@@ -46,13 +46,13 @@ import "odgx:ui"
 
 The names resolve through the `odgx` collection. [Installation](/getting-started/installation#point-the-collection-at-it) shows the flag.
 
-## What the fences give you
+## Why packages stay separate
 
-**The UI core runs without a window.** `ui` imports neither `platform` nor `gpu` and never calls an OS or a GPU API. That is what lets `uitest` run your real build procedure in a test: the same routing, layout, and paint, with synthetic input and a clock the test moves. The [testing guide](/guides/testing) builds on this.
+**The UI core runs without a window.** `ui` imports neither `platform` nor `gpu` and never calls an OS or a GPU API. That separation lets `uitest` run your real build procedure in a test with the same routing, layout, and paint, driven by synthetic input and a controllable clock. The [testing guide](/guides/testing) builds on that harness.
 
 **Text is the same everywhere.** One shaper and one rasterizer run on every OS and in every test. Two fonts are embedded in the library, IBM Plex Sans for the UI and Lilex for code, and a test uses only those. So a layout measured in a test on one machine is the layout on another.
 
-**The frame is plain data.** A frame leaves `ui` as a `draw.List`: a list of 64 byte instances in paint order. The GPU backends read it, tests can dump it, and the reference renderer can draw it on a machine with no GPU.
+**The frame is plain data.** A frame leaves `ui` as a `draw.List` of 64 byte instances in paint order. The GPU backends read it, tests can dump it, and the reference renderer can draw it on a machine with no GPU.
 
 ## Units
 

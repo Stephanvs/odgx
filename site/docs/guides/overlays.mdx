@@ -78,7 +78,7 @@ An overlay that would leave the window is flipped to the other side of its ancho
 
 ### Beside a box
 
-`ui.Float_Beside` puts an overlay on the `.Top`, `.Right`, `.Bottom`, or `.Left` side of its anchor, `gap` pixels away from it. `align` places it along that side. Name the side: `.Top` is the zero value, so that is where an overlay goes when you leave `side` out.
+`ui.Float_Beside` puts an overlay on the `.Top`, `.Right`, `.Bottom`, or `.Left` side of its anchor, `gap` pixels away from it. `align` places it along that side. Name the side. `.Top` is the zero value, so that is where an overlay goes when you leave `side` out.
 
 ```odin
 info: ui.Signal
@@ -102,7 +102,7 @@ if ui.context_menu(cx, &app.info, ui.Float_Beside{anchor = info.id, side = .Righ
 | `.End` | The right edges line up, or the bottom edges. |
 | `.Stretch` | The overlay is as long as that side of the anchor, so a list opens exactly as wide as its trigger. Its `min` and `max` still apply. |
 
-When the overlay does not fit on the side you named and the opposite side has more room, it opens there. It is then moved back inside the window. `Float_Below` is simpler: it goes above its anchor whenever it would pass the window's bottom edge.
+When the overlay does not fit on the side you named and the opposite side has more room, it opens there. It is then moved back inside the window. `Float_Below` is simpler. It goes above its anchor whenever it would pass the window's bottom edge.
 
 An anchor is a box built in the same frame. An overlay is laid out after everything under it, so it can name any box of the layers below it. When no box of the frame has the id, the overlay goes to the window's top left corner, and a debug build and every [test](/guides/testing) report an `Unanchored_Float` finding with the call site.
 

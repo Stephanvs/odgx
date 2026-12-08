@@ -149,7 +149,7 @@ Every size and position in a build procedure is in logical pixels. A window on a
 
 When a window moves to a display with another scale, it gets a frame at the new scale. Nothing in your code changes.
 
-`cx.input.scale` holds the scale, and `cx.input.size` the client area in logical pixels. Most code never reads the scale. It matters when a canvas wants a line on exact physical pixels, as the caption glyphs in [`examples/workbench/window_chrome.odin`](https://github.com/Stephanvs/odgx/blob/main/odgx/examples/workbench/window_chrome.odin) do.
+`cx.input.scale` holds the scale, and `cx.input.size` holds the client area in logical pixels. Most code never reads the scale. It matters when a canvas wants a line on exact physical pixels, as the caption glyphs in [`examples/workbench/window_chrome.odin`](https://github.com/Stephanvs/odgx/blob/main/odgx/examples/workbench/window_chrome.odin) do.
 
 ## More than one window
 
@@ -177,7 +177,7 @@ inspector_build :: proc(cx: ^ui.Context, inspector: ^Inspector) {
 
 Every window has its own `ui.Context`. There is no global or current context, so two windows cannot build into each other. They share the host's fonts, theme, and keymap.
 
-The state you pass must outlive the window. Windows wake independently: a frame runs for the window that has input, and the others stay idle. To wake a window from another thread, see [Background work](/guides/background-work).
+The state you pass must outlive the window. Windows wake independently, so a frame runs for the window that has input while the others stay idle. To wake a window from another thread, see [Background work](/guides/background-work).
 
 A person closes a window with its close button or the shortcut of the OS. The host closes it at once. There is no hook yet to ask "save your changes?" first.
 

@@ -36,11 +36,11 @@ A field left out changes nothing. The label's own style gives the rest: its text
 
 The offsets count bytes, not characters. A range must start and end on a character's first byte and stay inside the text. A range that is reversed, runs past the end, or splits a character is a mistake in the program, and the label asserts. An empty range does nothing.
 
-The text and the ranges are copied when you call, so a temporary array is a fine argument.
+The text and the ranges are copied during the call, so a temporary array is a fine argument.
 
 ## Syntax colors and a search highlight
 
-Ranges may overlap and come in any order. They decide field by field: for each letter and each field, the last range in the list that covers the letter and sets that field wins.
+Ranges may overlap and come in any order. They resolve field by field. For each letter and each field, the last range in the list that covers the letter and sets that field wins.
 
 So ranges that set different fields layer without you merging them. Here a lexer's tokens set text colors, and the match of a search sets only a background, so the match keeps the colors of the code under it.
 
@@ -75,10 +75,10 @@ A range paints the letters whose cluster starts inside it. A cluster is what the
 | Right to left text | Each letter follows its own bytes, wherever it is drawn. |
 | Two ranges side by side with the same look | One background and one underline across both. |
 | A space inside a range | It gets the range's background and underline. |
-| A wrapped label | A background and rules per line. The space that hangs at the end of a line gets none. |
-| A label cut with an ellipsis | The letters it hides show nothing of their ranges. The ellipsis takes the label's own look, never a range's, and is no link. |
+| A wrapped label | A background, underline, and strikethrough per line. The trailing space at the end of a line gets none. |
+| A label cut with an ellipsis | The letters it hides show nothing of their ranges. The ellipsis takes the label's own look, never a range's, and is not a link. |
 
-Backgrounds are drawn behind the line, then the letters, then the rules.
+Backgrounds are drawn behind the line, then the letters, then the underlines and strikethroughs.
 
 Ranges change paint and nothing else. The width, the height, the lines a label wraps into, and where each letter sits are those of the plain label. A range cannot change the font, the size, or the weight.
 
@@ -93,7 +93,7 @@ A range with a tag other than 0 is a link. Several ranges may share a tag, and t
 | `hovered` | The tag of the link under the pointer, or 0. A state, like `Signal.hovered`. |
 | `clicked` | The tag of the link that was clicked, or 0. An event, reported once, in the first pass of the frame. |
 
-Only the links take the pointer. Each run of letters on a line that one tag covers takes it, a line tall. The plain letters of the label take none, so a press there goes to whatever lies under the label: a row reacts to it as if the label were not there.
+Only the links take the pointer. Each run of letters on a line that one tag covers takes it, one line tall. The plain letters of the label take none, so a press there goes to whatever lies under the label, and a row reacts as if the label were not there.
 
 | The person | Result |
 | --- | --- |
@@ -119,7 +119,7 @@ help_line :: proc(cx: ^ui.Context, app: ^App) {
 }
 ```
 
-The label reports `hovered` after you built its ranges, so this build draws the look one pass late. Odgx knows that: a pass whose labels report another link under the pointer than the pass before is built again. The look shows in the frame the pointer reaches the link, and the build stays [repeatable](/concepts/frames#a-build-procedure-may-run-twice).
+The label reports `hovered` after you build its ranges, so this build draws the look one pass late. Odgx handles that automatically. A pass whose labels report a different hovered link than the previous pass is built again, so the look shows in the frame the pointer reaches the link, and the build stays [repeatable](/concepts/frames#a-build-procedure-may-run-twice).
 
 The `hover` and `active` looks of the style still work. They follow the links, as a button's follow the button, and change the whole label.
 
