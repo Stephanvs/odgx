@@ -58,9 +58,6 @@ import "odgx:draw"
 @(rodata)
 SHADER_SOURCE := #load("shaders/ui.glsl", string)
 
-// draw.List holds at most this many clips and transforms.
-TABLE_ENTRY_LIMIT :: 65_535
-
 // The per-frame tables the vertex shader reads as buffer textures, one RGBA32F
 // texel per entry, on texture units 0 and 1. The atlases use units 2 and 3.
 Gl_Table :: enum {
@@ -165,14 +162,16 @@ Gl_Layer :: struct {
 // first context any device binds. Through libglvnd every loader (EGL's, GLX's,
 // SDL's) hands out the same dispatch functions, which follow whichever context
 // is current on the calling thread.
-gl_loaded: sync.Once
+gl_load_lock: sync.Mutex
+gl_loaded: bool
 gl_loader: proc "c" (name: cstring) -> rawptr
 
 load_gl :: proc(loader: proc "c" (name: cstring) -> rawptr) {
+	sync.guard(&gl_load_lock)
+	if gl_loaded {return}
 	gl_loader = loader
-	sync.once_do(&gl_loaded, proc() {
-		gl.load_up_to(3, 3, proc(p: rawptr, name: cstring) {(^rawptr)(p)^ = gl_loader(name)})
-	})
+	gl.load_up_to(3, 3, proc(p: rawptr, name: cstring) {(^rawptr)(p)^ = gl_loader(name)})
+	gl_loaded = true
 }
 
 egl_get_proc_address :: proc "c" (name: cstring) -> rawptr {
@@ -779,7 +778,7 @@ _render_impl :: proc(d: ^Device, state: ^Surface_State, list: ^draw.List) -> Sta
 
 	gl.impl_BindFramebuffer(gl.FRAMEBUFFER, sb.framebuffer)
 	gl.impl_Viewport(0, 0, state.size_px.x, state.size_px.y)
-	clear := [4]f32{f32(list.clear.r), f32(list.clear.g), f32(list.clear.b), 255} * (f32(list.clear.a) / (255 * 255))
+	clear := premultiplied_clear(list.clear)
 	gl.impl_ClearColor(clear.r, clear.g, clear.b, clear.a)
 	gl.impl_Clear(gl.COLOR_BUFFER_BIT)
 	gl.impl_UseProgram(b.program)

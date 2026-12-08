@@ -591,7 +591,7 @@ paint_selection :: proc(cx: ^Context, f: ^Frame, b: ^Box, edit: Edit_Decoration,
 }
 
 // A composition's underline, one physical pixel under the baseline, and the
-// caret in text_accent, over the text.
+// caret in edit.paint.caret, over the text.
 @(private = "file")
 paint_caret :: proc(cx: ^Context, f: ^Frame, b: ^Box, edit: Edit_Decoration, clip_px: draw.Rect) -> Maybe(Limit) {
 	scale := cx.input.scale
@@ -734,7 +734,7 @@ glyph_instance :: proc(cx: ^Context, f: ^Frame, g: text.Glyph, pen, baseline, px
 
 // Rounds every edge to a whole target pixel. Edges, not sizes: two boxes that
 // share an edge in logical px still share it on screen.
-@(private = "file")
+@(private)
 snap :: proc(r: draw.Rect) -> draw.Rect {
 	return {{math.round(r.min.x), math.round(r.min.y)}, {math.round(r.max.x), math.round(r.max.y)}}
 }

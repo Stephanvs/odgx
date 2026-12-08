@@ -3,9 +3,9 @@ package draw
 import "core:mem"
 
 // Retained layers: instance buffers that live on the GPU across frames, for
-// content too large to rebuild every frame (the graph's 50,000 nodes and
-// 150,000 edges). A frame references a layer with one Cmd_Retained; panning
-// changes the Xform, not the layer.
+// content too large to rebuild every frame (such as a 50,000-node graph). A
+// frame references a layer with one Cmd_Retained; panning changes the Xform,
+// not the layer.
 //
 // Single source of truth: the store's CPU copy. The GPU copy is a cache that
 // gpu.retained_sync refreshes from each layer's dirty range before drawing.
@@ -21,8 +21,8 @@ import "core:mem"
 // holds it to a quarter pixel: at 8x zoom that is 262,144 world units from the
 // origin, several times the extent of a 50,000-node graph centered on it.
 // Each layer tracks the largest coordinate written to it, and push_retained
-// asserts the bound in debug builds, when the actual scale is known. If a
-// product outgrows it, the next step is a float64 origin per layer with
+// asserts the bound in debug builds, when the actual scale is known. If an
+// application outgrows it, the next step is a float64 origin per layer with
 // layer-relative coordinates; the Instance format does not change.
 
 RETAINED_MAX_LAYERS :: #config(ODGX_RETAINED_MAX_LAYERS, 64)

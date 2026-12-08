@@ -135,8 +135,8 @@ a_call_that_finds_no_room_returns_zero_and_a_second_leaves_the_atlas_as_it_was :
 	testing.expect_value(t, s.generation, generation)
 }
 
-// The reviewer's case. A page of 72 texels holds "i" and "W" side by side.
-// Glyphs made ahead in the frame that draws "iW" must leave "W" its room.
+// A page of 72 texels holds "i" and "W" side by side. Glyphs made ahead in the
+// frame that draws "iW" must leave "W" its room.
 @(test)
 glyphs_made_ahead_never_take_the_only_page_from_a_drawn_glyph :: proc(t: ^testing.T) {
 	fs: text.Font_Set
@@ -200,7 +200,7 @@ a_count_of_zero_or_less_makes_nothing_and_returns_zero :: proc(t: ^testing.T) {
 	testing.expect_value(t, s.mono.glyphs.count, 0)
 }
 
-// The reviewer's case. A page of 16 texels is too small for any glyph of 48 px.
+// A page of 16 texels is too small for any glyph of 48 px.
 @(test)
 a_glyph_that_cannot_be_made_is_not_counted :: proc(t: ^testing.T) {
 	fs: text.Font_Set

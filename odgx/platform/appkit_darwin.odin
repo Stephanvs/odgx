@@ -4,7 +4,6 @@ package platform
 import "base:intrinsics"
 import "base:runtime"
 import "core:fmt"
-import "core:mem"
 import "core:os"
 import "core:strconv"
 import "core:strings"
@@ -14,9 +13,6 @@ import NS "vendor:darwin/AppKit"
 import CA "vendor:darwin/QuartzCore"
 import "odgx:gpu"
 import "odgx:ui"
-
-DEFAULT_WINDOW_SIZE :: ui.Logical{1280, 800}
-DEFAULT_MIN_SIZE :: ui.Logical{360, 240}
 
 // Events one pump dispatches at most. The rest wait for the next pump, which
 // then does not block.
@@ -63,7 +59,6 @@ AppKit :: struct {
 	// display's, so a capture can be taken at 100 percent on a Retina display.
 	// 0 = the display's.
 	scale_override:    f32,
-	timebase:          Mach_Timebase,
 	allocator:         runtime.Allocator,
 	ctx:               runtime.Context,
 }
@@ -129,7 +124,6 @@ _init_impl :: proc(p: ^Platform) -> Error {
 	if b == nil {return .Init_Failed}
 	b.allocator = context.allocator
 	b.ctx = context
-	mach_timebase_info(&b.timebase)
 	if value, found := os.lookup_env("ODGX_SCALE", context.temp_allocator); found {
 		if scale, ok := strconv.parse_f32(value); ok && scale > 0 {b.scale_override = scale}
 	}
@@ -446,11 +440,6 @@ read_client_size :: proc(p: ^Platform, index: int) {
 	info.occluded = window_occluded(p, index)
 }
 
-// The index of the window whose state this is.
-state_index :: proc(p: ^Platform, state: ^Window_State) -> int {
-	return mem.ptr_sub(state, &p.windows[0])
-}
-
 // The traffic lights of a Custom window sit inset into the application's own
 // title bar: their centers on the middle of the published caption region.
 place_traffic_lights :: proc(w: ^AppKit_Window) {
@@ -507,17 +496,8 @@ _clipboard_write_impl :: proc(p: ^Platform, s: string) {
 }
 
 _window_show_impl :: proc(p: ^Platform, state: ^Window_State, activate: bool) {
-	index := state_index(p, state)
+	index := window_index(p, state)
 	set_show_state(p, index, .Show if activate else .Show_Inactive)
-}
-
-// What window_show, window_act, and the window's own buttons ask of its show state.
-Show_Request :: enum u8 {
-	Show,
-	Show_Inactive,
-	Minimize,
-	Maximize,
-	Restore,
 }
 
 // The one place that changes whether a window shows, and its minimized and
@@ -614,7 +594,7 @@ _window_close_impl :: proc(p: ^Platform, closed: Window) {
 
 _window_publish_impl :: proc(p: ^Platform, state: ^Window_State, out: ui.Window_Out) {
 	b := (^AppKit)(p.backend)
-	index := state_index(p, state)
+	index := window_index(p, state)
 	w := &b.windows[index]
 	if out.cursor != state.published.cursor && w.inside {b.cursors[out.cursor]->set()}
 	caption: f32
@@ -693,12 +673,22 @@ modal_tick :: proc(p: ^Platform) {
 	if b.out != nil && p.desc.on_modal_tick != nil {p.desc.on_modal_tick(p.desc.user)}
 }
 
+mach_timebase :: proc "contextless" () -> Mach_Timebase {
+	@(static) numer, denom: u32
+	if d := intrinsics.atomic_load_explicit(&denom, .Acquire); d != 0 {
+		return {numer = intrinsics.atomic_load_explicit(&numer, .Relaxed), denom = d}
+	}
+	tb: Mach_Timebase
+	mach_timebase_info(&tb)
+	intrinsics.atomic_store_explicit(&numer, tb.numer, .Relaxed)
+	intrinsics.atomic_store_explicit(&denom, tb.denom, .Release)
+	return tb
+}
+
 // The monotonic clock of mach_absolute_time, in nanoseconds. Contextless, for
 // the display link's thread.
 _now_ns_impl :: proc "contextless" () -> i64 {
-	@(static) timebase: Mach_Timebase
-	if timebase.denom == 0 {mach_timebase_info(&timebase)}
-	return mach_to_ns(mach_absolute_time(), timebase)
+	return mach_to_ns(mach_absolute_time(), mach_timebase())
 }
 
 mach_to_ns :: proc "contextless" (ticks: u64, timebase: Mach_Timebase) -> i64 {
@@ -709,9 +699,7 @@ mach_to_ns :: proc "contextless" (ticks: u64, timebase: Mach_Timebase) -> i64 {
 _process_start_ns_impl :: proc() -> i64 {
 	info: Rusage_Info_V0
 	if proc_pid_rusage(getpid(), RUSAGE_INFO_V0, &info) != 0 {return _now_ns_impl()}
-	timebase: Mach_Timebase
-	mach_timebase_info(&timebase)
-	return mach_to_ns(info.proc_start_abstime, timebase)
+	return mach_to_ns(info.proc_start_abstime, mach_timebase())
 }
 
 emit :: proc(b: ^AppKit, w: Window, kind: ui.Window_Event_Kind) {
@@ -741,33 +729,6 @@ emit_input :: proc(b: ^AppKit, w: Window, event: ui.Event) {
 	}
 	b.pending_input[b.pending_input_len] = {window = w, event = event}
 	b.pending_input_len += 1
-}
-
-event_text :: proc(event: ^ui.Event) -> ^string {
-	#partial switch &e in event {
-	case ui.Key_Event:
-		return &e.text
-	case ui.Text_Event:
-		return &e.text
-	case ui.Ime_Event:
-		return &e.text
-	}
-	return nil
-}
-
-event_with_text_in :: proc(event: ui.Event, to, from: runtime.Allocator) -> ui.Event {
-	moved := event
-	if text := event_text(&moved); text != nil && text^ != "" {
-		old := text^
-		text^ = strings.clone(old, to)
-		delete(old, from)
-	}
-	return moved
-}
-
-free_event_text :: proc(event: ui.Event, allocator: runtime.Allocator) {
-	event := event
-	if text := event_text(&event); text != nil && text^ != "" {delete(text^, allocator)}
 }
 
 discard_pending_input :: proc(b: ^AppKit) {

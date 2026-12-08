@@ -1,7 +1,6 @@
 package ui
 
 import "base:runtime"
-import "core:strings"
 
 // Dialogs and context menus paint and receive input one layer above the scope
 // that opened them. Tooltips paint in the top layer and pass input through to
@@ -275,15 +274,8 @@ menu_item :: proc(
 	loc := #caller_location,
 ) -> bool {
 	signal^ = {}
-	b := open_box(cx, style, .Menu_Item, {.Disabled} if disabled else {}, id, loc)
+	b := open_control(cx, .Menu_Item, name, &signal.signal, style, disabled, false, id, loc, senses = {.Hover, .Click}, activate = false)
 	if b == nil {return false}
-	b.name = strings.clone(name, cx.curr.allocator)
-	signal.signal = interact(cx, {.Hover} if disabled else {.Hover, .Click})
-	if disabled {
-		release_held_by(cx, b.id)
-		signal.held, signal.dragging, signal.drag_delta = false, false, {}
-		signal.pressed, signal.clicked, signal.double_clicked, signal.right_clicked = false, false, false, false
-	}
 	if len(cx.popups) == 0 || b.layer == TOOLTIP_LAYER {return true}
 	scope := &cx.popups[len(cx.popups) - 1]
 	open, is_open := &scope.popup.(Popup_Open)

@@ -28,8 +28,6 @@ DWM_CLOAKED_INHERITED :: 0x4
 
 WINDOW_CLASS :: "OdgxWindow"
 WINDOW_STYLE :: win32.WS_OVERLAPPEDWINDOW
-DEFAULT_WINDOW_SIZE :: ui.Logical{1280, 800}
-DEFAULT_MIN_SIZE :: ui.Logical{360, 240}
 
 // MsgWaitForMultipleObjects takes at most MAXIMUM_WAIT_OBJECTS - 1 handles
 // besides the message queue, and the wake event and the timeout's timer are two
@@ -338,16 +336,6 @@ _window_show_impl :: proc(p: ^Platform, state: ^Window_State, activate: bool) {
 	set_show_state(p, state, .Show if activate else .Show_Inactive)
 }
 
-// What window_show, window_act, and the system commands ask of a window's show
-// state.
-Show_Request :: enum u8 {
-	Show,
-	Show_Inactive,
-	Minimize,
-	Maximize,
-	Restore,
-}
-
 // What ShowWindow does for each request when the platform is not hidden.
 // SW_SHOWNA and SW_SHOW keep a maximized window maximized.
 @(rodata)
@@ -432,20 +420,6 @@ _window_act_impl :: proc(p: ^Platform, w: Window, action: ui.Window_Action) {
 	case ui.Close_Window:
 		// The same request as the system's close button: the host decides.
 		emit((^Win32)(p.backend), w, .Close_Requested)
-	}
-}
-
-// What a click on a caption button of the custom frame does. Windows answers
-// HTMINBUTTON and friends with buttons of its own, which would paint over the
-// UI, so the platform takes the press and acts on the release.
-caption_button_clicked :: proc(p: ^Platform, w: Window, zone: ui.Hit_Zone) {
-	#partial switch zone {
-	case .Minimize:
-		_window_act_impl(p, w, ui.Minimize_Window{})
-	case .Maximize:
-		_window_act_impl(p, w, ui.Toggle_Maximize{})
-	case .Close:
-		_window_act_impl(p, w, ui.Close_Window{})
 	}
 }
 
@@ -614,33 +588,6 @@ emit_input :: proc(b: ^Win32, w: Window, event: ui.Event) {
 	}
 	b.pending_input[b.pending_input_len] = {window = w, event = event}
 	b.pending_input_len += 1
-}
-
-event_text :: proc(event: ^ui.Event) -> ^string {
-	#partial switch &e in event {
-	case ui.Key_Event:
-		return &e.text
-	case ui.Text_Event:
-		return &e.text
-	case ui.Ime_Event:
-		return &e.text
-	}
-	return nil
-}
-
-event_with_text_in :: proc(event: ui.Event, to, from: runtime.Allocator) -> ui.Event {
-	moved := event
-	if text := event_text(&moved); text != nil && text^ != "" {
-		old := text^
-		text^ = strings.clone(old, to)
-		delete(old, from)
-	}
-	return moved
-}
-
-free_event_text :: proc(event: ui.Event, allocator: runtime.Allocator) {
-	event := event
-	if text := event_text(&event); text != nil && text^ != "" {delete(text^, allocator)}
 }
 
 discard_pending_input :: proc(b: ^Win32) {

@@ -228,7 +228,7 @@ SEQUENCES := [?]Sequence {
 		{Frame{field = FIELD_A, selection = {2, 2}, caret = CARET_A}, {NOT_FOUND, {2, 0}, CARET_A, {2, 0}}},
 		{Frame{}, {NOT_FOUND, NOT_FOUND, {}, NOT_FOUND}},
 	}},
-	// The reviewer's calls, with frames that a UI would publish.
+	// Calls an input method makes, with frames that a UI would publish.
 	{"replacement ranges, then a switch to another field, then a stale frame", {
 		{Frame{field = FIELD_A, selection = {3, 5}, caret = CARET_A}, {NOT_FOUND, {3, 2}, CARET_A, {5, 0}}},
 		{Mark{text = "ab", selected = {1, 1}}, {{3, 2}, {4, 1}, CARET_A, {5, 0}}},

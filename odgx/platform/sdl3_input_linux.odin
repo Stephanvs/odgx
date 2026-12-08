@@ -22,13 +22,9 @@ import "odgx:ui"
 // default. SDL3 reports no system setting for it.
 WHEEL_STEP :: 3 * 20
 
-// The SDL event most recently translated into a key press, so the text event
-// that follows it can join it. Its index in the pump's out, or -1.
-last_key_event := -1
-
 translate :: proc(p: ^Platform, b: ^Sdl, event: ^sdl.Event, out: ^[dynamic]Event_Out, event_allocator: runtime.Allocator) {
-	key_event := last_key_event
-	last_key_event = -1
+	key_event := b.last_key_event
+	b.last_key_event = -1
 	if u32(event.type) == b.wake_type {return}
 
 	#partial switch event.type {
@@ -80,7 +76,7 @@ translate :: proc(p: ^Platform, b: ^Sdl, event: ^sdl.Event, out: ^[dynamic]Event
 		down := event.type == .KEY_DOWN
 		b.mods = mods_of(event.key.mod)
 		append(out, Event_Out{w, ui.Key_Event{key = key, mods = b.mods, down = down, repeat = event.key.repeat, time_ns = event_time(event)}})
-		if down {last_key_event = len(out) - 1}
+		if down {b.last_key_event = len(out) - 1}
 	case .TEXT_INPUT:
 		w := window_of(p, b, event.text.windowID)
 		if w == 0 {return}
@@ -274,38 +270,4 @@ US_KEYS := [0x65]ui.Key {
 	50 = .Backslash, // the ISO key left of Enter
 	51 = .Semicolon, 52 = .Apostrophe, 53 = .Grave, 54 = .Comma, 55 = .Period, 56 = .Slash,
 	100 = .Backslash, // the ISO key right of left Shift
-}
-
-key_from_char :: proc(c: rune) -> ui.Key {
-	switch c {
-	case 'a' ..= 'z':
-		return ui.Key(u16(ui.Key.A) + u16(c - 'a'))
-	case 'A' ..= 'Z':
-		return ui.Key(u16(ui.Key.A) + u16(c - 'A'))
-	case '0' ..= '9':
-		return ui.Key(u16(ui.Key.Num_0) + u16(c - '0'))
-	case '-':
-		return .Minus
-	case '=':
-		return .Equal
-	case '[':
-		return .Left_Bracket
-	case ']':
-		return .Right_Bracket
-	case '\\':
-		return .Backslash
-	case ';':
-		return .Semicolon
-	case '\'':
-		return .Apostrophe
-	case ',':
-		return .Comma
-	case '.':
-		return .Period
-	case '/':
-		return .Slash
-	case '`':
-		return .Grave
-	}
-	return .None
 }

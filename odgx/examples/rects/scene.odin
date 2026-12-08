@@ -28,11 +28,6 @@ scene :: proc(list: ^draw.List, size_px: [2]i32, scale: f32) {
 		snapped.flags += {.Pixel_Snap}
 		draw.push(list, snapped)
 	}
-	corners :: proc(inst: draw.Instance, radii: [4]f32, scale: f32) -> draw.Instance {
-		out := inst
-		out.data = radii * scale
-		return out
-	}
 	sides :: proc(inst: draw.Instance, flags: draw.Instance_Flags) -> draw.Instance {
 		out := inst
 		out.flags = flags
@@ -44,13 +39,13 @@ scene :: proc(list: ^draw.List, size_px: [2]i32, scale: f32) {
 	// whose bottom border separates it from the body.
 	draw.push(list, draw.shadow_instance(px(24, 28, 224, 148, s), 12 * s, 10 * s, 0, draw.hex(0x00000099)))
 	chrome(list, draw.rect_instance(px(24, 24, 224, 144, s), draw.hex(PANEL), 12 * s, draw.hex(OUTLINE), 1 * s))
-	title := draw.rect_instance(px(25, 25, 223, 56, s), draw.hex(PANEL_RAISED), 0, draw.hex(OUTLINE), 1 * s)
-	chrome(list, sides(corners(title, {11, 11, 0, 0}, s), {.Border_Bottom}))
+	title := draw.rect_instance(px(25, 25, 223, 56, s), draw.hex(PANEL_RAISED), draw.Corners{11, 11, 0, 0} * s, draw.hex(OUTLINE), 1 * s)
+	chrome(list, sides(title, {.Border_Bottom}))
 	chrome(list, draw.rect_instance(px(40, 72, 100, 96, s), draw.hex(ACCENT), 12 * s))
-	chrome(list, corners(draw.rect_instance(px(110, 72, 170, 96, s), draw.hex(0x5FB865FF)), {12, 0, 12, 0}, s))
-	chrome(list, corners(draw.rect_instance(px(180, 72, 208, 96, s), draw.hex(0xE5A50AFF)), {0, 12, 0, 12}, s))
+	chrome(list, draw.rect_instance(px(110, 72, 170, 96, s), draw.hex(0x5FB865FF), draw.Corners{12, 0, 12, 0} * s))
+	chrome(list, draw.rect_instance(px(180, 72, 208, 96, s), draw.hex(0xE5A50AFF), draw.Corners{0, 12, 0, 12} * s))
 	chrome(list, draw.rect_instance(px(40, 110, 208, 126, s), draw.hex(BACKGROUND), 4 * s, draw.hex(OUTLINE), 1 * s))
-	chrome(list, corners(draw.rect_instance(px(41, 111, 150, 125, s), draw.hex(ACCENT)), {3, 0, 0, 3}, s))
+	chrome(list, draw.rect_instance(px(41, 111, 150, 125, s), draw.hex(ACCENT), draw.Corners{3, 0, 0, 3} * s))
 
 	// A note with an accent border on its left side only, over a tight shadow.
 	draw.push(list, draw.shadow_instance(px(248, 24, 456, 144, s), 6 * s, 3 * s, 1 * s, draw.hex(0x000000B0)))
@@ -88,8 +83,7 @@ scene :: proc(list: ^draw.List, size_px: [2]i32, scale: f32) {
 		body := draw.rect_instance(node, draw.hex(PANEL_RAISED), 16, draw.hex(ACCENT if i == 2 else OUTLINE), 2)
 		body.xform = graph
 		draw.push(list, body)
-		header := draw.rect_instance({node.min + 2, {node.max.x - 2, node.min.y + 26}}, draw.hex(0x3D4046FF))
-		header.data = {14, 14, 0, 0}
+		header := draw.rect_instance({node.min + 2, {node.max.x - 2, node.min.y + 26}}, draw.hex(0x3D4046FF), {14, 14, 0, 0})
 		header.xform = graph
 		draw.push(list, header)
 	}

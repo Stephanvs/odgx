@@ -38,9 +38,6 @@ import "odgx:draw"
 import "odgx:gpu"
 import "odgx:ui"
 
-DEFAULT_WINDOW_SIZE :: ui.Logical{1280, 800}
-DEFAULT_MIN_SIZE :: ui.Logical{360, 240}
-
 // Events one pump takes from SDL at most. The rest wait for the next pump,
 // which then does not block.
 MAX_EVENTS_PER_PUMP :: 4096
@@ -62,6 +59,9 @@ Sdl :: struct {
 	cursors:        [ui.Cursor]^sdl.Cursor,
 	cursor:         ui.Cursor, // the one last set
 	mods:           ui.Mods, // as the key events drained so far left them, or as SDL reported them when a window last gained the keyboard
+	// The SDL event most recently translated into a key press during the current
+	// pump, so the text event that follows it can join it. Index in out, or -1.
+	last_key_event: int,
 	allocator:      runtime.Allocator,
 }
 
@@ -236,14 +236,6 @@ _window_show_impl :: proc(p: ^Platform, state: ^Window_State, activate: bool) {
 	set_show_state(p, state, .Show if activate else .Show_Inactive)
 }
 
-Show_Request :: enum u8 {
-	Show,
-	Show_Inactive,
-	Minimize,
-	Maximize,
-	Restore,
-}
-
 // The one place that changes whether a window shows, and its minimized and
 // maximized state, and the only reader of Desc.hidden. A hidden window is never
 // mapped, so its maximize is a resize to its display's usable area, and its
@@ -306,20 +298,6 @@ _window_act_impl :: proc(p: ^Platform, w: Window, action: ui.Window_Action) {
 	case ui.Close_Window:
 		// The same request as the window manager's close: the host decides.
 		(^Sdl)(p.backend).pending[w - 1] += {.Close_Requested}
-	}
-}
-
-// What a click on a caption button of the custom frame does. The hit test
-// answers NORMAL over the buttons, so the press reaches the platform, which
-// acts on the release over the same button, as on Windows.
-caption_button_clicked :: proc(p: ^Platform, w: Window, zone: ui.Hit_Zone) {
-	#partial switch zone {
-	case .Minimize:
-		_window_act_impl(p, w, ui.Minimize_Window{})
-	case .Maximize:
-		_window_act_impl(p, w, ui.Toggle_Maximize{})
-	case .Close:
-		_window_act_impl(p, w, ui.Close_Window{})
 	}
 }
 
@@ -436,7 +414,7 @@ _pump_impl :: proc(p: ^Platform, timeout_ms: i64, waitables: []rawptr, out: ^[dy
 	b := (^Sdl)(p.backend)
 	start := len(out)
 	flush_pending(b, out)
-	last_key_event = -1
+	b.last_key_event = -1
 
 	deadline_ns: i64 = -1
 	if timeout_ms >= 0 {deadline_ns = _now_ns_impl() + min(timeout_ms, i64(max(i32))) * 1_000_000}
@@ -496,10 +474,6 @@ window_of :: proc(p: ^Platform, b: ^Sdl, id: sdl.WindowID) -> Window {
 		if p.windows[i].alive && win.id == id {return Window(i + 1)}
 	}
 	return 0
-}
-
-window_index :: proc(p: ^Platform, state: ^Window_State) -> int {
-	return int(uintptr(state) - uintptr(&p.windows[0])) / size_of(Window_State)
 }
 
 _window_refresh_impl :: proc(p: ^Platform, w: Window) -> rawptr {

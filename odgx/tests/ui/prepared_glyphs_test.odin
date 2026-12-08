@@ -50,7 +50,7 @@ prepares_then_draws_world_text :: proc(cx: ^ui.Context, s: ^Prepare_App) {
 	draws_world_text(cx, &s.draw_app)
 }
 
-// The reviewer's case. One page of 72 texels holds "i" and "W". A frame that
+// One page of 72 texels holds "i" and "W". A frame that
 // draws "iW" after "i" was drawn draws both, with or without glyphs made ahead
 // in it, and asks for no other frame.
 draw_after_i :: proc(prepare: bool) -> (drawn: int, asap: bool) {

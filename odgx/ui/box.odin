@@ -6,11 +6,9 @@ import "core:strings"
 import "core:unicode/utf8"
 import "odgx:text"
 
-// ---------------------------------------------------------------------------
 // Style. One flat struct; a call site writes it as a literal with only the
 // fields it needs. Every field's zero value is its default, because Odin
 // structs have no field initializers.
-// ---------------------------------------------------------------------------
 
 Size_Kind :: enum u8 {
 	Fit, // the content's size (text width, or children plus padding and gaps)
@@ -218,9 +216,7 @@ pad_xy :: proc(x, y: f32) -> Edges {
 	return {y, x, y, x}
 }
 
-// ---------------------------------------------------------------------------
 // Boxes.
-// ---------------------------------------------------------------------------
 
 Box_Index :: distinct u32 // into Frame.boxes; 0 = the nil box
 

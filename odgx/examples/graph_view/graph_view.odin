@@ -141,9 +141,7 @@ main :: proc() {
 	thread.destroy(worker)
 }
 
-// ---------------------------------------------------------------------------
 // The frame.
-// ---------------------------------------------------------------------------
 
 graph_build :: proc(cx: ^ui.Context, v: ^View) {
 	th := &example_style.palette
@@ -270,10 +268,8 @@ batch_discard :: proc(b: ^Batch, allocator: mem.Allocator) {
 	delete(b.edge_instances, allocator)
 }
 
-// ---------------------------------------------------------------------------
 // The loader thread. It stands in for tree-sitter parsing: it produces node
 // positions, shapes labels, and builds GPU instances, all off the main thread.
-// ---------------------------------------------------------------------------
 
 // The loader of `v`'s graph. Start loader_main with it once the window is open.
 loader_for :: proc(v: ^View, fonts: ^text.Font_Set, waker: ui.Waker) -> Loader {
@@ -335,9 +331,7 @@ scramble :: proc(v: u32) -> u32 {
 	return x
 }
 
-// ---------------------------------------------------------------------------
 // Setup, and the spatial grid. Plain application code.
-// ---------------------------------------------------------------------------
 
 // The allocator must be thread-safe: the loader thread allocates each batch
 // from it, and the main thread frees it.

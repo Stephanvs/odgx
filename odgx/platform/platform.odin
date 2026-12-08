@@ -65,6 +65,9 @@
 //                            published hit regions, an OpenGL 3.3 core context, SDL_PushEvent wake
 package platform
 
+import "base:runtime"
+import "core:mem"
+import "core:strings"
 import "odgx:draw"
 import "odgx:gpu"
 import "odgx:ui"
@@ -313,6 +316,110 @@ zone_at :: proc(published: ^ui.Window_Out, pos: ui.Logical) -> ui.Hit_Zone {
 		if draw.rect_contains(region.rect, pos) {return region.zone}
 	}
 	return .Client
+}
+
+@(private)
+DEFAULT_WINDOW_SIZE :: ui.Logical{1280, 800}
+@(private)
+DEFAULT_MIN_SIZE :: ui.Logical{360, 240}
+
+// What window_show, window_act, and window buttons ask of a window's show state.
+@(private)
+Show_Request :: enum u8 {
+	Show,
+	Show_Inactive,
+	Minimize,
+	Maximize,
+	Restore,
+}
+
+// The index of the window whose state this is.
+@(private)
+window_index :: proc(p: ^Platform, state: ^Window_State) -> int {
+	return mem.ptr_sub(state, &p.windows[0])
+}
+
+// What a click on a caption button of the custom frame does. The Win32 and
+// SDL layers take the press themselves and act on the release over the same
+// button. Windows answers HTMINBUTTON and friends with buttons of its own,
+// which would paint over the UI. SDL's hit test answers NORMAL over the
+// buttons, so the press reaches the platform.
+@(private)
+caption_button_clicked :: proc(p: ^Platform, w: Window, zone: ui.Hit_Zone) {
+	#partial switch zone {
+	case .Minimize:
+		_window_act_impl(p, w, ui.Minimize_Window{})
+	case .Maximize:
+		_window_act_impl(p, w, ui.Toggle_Maximize{})
+	case .Close:
+		_window_act_impl(p, w, ui.Close_Window{})
+	}
+}
+
+@(private)
+event_text :: proc(event: ^ui.Event) -> ^string {
+	#partial switch &e in event {
+	case ui.Key_Event:
+		return &e.text
+	case ui.Text_Event:
+		return &e.text
+	case ui.Ime_Event:
+		return &e.text
+	}
+	return nil
+}
+
+@(private)
+event_with_text_in :: proc(event: ui.Event, to, from: runtime.Allocator) -> ui.Event {
+	moved := event
+	if text := event_text(&moved); text != nil && text^ != "" {
+		old := text^
+		text^ = strings.clone(old, to)
+		delete(old, from)
+	}
+	return moved
+}
+
+@(private)
+free_event_text :: proc(event: ui.Event, allocator: runtime.Allocator) {
+	event := event
+	if text := event_text(&event); text != nil && text^ != "" {delete(text^, allocator)}
+}
+
+// The key that types `c` on a US layout, or .None.
+@(private)
+key_from_char :: proc(c: rune) -> ui.Key {
+	switch c {
+	case 'a' ..= 'z':
+		return ui.Key(u16(ui.Key.A) + u16(c - 'a'))
+	case 'A' ..= 'Z':
+		return ui.Key(u16(ui.Key.A) + u16(c - 'A'))
+	case '0' ..= '9':
+		return ui.Key(u16(ui.Key.Num_0) + u16(c - '0'))
+	case '-':
+		return .Minus
+	case '=':
+		return .Equal
+	case '[':
+		return .Left_Bracket
+	case ']':
+		return .Right_Bracket
+	case '\\':
+		return .Backslash
+	case ';':
+		return .Semicolon
+	case '\'':
+		return .Apostrophe
+	case ',':
+		return .Comma
+	case '.':
+		return .Period
+	case '/':
+		return .Slash
+	case '`':
+		return .Grave
+	}
+	return .None
 }
 
 @(private)

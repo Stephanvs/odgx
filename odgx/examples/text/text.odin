@@ -3,8 +3,9 @@
 // A type specimen drawn by the GPU backend with `text` and `draw` alone, with
 // no ui: the UI font at four sizes and in semibold, the code font with its
 // ligatures, a wrapped paragraph, icons, Chinese and Japanese through the OS
-// fallback faces, and dark text on a light panel (specimen.odin). It is what
-// the owner compares with Zed to judge how crisp the portable rasterizer is.
+// fallback faces, and dark text on a light panel (specimen.odin). It is the
+// picture to compare with another renderer, such as Zed's, to judge how crisp
+// the portable rasterizer is.
 //
 //   text [--scale 1|1.25|1.5|2] [--adapter hardware|software] [--capture <png>]
 //

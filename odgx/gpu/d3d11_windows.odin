@@ -21,23 +21,6 @@ ADAPTER_DRIVERS := [Adapter][]d3d11.DRIVER_TYPE {
 	.Software = {.WARP},
 }
 
-// The per-frame tables the vertex shader reads, in register order t0, t1, t2.
-Table :: enum {
-	Instances,
-	Clips,
-	Xforms,
-}
-
-@(rodata)
-TABLE_STRIDE := [Table]int {
-	.Instances = size_of(draw.Instance),
-	.Clips     = size_of(draw.Rect),
-	.Xforms    = size_of(draw.Xform),
-}
-
-// draw.List holds at most this many clips and transforms.
-TABLE_ENTRY_LIMIT :: 65_535
-
 #assert(MAX_INSTANCES * size_of(draw.Instance) <= d3d11.REQ_RESOURCE_SIZE_IN_MEGABYTES_EXPRESSION_A_TERM * 1024 * 1024)
 
 @(rodata)
@@ -48,17 +31,6 @@ ATLAS_FORMAT := [draw.Atlas_Kind]dxgi.FORMAT {
 
 TARGET_FORMAT :: dxgi.FORMAT.B8G8R8A8_UNORM
 SWAP_CHAIN_FLAGS :: dxgi.SWAP_CHAIN{.FRAME_LATENCY_WAITABLE_OBJECT}
-
-// The cbuffer `Draw` of ui.hlsl, rewritten before each instanced draw.
-Draw_Constants :: struct {
-	target_size:         [2]f32,
-	first_instance:      u32,
-	retained:            b32, // a Cmd_Retained: retained_clip_xform replaces each instance's indices
-	retained_clip_xform: u32, // clip in bits 0..15, xform in bits 16..31
-	retained_opacity:    f32, // a Cmd_Retained's opacity, applied to each instance as draw.fade does
-	_:                   [2]u32,
-}
-#assert(size_of(Draw_Constants) == 32)
 
 Structured_Buffer :: struct {
 	buffer:   ^d3d11.IBuffer,
@@ -552,7 +524,7 @@ _render_impl :: proc(d: ^Device, state: ^Surface_State, list: ^draw.List) -> Sta
 	write_table(b, .Clips, mem.slice_to_bytes(list.clips[:])) or_return
 	write_table(b, .Xforms, mem.slice_to_bytes(list.xforms[:])) or_return
 
-	clear := [4]f32{f32(list.clear.r), f32(list.clear.g), f32(list.clear.b), 255} * (f32(list.clear.a) / (255 * 255))
+	clear := premultiplied_clear(list.clear)
 	ctx->OMSetRenderTargets(1, &sb.view, nil)
 	ctx->ClearRenderTargetView(sb.view, &clear)
 	viewport := d3d11.VIEWPORT {
@@ -635,8 +607,8 @@ TAKE_OVER_WAIT_MS :: 100
 // Shows a moved surface's swap chain in the window's visual once its first
 // present has reached the compositor. That present carried the inverse of the
 // visual's scale, so the frame shows at 1:1. Changing the content before then
-// shows nothing for a composition pass: the FF1 prototype saw black in 7 of 80
-// moves without the wait, and none in 80 with it.
+// shows nothing for a composition pass: a prototype saw black in 7 of 80 moves
+// without the wait, and none in 80 with it.
 take_over_visual :: proc(sb: ^D3D11_Surface) -> Status {
 	win32.WaitForSingleObject(sb.waitable, TAKE_OVER_WAIT_MS)
 	if hr := sb.visual->SetContent((^win32.IUnknown)(sb.swap_chain)); hr < 0 {return status_of(hr)}

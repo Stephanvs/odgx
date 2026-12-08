@@ -1,13 +1,13 @@
 package ui
 
-// ---------------------------------------------------------------------------
+import "odgx:draw"
+
 // Input events: the port the platform layer writes to. Plain data, already
 // parsed into domain terms (logical pixels, Key values, UTF-8 text). No OS
 // message, key code, or handle crosses this line.
 //
 // Strings inside events live in the host's event arena and stay valid until
 // the frame that consumes them ends.
-// ---------------------------------------------------------------------------
 
 Mod :: enum u8 {
 	Ctrl,
@@ -194,7 +194,6 @@ Event :: union {
 	Drop_Event,
 }
 
-// ---------------------------------------------------------------------------
 // What a finished frame leaves behind for routing: the Routing_Snapshot. The
 // build declares handlers into it, `collect` adds the rest after layout, and
 // `route` reads it at the start of the next frame. It is the geometry the user
@@ -207,7 +206,6 @@ Event :: union {
 // those one field away. Handing it this struct leaves nothing stale to reach.
 // Every record here is plain data, copied out while it was valid, and a
 // Box_Index in it is only a key to compare: no box array comes with it.
-// ---------------------------------------------------------------------------
 
 // The sides of a scrolling box on which content is still out of view: a scroll
 // toward one of them has somewhere to go. A widget that scrolls itself writes
@@ -285,9 +283,7 @@ Routing_Snapshot :: struct {
 	modal_layer:     u8,
 }
 
-// ---------------------------------------------------------------------------
 // Interaction state that persists across frames.
-// ---------------------------------------------------------------------------
 
 Modality :: enum u8 {
 	Pointer,
@@ -374,9 +370,7 @@ Interaction :: struct {
 	text_serial:         u64, // the largest serial of the text and composition events routed so far
 }
 
-// ---------------------------------------------------------------------------
 // The routing result for one frame: what every signal and ui.action reports.
-// ---------------------------------------------------------------------------
 
 MAX_HOVER_DEPTH :: 32
 MAX_ROUTED_ACTIONS :: 8
@@ -940,17 +934,11 @@ under_next :: proc(u: ^Under) -> (^Hitbox, int, bool) {
 	for !u.blocked && u.next > 0 {
 		u.next -= 1
 		h := &u.s.hitboxes[u.next]
-		if !holds(h.rect, u.p) {continue}
+		if !draw.rect_contains(h.rect, u.p) {continue}
 		u.blocked = .Block in h.senses
 		return h, u.next, true
 	}
 	return nil, 0, false
-}
-
-// A rect holds its top and left edges and not its bottom and right ones.
-@(private = "file")
-holds :: proc(r: Rect, p: Logical) -> bool {
-	return p.x >= r.min.x && p.y >= r.min.y && p.x < r.max.x && p.y < r.max.y
 }
 
 // Whether a hit box of `id` with tag `tag` is under `p`: for a box, any of
@@ -1205,7 +1193,7 @@ scroll_axis_filter :: proc(ix: ^Interaction, delta: Logical) -> Logical {
 @(private = "file")
 blocked_above :: proc(s: ^Routing_Snapshot, p: Logical, at: int) -> bool {
 	for &h in s.hitboxes[at + 1:] {
-		if .Block in h.senses && holds(h.rect, p) {return true}
+		if .Block in h.senses && draw.rect_contains(h.rect, p) {return true}
 	}
 	return false
 }
@@ -1259,7 +1247,6 @@ routed_quiet :: proc(r: Routed, hover: Routed) -> Routed {
 	return {hover = hover.hover, hover_len = hover.hover_len, hot = hover.hot, hover_text = hover.hover_text, drop_over = hover.drop_over}
 }
 
-// ---------------------------------------------------------------------------
 // Focus. Requests are collected during the build and resolved after every
 // pass, highest priority first, so call order never decides who gets focus.
 // A pass whose requests moved focus is not settled: the pass after it is
@@ -1268,7 +1255,6 @@ routed_quiet :: proc(r: Routed, hover: Routed) -> Routed {
 // request from code, a modal that opens or closes). Requests made in the
 // first pass stay through the later passes: a click that focuses a field is
 // only seen by the first pass.
-// ---------------------------------------------------------------------------
 
 Focus_Priority :: enum u8 {
 	Restore, // an overlay closed: give focus back to its opener

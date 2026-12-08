@@ -20,7 +20,7 @@ capture_build :: proc(cx: ^ui.Context, s: ^Capture_App) {
 		example_style.field(cx, &s.field, placeholder = "Filter symbols", style = {w = ui.px(240)})
 		if ui.h_flex(cx, {gap = 6}) {
 			test_button(cx, "Cancel")
-			test_button(cx, "Save", style = filled_test_style(cx))
+			test_button(cx, "Save", style = filled_test_style())
 		}
 	}
 }

@@ -3,7 +3,7 @@
 // to a GPU backend.
 //
 // Pure data and pure procedures. It never touches an OS or a GPU API and holds
-// no global state, so any thread may use it: the graph's loader thread builds
+// no global state, so any thread may use it: a background thread can build
 // []Instance for retained layers with the constructors below.
 //
 // Units. Three spaces meet in this library:
@@ -31,15 +31,13 @@ import "core:hash/xxhash"
 import "core:mem"
 
 // A point, a size, or a distance in logical pixels: 1 logical pixel is 1 target
-// pixel at 100% scale and 1.5 at 150%. `distinct` makes this a type of its own
-// with the layout and the arithmetic of [2]f32 (a + b, a * 2, a.x), so code
-// reads the same. What changes is that a Logical and a plain [2]f32 do not mix:
-// forgetting to multiply by the scale is a compile error, not a blurry edge
-// that only shows on a 150% monitor.
+// pixel at 100% scale and 1.5 at 150%. Because Logical is distinct from [2]f32,
+// forgetting to multiply by the scale is a compile error rather than a blurry
+// edge that only shows on a 150% monitor.
 Logical :: distinct [2]f32
 
-// A rectangle with corners of type Point. `$Point` is a type parameter, like
-// Rect<P> in C# or Rust. Rect and Logical_Rect are the two this library uses.
+// A rectangle with corners of type Point. Rect and Logical_Rect are the two
+// instantiations this library uses.
 Rect_Of :: struct($Point: typeid) {
 	min, max: Point,
 }
@@ -61,10 +59,10 @@ Color :: distinct [4]u8
 // to half the shorter side of their rectangle.
 Corners :: distinct [4]f32
 
-// Uniform scale plus translation: p' = p*scale + offset. Rotation cannot be
-// expressed: nothing in this product rotates, and axis-aligned instances keep
-// exact clipping and crisp edges. Build one with camera_xform or XFORM_IDENTITY;
-// a zero scale is rejected where an Xform enters a List.
+// Uniform scale plus translation: p' = p*scale + offset. Rotation is omitted so
+// axis-aligned instances keep exact clipping and crisp edges. Build one with
+// camera_xform or XFORM_IDENTITY; a zero scale is rejected where an Xform
+// enters a List.
 Xform :: struct {
 	scale:  f32,
 	offset: [2]f32,
@@ -90,10 +88,8 @@ Instance_Flag :: enum u8 {
 }
 Instance_Flags :: distinct bit_set[Instance_Flag; u8]
 
-// Indices into a List's tables and into the atlas arrays. Each is its own type
-// (`distinct` makes a new type with the same bits), so the compiler refuses a
-// clip index where a transform index is expected. All three are 16 bits wide,
-// and a swapped pair would otherwise compile and draw in the wrong place.
+// Indices into a List's tables and into the atlas arrays. Each is a distinct
+// u16 so the compiler rejects a swapped clip, transform, or page index.
 Clip_Index :: distinct u16 // into List.clips; 0 = the whole target
 Xform_Index :: distinct u16 // into List.xforms; 0 = identity
 Page_Index :: distinct u16 // an atlas page: one slice of the Mono or the Color texture array
@@ -333,8 +329,7 @@ Hash_Header :: struct {
 
 // XXH3 over cmds (with each retained layer's version), instances, clips, xforms,
 // clear color, size, and the atlas generation. Equal hashes mean the frame
-// would draw identical pixels, so the host can skip the submit and the present
-// (the whole-painter skip described for Blick).
+// would draw identical pixels, so the host can skip the submit and the present.
 //
 // Uploads are deliberately not hashed. They are not what a frame looks like:
 // the same frame is drawn with or without them once the glyphs and pictures
@@ -377,10 +372,8 @@ list_hash :: proc(l: ^List) -> u64 {
 	return xxhash.XXH3_64_digest(&state)
 }
 
-// ---------------------------------------------------------------------------
 // Instance constructors. Pure; any thread. Units are whatever the instance's
 // xform expects: target pixels for immediate chrome, world units for layers.
-// ---------------------------------------------------------------------------
 
 // A rounded rectangle with a radius per corner, and a border on all four sides
 // when border_w > 0. A scalar radius rounds every corner alike. Clip,
@@ -450,10 +443,8 @@ sprite_instance :: proc(r: Rect, uv: [4]f32, page: Page_Index, tint: Color, kind
 	return inst
 }
 
-// ---------------------------------------------------------------------------
 // Crossing between logical and target pixels. These are the only procedures
 // that turn one into the other.
-// ---------------------------------------------------------------------------
 
 // Logical pixels to target pixels: p * scale, where `scale` is the window's
 // (1, 1.25, 1.5, 2, ...). The result is not snapped to whole pixels.
@@ -472,10 +463,8 @@ to_logical :: proc(p: [2]f32, scale: f32) -> Logical {
 	return Logical(p / scale)
 }
 
-// ---------------------------------------------------------------------------
 // Geometry and color helpers. The rect helpers are generic over the corner
 // type: each serves Rect and Logical_Rect, and none can hand back the other.
-// ---------------------------------------------------------------------------
 
 rect_size :: proc(r: Rect_Of($Point)) -> Point {
 	return r.max - r.min

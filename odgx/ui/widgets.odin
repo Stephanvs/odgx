@@ -11,7 +11,6 @@ import "odgx:text"
 // needs to know more than the style. An application's own widgets are built
 // the same way.
 
-// ---------------------------------------------------------------------------
 // Icons. An icon is a glyph: one codepoint of a face in the Icons font stack,
 // shaped and rasterized like text, tinted by text_color, crisp at every scale.
 // No SVG rasterizer is needed.
@@ -22,15 +21,12 @@ import "odgx:text"
 // codepoints:
 //
 //     ICON_FUNCTION :: ui.Icon(0xE1A4)
-// ---------------------------------------------------------------------------
 
 Icon :: distinct rune // a codepoint in the Icons font stack
 
 ICON_NONE :: Icon(0)
 
-// ---------------------------------------------------------------------------
 // Buttons.
-// ---------------------------------------------------------------------------
 
 // Opens one named button. The root uses the supplied style verbatim. Its
 // children can read the signal immediately and paint their own state looks.
@@ -53,9 +49,7 @@ _button_end :: proc(cx: ^Context, _: string, _: ^Signal, _: Style, _: bool, _: b
 	if opened {close_box(cx)}
 }
 
-// ---------------------------------------------------------------------------
 // Text fields.
-// ---------------------------------------------------------------------------
 
 TEXT_FIELD_CAPACITY :: 512
 TEXT_FIELD_UNDO :: 8

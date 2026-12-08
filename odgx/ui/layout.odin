@@ -1,6 +1,5 @@
 package ui
 
-import "core:math"
 import "odgx:draw"
 import "odgx:text"
 
@@ -203,7 +202,7 @@ measure :: proc(cx: ^Context, f: ^Frame, size: [][2]f32, i: Box_Index, axis: int
 	#partial switch b.role {
 	case .Label:
 		if axis == 0 {
-			// text.shape_cached asserts on an empty string, and an empty label has no width.
+			// An empty label has no width and needs no shaping.
 			if b.label != "" {b.run = text.shape_cached(cx.desc.text_system, b.label, b.style.font)}
 			if b.run != nil {content = text.measure(b.run, text_px(cx, b)).x}
 		} else {
@@ -1151,8 +1150,8 @@ collect_regions :: proc(cx: ^Context, r: ^Routing_Snapshot) {
 // the pixels its box is painted on, at any scale.
 @(private = "file")
 painted_rect :: proc(r: Rect, scale: f32) -> Rect {
-	t := draw.rect_to_target(r, scale)
-	return {draw.to_logical({math.round(t.min.x), math.round(t.min.y)}, scale), draw.to_logical({math.round(t.max.x), math.round(t.max.y)}, scale)}
+	t := snap(draw.rect_to_target(r, scale))
+	return {draw.to_logical(t.min, scale), draw.to_logical(t.max, scale)}
 }
 
 @(private = "file")

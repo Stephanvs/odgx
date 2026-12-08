@@ -18,10 +18,8 @@ import "odgx:text"
 import "odgx:ui"
 import example_style "odgx:examples"
 
-// ---------------------------------------------------------------------------
 // Commands. Any enum can be an action: the keymap binds chords to its values
 // and `ui.action` asks whether one was routed to the current scope.
-// ---------------------------------------------------------------------------
 
 Cmd :: enum u16 {
 	Toggle_Palette,
@@ -66,18 +64,15 @@ keymap_build :: proc(km: ^ui.Keymap) {
 	bind(km, "menu", Cmd.Show_Symbol_Menu, ui.CTX_LIST)
 }
 
-// ---------------------------------------------------------------------------
 // Drags. What can be dragged in this window is an enum of the application's,
 // as its commands are. A drag carries one of these kinds and a key, which for
 // a tab is its document's id. The framework copies both and never holds the
 // document, so the application looks the document up when the drop arrives.
-// ---------------------------------------------------------------------------
 
 Drag :: enum u8 {
 	Tab,
 }
 
-// ---------------------------------------------------------------------------
 // Icons. The framework ships no icon set: which icons an application uses is
 // part of its own look. This example embeds the Lucide icon font, taken from
 // the lucide-static package, as `icons.ttf` next to this file.
@@ -85,7 +80,6 @@ Drag :: enum u8 {
 //
 // The codepoints come from the package's `font/info.json`. The comment on each
 // constant names the Lucide icon it draws.
-// ---------------------------------------------------------------------------
 
 ICON_FONT :: #load("icons.ttf")
 
@@ -97,11 +91,9 @@ ICON_METHOD     :: ui.Icon(0xE061) // box
 ICON_TYPE       :: ui.Icon(0xE36A) // braces
 ICON_FIELD      :: ui.Icon(0xE473) // variable
 
-// ---------------------------------------------------------------------------
 // Application state. Everything the user would be upset to lose lives here:
 // text, selection, scroll position, open or closed. The framework keeps only
 // visual leftovers (hover fades, caret blink), keyed by widget identity.
-// ---------------------------------------------------------------------------
 
 Symbol_Kind :: enum u8 {
 	Function,
@@ -174,9 +166,7 @@ main :: proc() {
 	}
 }
 
-// ---------------------------------------------------------------------------
 // The frame. Called by the host whenever this window needs one.
-// ---------------------------------------------------------------------------
 
 workbench_build :: proc(cx: ^ui.Context, app: ^Workbench) {
 	th := &example_style.palette
@@ -300,7 +290,7 @@ symbol_panel :: proc(cx: ^ui.Context, app: ^Workbench, focus_filter: bool) {
 			ui.set_accessible_name(cx, "Symbol actions")
 			if symbol_menu_item(cx, "Open") {open_symbol(app, app.menu_symbol)}
 			if symbol_menu_item(cx, "Reveal in Graph") {reveal_in_graph(app, app.menu_symbol)}
-			ui.divider(cx, {w = ui.grow(), h = ui.px(1), border = example_style.palette.colors.border_variant, border_w = 1, sides = {.Top}})
+			ui.divider(cx, {w = ui.grow(), h = ui.px(1), border = th.colors.border_variant, border_w = 1, sides = {.Top}})
 			if symbol_menu_item(cx, "Copy Name", shortcut = ui.binding_label(cx, Cmd.Copy_Symbol_Name)) {
 				ui.clipboard_set(cx, app.symbols[app.menu_symbol].name)
 			}
@@ -420,7 +410,7 @@ command_palette :: proc(cx: ^ui.Context, app: ^Workbench) {
 		chosen := -1
 		if q.submitted && len(p.matches) > 0 {chosen = p.list.selected}
 
-		ui.divider(cx, {w = ui.grow(), h = ui.px(1), border = example_style.palette.colors.border_variant, border_w = 1, sides = {.Top}})
+		ui.divider(cx, {w = ui.grow(), h = ui.px(1), border = th.colors.border_variant, border_w = 1, sides = {.Top}})
 		if ui.uniform_list(cx, &p.list, len(p.matches), th.metrics.row_height, list_scrollbar(th), style = {w = ui.grow(), h = ui.fit(max = 360)}) {
 			focused := ui.interact(cx, {}).focused
 			for i in p.list.visible.first ..< p.list.visible.end {
@@ -443,9 +433,7 @@ command_palette :: proc(cx: ^ui.Context, app: ^Workbench) {
 	}
 }
 
-// ---------------------------------------------------------------------------
 // Application logic: plain procedures over the application's own state.
-// ---------------------------------------------------------------------------
 
 palette_toggle :: proc(cx: ^ui.Context, app: ^Workbench) {
 	p := &app.palette
@@ -575,9 +563,7 @@ kind_color :: proc(th: ^example_style.Palette, kind: Symbol_Kind) -> ui.Color {
 	return th.colors.icon
 }
 
-// ---------------------------------------------------------------------------
 // Setup and teardown, also used by the headless test.
-// ---------------------------------------------------------------------------
 
 FAKE_NAMES := [?]string{"parse_file", "Graph", "layout_nodes", "Symbol_Table", "emit_edges", "walk_tree", "Repository", "load_blob"}
 FAKE_FILES := [?]string{"src/parse.odin", "src/graph.odin", "src/layout.odin", "src/repo.odin"}
