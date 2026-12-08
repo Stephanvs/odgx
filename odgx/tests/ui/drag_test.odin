@@ -22,12 +22,10 @@ Ending :: enum u8 {
 	Cancelled,
 }
 
-// ---------------------------------------------------------------------------
 // Tabs that reorder. Three tabs of 100 by 30 px in a strip at the window's top
 // left corner: A at x = 0, B at 100, C at 200. Each is a source of its
 // document and a target for tabs, which go before or after it by the half the
 // pointer is over.
-// ---------------------------------------------------------------------------
 
 TAB_DRAG_NAMES := [3]string{"A", "B", "C"}
 
@@ -272,12 +270,10 @@ the_preview_takes_no_input :: proc(t: ^testing.T) {
 	testing.expect_value(t, s.order, [3]int{1, 2, 0})
 }
 
-// ---------------------------------------------------------------------------
 // Rows that move between two lists. Each list is 150 by 200 px, the left one
 // at x = 0 and the right one at x = 150, and each row is 30 px tall. A row is
 // a source of its item, and a list is a target for rows: a row goes to the
 // place the pointer is over. The right list takes files too.
-// ---------------------------------------------------------------------------
 
 List_Drag_App :: struct {
 	items:    [2][4]int,
@@ -458,13 +454,11 @@ files_that_land_during_a_drag_between_boxes_are_ignored :: proc(t: ^testing.T) {
 	testing.expect_value(t, s.items, [2][4]int{{10, 12, 0, 0}, {20, 11, 21, 0}})
 }
 
-// ---------------------------------------------------------------------------
 // One source and one target. The source is a red box of 40 by 20 px at the
 // window's top left corner, and the target a green one at (60, 0). The source
 // offers the key 7, which waits on the left until the target takes it and
 // puts it on the right. Both are pinned, so each stays where it is whichever
 // is built first and whether or not the other is built.
-// ---------------------------------------------------------------------------
 
 Transfer_App :: struct {
 	left, right:       u64, // the model: the key that waits at the source, and the key the target took; 0 = none

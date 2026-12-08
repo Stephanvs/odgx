@@ -22,23 +22,29 @@
 // it: the shortcut opens the palette, and the characters go to the palette.
 //
 // Files of this package:
-//   context.odin  Context, the frame procedure, scheduling, windows, wakers
-//   ids.odin      Id derivation and the State_Table
-//   box.odin      Box, Style, Signal, containers and leaves, interact
-//   layout.odin   the layout passes
-//   input.odin    input events (the platform port), routing, focus
-//   keymap.odin   actions, key bindings, key contexts
-//   paint.odin    animation and draw-list emission
-//   styled_text.odin  labels whose byte ranges paint in their own colors and rules, and links in them
-//   theme.odin    Zed-derived theme tokens and metrics
-//   widgets.odin  buttons, text fields, lists, tabs, title bar
-//   form_controls.odin  unstyled form controls with application-owned values
-//   scroll.odin   the scroll view, its thumbs, and scrolling a box into view
-//   motion.odin   tweens and cycles: values that move over time, owned by the application
-//   drag.odin     drag and drop between boxes: sources, drop targets, the preview
-//   choices.odin  radio groups and listboxes
-//   overlay.odin  popups, context menus, modals, tooltips
-//   canvas.odin   custom drawing and retained layers
+//   context.odin        Context, the frame procedure, scheduling, windows, wakers
+//   ids.odin            Id derivation and the State_Table
+//   box.odin            Box, Style, Signal, containers and leaves, interact
+//   layout.odin         the layout passes
+//   input.odin          input events (the platform port), routing, focus
+//   keymap.odin         actions, key bindings, key contexts
+//   paint.odin          animation and draw-list emission
+//   styled_text.odin    labels whose byte ranges paint in their own colors and rules, and links in them
+//   picture.odin        picture boxes in a layout and pictures on a canvas
+//   theme.odin          the window's clear color, fallback paint, base text and icon sizes, and timings
+//   widgets.odin        icons, buttons, and text fields
+//   form_controls.odin  checkboxes, toggles, and sliders
+//   disclosure.odin     expandable disclosure controls
+//   progress.odin       determinate and indeterminate progress bars
+//   choices.odin        radio groups, listboxes, and selects
+//   list.odin           virtualized uniform lists and row items
+//   tabs.odin           tab bars, tabs, and tab close buttons
+//   title_bar.odin      custom title bars and window caption regions
+//   scroll.odin         the scroll view, its thumbs, and scrolling a box into view
+//   motion.odin         tweens and cycles: values that move over time, owned by the application
+//   drag.odin           drag and drop between boxes: sources, drop targets, the preview
+//   overlay.odin        popups, context menus, modals, tooltips
+//   canvas.odin         custom drawing and retained layers
 package ui
 
 import "base:runtime"
@@ -253,12 +259,10 @@ Frame_Result :: struct {
 	findings: []Finding, // empty in a healthy frame, and always when Context_Desc.checks is off; valid until this Context's next frame
 }
 
-// ---------------------------------------------------------------------------
 // Findings: what a checking frame noticed about how the window was built.
 // Each one names the call site to fix. They are looked for only when
 // Context_Desc.checks is set. The host sets it in debug builds and prints each
 // call site once. uitest always sets it, and a finding ends the test.
-// ---------------------------------------------------------------------------
 
 Finding :: union {
 	Unsettled,
@@ -749,10 +753,8 @@ set_accessible_name :: proc(cx: ^Context, name: string) {
 	current_box(cx).name = strings.clone(name, cx.curr.allocator)
 }
 
-// ---------------------------------------------------------------------------
 // Windows. The core describes; the host acts after the frame. A frame never
 // calls into the OS, which is what keeps frames from nesting.
-// ---------------------------------------------------------------------------
 
 Chrome :: enum u8 {
 	Custom, // the application draws the title bar with ui.title_bar
@@ -798,8 +800,8 @@ MAX_HIT_REGIONS :: 64
 
 // Offsets here are UTF-16 code units, because that is what the OS text services
 // ask in (NSTextInputClient, IMM32). Everything else in ui counts UTF-8 bytes.
-// The conversion happens once, in publish_window_out, and the field names say
-// which unit they hold.
+// The conversion happens once, in publish_ime, and the field names say which
+// unit they hold.
 //
 // The field's text here is what it shows: its text with the composition in
 // place of the selection. While composing, the selection is the caret inside
@@ -911,9 +913,7 @@ dialog_answer :: proc(cx: ^Context, id: Id) -> (answer: Dialog_Event, ok: bool) 
 	return answer, true
 }
 
-// ---------------------------------------------------------------------------
 // Waking a window from another thread.
-// ---------------------------------------------------------------------------
 
 // A thread-safe doorbell for one window. Ringing it makes the host run that
 // window's next frame. It carries no data: data travels in the application's
@@ -925,8 +925,7 @@ Waker :: struct {
 	ring: proc "contextless" (data: rawptr),
 }
 
-// Trivial bodies are written out where unimplemented() could not be called
-// (a "contextless" procedure has no context to report through).
+// Rings `w` to wake its window for another frame. No-op when `w` is zero.
 wake :: proc "contextless" (w: Waker) {
 	if w.ring != nil {
 		w.ring(w.data)

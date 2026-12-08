@@ -1,6 +1,5 @@
 package ui
 
-import "core:math"
 import "core:strings"
 import "odgx:draw"
 import "odgx:text"
@@ -132,7 +131,7 @@ picture_fit_rect :: proc(fit: Picture_Fit, content: draw.Rect, intrinsic: [2]f32
 	center := (content.min + content.max) / 2
 	placed := draw.Rect{center - size / 2, center + size / 2}
 	shown := draw.rect_intersect(placed, content)
-	dest = {{math.round(shown.min.x), math.round(shown.min.y)}, {math.round(shown.max.x), math.round(shown.max.y)}}
+	dest = snap(shown)
 	if dest.min.x >= dest.max.x || dest.min.y >= dest.max.y {return {}, {}}
 	crop = {
 		clamp((dest.min.x - placed.min.x) / size.x, 0, 1),
@@ -156,7 +155,7 @@ picture_instance :: proc(cx: ^Context, b: ^Box, tint: Color) -> (inst: draw.Inst
 	scale := cx.input.scale
 	pad := b.style.pad
 	inner := draw.rect_to_target({b.rect.min + {pad[3], pad[0]}, b.rect.max - {pad[1], pad[2]}}, scale)
-	content := draw.Rect{{math.round(inner.min.x), math.round(inner.min.y)}, {math.round(inner.max.x), math.round(inner.max.y)}}
+	content := snap(inner)
 	dest, crop := picture_fit_rect(deco.fit, content, intrinsic * scale)
 	if dest.min.x >= dest.max.x {return}
 	sprite, status := text.picture_sprite(ts, deco.picture, {target = dest.max - dest.min, crop = crop, radii = b.style.radius * scale})

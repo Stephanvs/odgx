@@ -380,9 +380,7 @@ line_breaks_scan :: proc(str: string, out: []u32) -> (count: int) {
 	return count
 }
 
-// ---------------------------------------------------------------------------
 // The shape cache: two generations, each in its own arena.
-// ---------------------------------------------------------------------------
 
 @(private)
 shape_cache_init :: proc(cache: ^Shape_Cache, max: int, generation_bytes: uint, allocator: mem.Allocator) -> Error {

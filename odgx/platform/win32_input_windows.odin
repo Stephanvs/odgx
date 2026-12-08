@@ -94,40 +94,6 @@ key_from_message :: proc(wparam: win32.WPARAM, lparam: win32.LPARAM) -> ui.Key {
 	return US_KEYS_BY_SCAN[scan] if !extended && scan < len(US_KEYS_BY_SCAN) else .None
 }
 
-key_from_char :: proc(c: rune) -> ui.Key {
-	switch c {
-	case 'a' ..= 'z':
-		return ui.Key(u16(ui.Key.A) + u16(c - 'a'))
-	case 'A' ..= 'Z':
-		return ui.Key(u16(ui.Key.A) + u16(c - 'A'))
-	case '0' ..= '9':
-		return ui.Key(u16(ui.Key.Num_0) + u16(c - '0'))
-	case '-':
-		return .Minus
-	case '=':
-		return .Equal
-	case '[':
-		return .Left_Bracket
-	case ']':
-		return .Right_Bracket
-	case '\\':
-		return .Backslash
-	case ';':
-		return .Semicolon
-	case '\'':
-		return .Apostrophe
-	case ',':
-		return .Comma
-	case '.':
-		return .Period
-	case '/':
-		return .Slash
-	case '`':
-		return .Grave
-	}
-	return .None
-}
-
 // The modifiers as the thread's key state has them for the message being handled.
 key_mods :: proc() -> ui.Mods {
 	mods: ui.Mods

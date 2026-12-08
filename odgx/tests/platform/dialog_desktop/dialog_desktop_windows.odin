@@ -97,9 +97,7 @@ main :: proc() {
 	os.exit(parent_main())
 }
 
-// ---------------------------------------------------------------------------
 // The first process, on the person's desktop.
-// ---------------------------------------------------------------------------
 
 Listing :: struct {
 	pid:          win32.DWORD, // windows of this process, visible or not
@@ -277,9 +275,7 @@ end_child :: proc(process: win32.PROCESS_INFORMATION) -> bool {
 	return false
 }
 
-// ---------------------------------------------------------------------------
 // The second process, on a desktop of its own.
-// ---------------------------------------------------------------------------
 
 Scenario :: enum u8 {
 	Frames,

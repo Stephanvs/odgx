@@ -14,25 +14,9 @@ import "odgx:draw"
 @(rodata)
 SHADER_LIBRARY := #load("shaders/ui.metallib")
 
-// The per-frame tables the vertex shader reads, at buffer indices 0, 1, and 2.
-// The draw constants follow at index DRAW_CONSTANTS_INDEX.
-Table :: enum {
-	Instances,
-	Clips,
-	Xforms,
-}
-
-@(rodata)
-TABLE_STRIDE := [Table]int {
-	.Instances = size_of(draw.Instance),
-	.Clips     = size_of(draw.Rect),
-	.Xforms    = size_of(draw.Xform),
-}
-
+// The vertex shader reads the tables of `Table` at buffer indices 0, 1, and 2.
+// The draw constants follow them.
 DRAW_CONSTANTS_INDEX :: 3
-
-// draw.List holds at most this many clips and transforms.
-TABLE_ENTRY_LIMIT :: 65_535
 
 @(rodata)
 ATLAS_FORMAT := [draw.Atlas_Kind]MTL.PixelFormat {
@@ -41,17 +25,6 @@ ATLAS_FORMAT := [draw.Atlas_Kind]MTL.PixelFormat {
 }
 
 TARGET_FORMAT :: MTL.PixelFormat.BGRA8Unorm
-
-// The struct `Draw` of ui.metal, set with setVertexBytes before each draw.
-Draw_Constants :: struct {
-	target_size:         [2]f32,
-	first_instance:      u32,
-	retained:            b32, // a Cmd_Retained: retained_clip_xform replaces each instance's indices
-	retained_clip_xform: u32, // clip in bits 0..15, xform in bits 16..31
-	retained_opacity:    f32, // a Cmd_Retained's opacity, applied to each instance as draw.fade does
-	_:                   [2]u32,
-}
-#assert(size_of(Draw_Constants) == 32)
 
 // Everything here is reached from one thread at a time, as Device says.
 //
@@ -341,8 +314,8 @@ _render_impl :: proc(d: ^Device, state: ^Surface_State, list: ^draw.List) -> Sta
 	attachment->setTexture(target)
 	attachment->setLoadAction(.Clear)
 	attachment->setStoreAction(.Store)
-	alpha := f64(list.clear.a) / 255
-	attachment->setClearColor({f64(list.clear.r) / 255 * alpha, f64(list.clear.g) / 255 * alpha, f64(list.clear.b) / 255 * alpha, alpha})
+	clear := premultiplied_clear(list.clear)
+	attachment->setClearColor({f64(clear.r), f64(clear.g), f64(clear.b), f64(clear.a)})
 
 	commands := b.queue->commandBuffer()
 	if commands == nil {return .Device_Lost}

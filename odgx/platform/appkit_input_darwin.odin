@@ -329,47 +329,11 @@ key_of :: proc(event: ^NS.Event) -> ui.Key {
 	if positional in NAMED_EVERYWHERE {return positional}
 	if characters := event->charactersByApplyingModifiers({}); characters != nil {
 		for r in characters->odinString() {
-			if key := key_of_character(r); key != .None {return key}
+			if key := key_from_char(r); key != .None {return key}
 			break
 		}
 	}
 	return positional
-}
-
-key_of_character :: proc(r: rune) -> ui.Key {
-	switch r {
-	case 'a' ..= 'z':
-		return ui.Key(int(ui.Key.A) + int(r - 'a'))
-	case 'A' ..= 'Z':
-		return ui.Key(int(ui.Key.A) + int(r - 'A'))
-	case '0' ..= '9':
-		return ui.Key(int(ui.Key.Num_0) + int(r - '0'))
-	case '-':
-		return .Minus
-	case '=':
-		return .Equal
-	case '[':
-		return .Left_Bracket
-	case ']':
-		return .Right_Bracket
-	case '\\':
-		return .Backslash
-	case ';':
-		return .Semicolon
-	case '\'':
-		return .Apostrophe
-	case ',':
-		return .Comma
-	case '.':
-		return .Period
-	case '/':
-		return .Slash
-	case '`':
-		return .Grave
-	case ' ':
-		return .Space
-	}
-	return .None
 }
 
 // Keys that type no character, or the same one on every layout.

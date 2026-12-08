@@ -391,15 +391,14 @@ a_stepped_cycle_called_only_in_an_earlier_pass_leaves_no_deadline :: proc(t: ^te
 	testing.expect_value(t, r.next, ui.Next_Frame{})
 }
 
-// A ruling of the design (arena S, synthesis.md): a tween with no duration
-// shows a new target in the frame of the click that sets it. The pass that
-// takes the click returns the old value, 100. The click sets the target, the
-// frame is built again without input, and that pass returns 200 and is the
-// one shown. That is the frame contract at work, and no fault of the tween:
-// its value depends on its state and the clock alone, and input changed the
-// state. So the run reports no finding, the bar is 200 wide, and nothing is
-// left to animate. Holding the old value for the rest of the frame would show
-// the target a frame late.
+// A tween with no duration shows a new target in the frame of the click that
+// sets it. The pass that takes the click returns the old value, 100. The click
+// sets the target, the frame is built again without input, and that pass
+// returns 200 and is the one shown. That follows the frame contract: its value
+// depends on its state and the clock alone, and input changed the state. So
+// the run reports no finding, the bar is 200 wide, and nothing is left to
+// animate. Holding the old value for the rest of the frame would show the
+// target a frame late.
 @(test)
 a_tween_with_no_duration_shows_a_new_target_in_the_frame_of_the_click_that_sets_it :: proc(t: ^testing.T) {
 	f: Instant

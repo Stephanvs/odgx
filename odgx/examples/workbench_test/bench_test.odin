@@ -7,7 +7,7 @@ import "odgx:uitest"
 
 // The cost of a workbench frame while the symbol list scrolls, at 1,000 and at
 // 100,000 symbols. Registered as a test only on request, so the default run
-// has the four behavior tests. From odgx/:
+// has only the behavior tests. From odgx/:
 //
 //   odin test examples/workbench_test -collection:odgx=. -o:speed
 //       -define:WORKBENCH_BENCH=true -out:build/workbench_bench.exe

@@ -4,7 +4,6 @@ import "base:runtime"
 import "core:math"
 
 // The half-open range of rows to build.
-
 Row_Range :: struct {
 	first, end: int, // build rows [first, end)
 }

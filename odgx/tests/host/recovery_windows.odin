@@ -91,7 +91,7 @@ end_loss :: proc(h: ^host.Host) {
 	free(h)
 }
 
-// H3. The frame that finds the device lost has consumed its input, so its
+// The frame that finds the device lost has consumed its input, so its
 // one-shot window actions must still be applied once the device is back.
 @(test)
 a_window_that_a_lost_frame_asked_for_still_opens :: proc(t: ^testing.T) {

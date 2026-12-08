@@ -8,7 +8,7 @@ import "odgx:text"
 // it into whole target pixels.
 SPECIMEN_SIZE :: draw.Logical{640, 440}
 
-// Zed's One Dark (ui/theme.odin): the editor background and the text color.
+// Zed's One Dark (examples/one_dark.odin): the editor background and text color.
 // The light block swaps them, so it uses no color the theme does not name.
 EDITOR :: draw.Color{0x28, 0x2C, 0x33, 0xFF}
 TEXT :: draw.Color{0xDC, 0xE0, 0xE5, 0xFF}

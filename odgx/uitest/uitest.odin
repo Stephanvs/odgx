@@ -569,7 +569,7 @@ dump_tree :: proc(h: ^Harness, allocator := context.allocator) -> string {
 				fmt.sbprintf(&sb, " %q", name_of(b))
 			}
 			strings.write_string(&sb, " [")
-			write_rect(&sb, b.rect.min.x, b.rect.min.y, b.rect.max.x - b.rect.min.x, b.rect.max.y - b.rect.min.y)
+			write_floats(&sb, b.rect.min.x, b.rect.min.y, b.rect.max.x - b.rect.min.x, b.rect.max.y - b.rect.min.y)
 			strings.write_byte(&sb, ']')
 			if hovered(h, b.id) {strings.write_string(&sb, " hovered")}
 			if b.id != 0 && h.cx.ix.focused == b.id {strings.write_string(&sb, " focused")}
@@ -630,14 +630,14 @@ dump_draw :: proc(h: ^Harness, allocator := context.allocator) -> string {
 	fmt.sbprintf(&sb, "List %dx%d clear %s\n", l.size_px.x, l.size_px.y, hex(l.clear))
 	for c, i in l.clips {
 		fmt.sbprintf(&sb, "Clip %d [", i)
-		write_rect(&sb, c.min.x, c.min.y, c.max.x - c.min.x, c.max.y - c.min.y)
+		write_floats(&sb, c.min.x, c.min.y, c.max.x - c.min.x, c.max.y - c.min.y)
 		strings.write_string(&sb, "]\n")
 	}
 	for x, i in l.xforms[1:] {
 		fmt.sbprintf(&sb, "Xform %d scale ", i + 1)
-		write_rect(&sb, x.scale)
+		write_floats(&sb, x.scale)
 		strings.write_string(&sb, " offset ")
-		write_rect(&sb, x.offset.x, x.offset.y)
+		write_floats(&sb, x.offset.x, x.offset.y)
 		strings.write_byte(&sb, '\n')
 	}
 	for cmd in l.cmds {
@@ -657,9 +657,9 @@ dump_draw :: proc(h: ^Harness, allocator := context.allocator) -> string {
 write_instance :: proc(sb: ^strings.Builder, inst: draw.Instance) {
 	fmt.sbprint(sb, inst.kind, "[")
 	if inst.kind == .Line {
-		write_rect(sb, inst.rect[0], inst.rect[1], inst.rect[2], inst.rect[3])
+		write_floats(sb, inst.rect[0], inst.rect[1], inst.rect[2], inst.rect[3])
 	} else {
-		write_rect(sb, inst.rect[0], inst.rect[1], inst.rect[2] - inst.rect[0], inst.rect[3] - inst.rect[1])
+		write_floats(sb, inst.rect[0], inst.rect[1], inst.rect[2] - inst.rect[0], inst.rect[3] - inst.rect[1])
 	}
 	fmt.sbprintf(sb, "] %s", hex(inst.color))
 	switch inst.kind {
@@ -705,7 +705,7 @@ hex :: proc(c: draw.Color) -> string {
 }
 
 @(private = "file")
-write_rect :: proc(sb: ^strings.Builder, values: ..f32) {
+write_floats :: proc(sb: ^strings.Builder, values: ..f32) {
 	for v, i in values {
 		if i > 0 {strings.write_byte(sb, ' ')}
 		rounded := math.round(v * 100) / 100

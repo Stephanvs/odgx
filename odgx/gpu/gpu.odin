@@ -550,3 +550,43 @@ surface_state :: proc(d: ^Device, s: Surface) -> ^Surface_State {
 	ensure(s > 0 && int(s) <= MAX_SURFACES && d.surfaces[s - 1].alive, "stale or invalid gpu.Surface")
 	return &d.surfaces[s - 1]
 }
+
+// The per-frame tables the D3D11 and Metal vertex shaders read. The order is
+// the binding order: registers t0, t1, and t2 of ui.hlsl, and buffer indices
+// 0, 1, and 2 of ui.metal.
+@(private)
+Table :: enum {
+	Instances,
+	Clips,
+	Xforms,
+}
+
+@(private, rodata)
+TABLE_STRIDE := [Table]int {
+	.Instances = size_of(draw.Instance),
+	.Clips     = size_of(draw.Rect),
+	.Xforms    = size_of(draw.Xform),
+}
+
+// draw.List holds at most this many clips and transforms.
+@(private)
+TABLE_ENTRY_LIMIT :: 65_535
+
+// The cbuffer `Draw` of ui.hlsl and the struct `Draw` of ui.metal, rewritten
+// before each instanced draw. Metal sets it with setVertexBytes.
+@(private)
+Draw_Constants :: struct {
+	target_size:         [2]f32,
+	first_instance:      u32,
+	retained:            b32, // a Cmd_Retained: retained_clip_xform replaces each instance's indices
+	retained_clip_xform: u32, // clip in bits 0..15, xform in bits 16..31
+	retained_opacity:    f32, // a Cmd_Retained's opacity, applied to each instance as draw.fade does
+	_:                   [2]u32,
+}
+#assert(size_of(Draw_Constants) == 32)
+
+// A clear color as the targets hold it: premultiplied, each channel in 0 to 1.
+@(private)
+premultiplied_clear :: proc(c: draw.Color) -> [4]f32 {
+	return [4]f32{f32(c.r), f32(c.g), f32(c.b), 255} * (f32(c.a) / (255 * 255))
+}

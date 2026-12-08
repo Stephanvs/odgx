@@ -11,7 +11,7 @@ Fade_App :: struct {
 }
 
 fade_build :: proc(cx: ^ui.Context, s: ^Fade_App) {
-	if s.shown {test_button(cx, "Fade", style = filled_test_style(cx))}
+	if s.shown {test_button(cx, "Fade", style = filled_test_style())}
 }
 
 // The first Rect instance is the button's fill.

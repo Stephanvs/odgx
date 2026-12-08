@@ -38,8 +38,6 @@
 //   atlas.odin                  pages, skyline packer, shortfalls, eviction, uploads
 //   picture.odin                pictures: decoding, levels, the picture table, residency
 //   raster_stb.odin             portable rasterizer: coverage and SDF
-//   raster_dwrite_windows.odin  later: IDWriteGlyphRunAnalysis over in-memory font files
-//   raster_coretext_darwin.odin later: CTFontDrawGlyphs into a CGBitmapContext
 //   fonts/                      IBM Plex Sans (UI), Lilex (code), and their licenses
 package text
 
@@ -93,10 +91,8 @@ Error :: enum u8 {
 	Out_Of_Memory,
 }
 
-// ---------------------------------------------------------------------------
 // Shaping. Positions are in em units (font size 1): a run is shaped once and
 // drawn at any size, scale, or zoom without reshaping.
-// ---------------------------------------------------------------------------
 
 Glyph :: struct {
 	id:         u32, // glyph index within `face`
@@ -134,10 +130,8 @@ Shaper :: struct {
 	allocator: mem.Allocator,
 }
 
-// ---------------------------------------------------------------------------
 // Lines. Pure procedures over a run; sizes are pixels (the caller picks logical
 // or physical).
-// ---------------------------------------------------------------------------
 
 Line :: struct {
 	first_glyph: int,
@@ -172,9 +166,7 @@ Cluster_Cell :: struct {
 	x0, x1: f32,
 }
 
-// ---------------------------------------------------------------------------
 // The main-thread system: shape cache, glyph cache, atlas, rasterizer.
-// ---------------------------------------------------------------------------
 
 Raster_Mode :: enum u8 {
 	Coverage, // exact physical size, quarter-pixel horizontal phase: chrome text

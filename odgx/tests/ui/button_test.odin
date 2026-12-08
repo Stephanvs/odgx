@@ -155,7 +155,6 @@ buttons_init :: proc(f: ^Instant) {
 	fixtures.init(&f.h, {size = {200, 240}, theme = &f.theme, icon_font = ICON_FONT})
 }
 
-
 test_button :: proc(cx: ^ui.Context, caption: string, name := "", disabled := false, style := ui.Style{}, loc := #caller_location) -> (signal: ui.Signal) {
 	st := style
 	if st.h == {} {st.h = ui.px(22)}
@@ -166,7 +165,7 @@ test_button :: proc(cx: ^ui.Context, caption: string, name := "", disabled := fa
 	return
 }
 
-filled_test_style :: proc(cx: ^ui.Context) -> ui.Style {
+filled_test_style :: proc() -> ui.Style {
 	c := &example_style.palette.colors
 	return {bg = c.element_background, hover = {bg = c.element_hover}, active = {bg = c.element_active}}
 }
